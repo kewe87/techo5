@@ -451,6 +451,9 @@ type Display struct {
 
 	// gain is the lift last asked for (SetLift), given again to a restarted helper.
 	gain float64
+
+	// fx is what the running helper has been given for FxPresent (fx.go).
+	fx fxState
 }
 
 // NewDisplay makes a canvas of w x h in memory the helper can share, to be turned a quarter turn onto
@@ -505,6 +508,7 @@ func (d *Display) Release(reason error) {
 // Close releases the panel and frees the display's buffers, the canvas too: nothing may draw on it after.
 func (d *Display) Close() {
 	d.Release(errors.New("gpu: display closed"))
+	d.freeFx()
 	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf} {
 		if b != nil {
 			b.close()
