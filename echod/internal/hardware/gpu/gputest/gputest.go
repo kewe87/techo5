@@ -29,6 +29,7 @@ const (
 	envRefuse = "TECHO5_FAKE_GPU_REFUSE"
 	envNoDev  = "TECHO5_FAKE_GPU_REFUSE_DEVELOP"
 	envLate   = "TECHO5_FAKE_GPU_LATE"
+	envNoFx   = "TECHO5_FAKE_GPU_REFUSE_FX"
 )
 
 // Main runs the fake helper when the test binary was started as one, and does not return then. Call
@@ -61,6 +62,8 @@ type Config struct {
 	// Late, when not 0, has a frame presented ahead fail with that errno after its present was
 	// answered: the screen's next sync or present is answered with it, as the helper does.
 	Late syscall.Errno
+	// RefuseFx, when not 0, has every effect program refused with that errno, with a compiler's complaint.
+	RefuseFx syscall.Errno
 }
 
 // Log is what the helpers wrote.
@@ -84,6 +87,7 @@ func Use(t testing.TB, cfg Config) *Log {
 	t.Setenv(envRefuse, strconv.Itoa(int(cfg.Refuse)))
 	t.Setenv(envNoDev, strconv.Itoa(int(cfg.RefuseDevelop)))
 	t.Setenv(envLate, strconv.Itoa(int(cfg.Late)))
+	t.Setenv(envNoFx, strconv.Itoa(int(cfg.RefuseFx)))
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -155,6 +159,22 @@ func serve() {
 	refuse, _ := strconv.Atoi(os.Getenv(envRefuse))
 	refuseDevelop, _ := strconv.Atoi(os.Getenv(envNoDev))
 	late, _ := strconv.Atoi(os.Getenv(envLate))
+	refuseFx, _ := strconv.Atoi(os.Getenv(envNoFx))
+	var fxParams []byte   // the effect numbers' buffer, mapped as the real helper maps it
+	var fxItems [4][]byte // each set of items' buffer
+	mapped := func(fd int, size int) []byte {
+		mem, err := unix.Mmap(fd, 0, size, unix.PROT_READ, unix.MAP_SHARED)
+		if err != nil {
+			return nil
+		}
+		return mem
+	}
+	float0 := func(b []byte) float32 {
+		if len(b) < 4 {
+			return -1
+		}
+		return *(*float32)(unsafe.Pointer(&b[0]))
+	}
 	deferred := 0 // the failure of the frame presented ahead, for the next request
 	dieAt := 0
 	if b, err := os.ReadFile(os.Getenv(envDie)); err == nil {
@@ -256,6 +276,37 @@ func serve() {
 			say("lift %d", req.a[0])
 		case 10: // sync
 			say("sync")
+		case 11: // an effect program, its source in the fd
+			size := 0
+			if len(fds) > 0 {
+				n, _ := unix.Seek(fds[0], 0, 2)
+				size = int(n)
+			}
+			if refuseFx != 0 {
+				rep.status = -int32(refuseFx)
+				copy(rep.text[:], "0:1: error: fake compiler complaint")
+				say("fxprogram refused")
+				break
+			}
+			say("fxprogram slot=%d kind=%d bytes=%d", req.a[0], req.a[1], size)
+		case 12: // an effect texture
+			say("fxtexture slot=%d %dx%d smooth=%d fd=%v", req.a[0], req.a[1], req.a[2], req.a[3], len(fds) > 0)
+		case 13: // an effect present
+			n := int(req.a[2])
+			if len(fds) > 0 && n > 0 {
+				fxParams = mapped(fds[0], n*16)
+			}
+			say("fxpresent program=%d n=%d kept=%v every=%d for=%d fd=%v p0=%g", req.a[1], n, req.a[0]&1 != 0, req.a[4], req.a[5], len(fds) > 0, float0(fxParams))
+		case 15: // effect items
+			set, count := int(req.a[4]), int(req.a[1])
+			if set < len(fxItems) && len(fds) > 0 && req.a[5]&1 != 0 && count > 0 {
+				fxItems[set] = mapped(fds[0], count*12*4)
+			}
+			var item0 float32 = -1
+			if set < len(fxItems) {
+				item0 = float0(fxItems[set])
+			}
+			say("fxitems program=%d count=%d reads=%d set=%d fd=%v item0=%g", req.a[0], count, req.a[3], set, len(fds) > 0 && req.a[5]&1 != 0, item0)
 		default:
 			rep.status = -int32(syscall.ENOSYS)
 		}

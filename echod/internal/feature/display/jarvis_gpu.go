@@ -250,7 +250,7 @@ func jarvisGPUOverlay(cx, cy int, R float64, v *eqView, line, hot color.RGBA, ga
 // (the lines are ink there, with no glow), and the caller draws the ring on the cores.
 func drawJarvisGPU(dst *image.RGBA, band image.Rectangle, v *eqView, failed bool, now time.Time, ground color.RGBA) bool {
 	line, hot, glows, gain := jarvisColors(v.night, jarvisState.look.warn, ground)
-	if !glows || !fxTurnReady() {
+	if !glows || !fxOverlayReady() {
 		return false
 	}
 	t := float64(now.UnixMilli()%(1<<40)) / 1000
@@ -260,6 +260,6 @@ func drawJarvisGPU(dst *image.RGBA, band image.Rectangle, v *eqView, failed bool
 	R := max(math.Round(float64(keptBand(band).Dy())*jarvisBandOf), 8)
 	cx, cy := (band.Min.X+band.Max.X)/2, (band.Min.Y+band.Max.Y)/2
 	jarvisRules(dst, band, cx, cy, R, line, glows, gain)
-	fxTurnSet(jarvisGPUOverlay(cx, cy, R, v, line, hot, gain, now), v.phase)
+	fxOverlaySet(jarvisGPUOverlay(cx, cy, R, v, line, hot, gain, now))
 	return true
 }

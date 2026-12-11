@@ -3191,7 +3191,7 @@ func (d *Display) clockKept(ckey string, now time.Time, dev wanter) bool {
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	if d.dev != nil {
-		fxTurnGPU(d.dev.SetOverlay(nil)) // whether the GPU can draw this frame's effects (fx_turn.go)
+		fxOverlayBegin(d.dev.SetOverlay(nil)) // whether the GPU can draw this frame's effects (fx_overlay.go)
 	}
 	// PANEL PORTRAIT SEAM: a Panel turned since the last frame is sized again here. Nothing elsewhere.
 	d.portraitBegin()
@@ -3894,7 +3894,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.shotPlain = s.redClockFace() || d.r.marked
 	unskinned(d.dev, d.shotPlain)
 	if d.dev != nil {
-		d.dev.SetOverlay(fxTurnTake())
+		d.dev.SetOverlay(fxOverlayTake())
 	}
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
