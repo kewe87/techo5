@@ -44,6 +44,7 @@ const (
 	fxPrograms = 16
 	fxTextures = 10
 	fxItemSets = 4
+	fxParams   = 32
 	// FxItemFloats is the numbers an item has: a0, a1 and a2, four each.
 	FxItemFloats = 12
 )
@@ -77,6 +78,9 @@ type FxItemSet struct {
 // Overlay is what the GPU draws over the canvas in one frame.
 type Overlay struct {
 	Frame FxProgram
+	// Params are the frame program's numbers, p[0] up, four each (at most fxParams). The helper keeps a
+	// buffer of them: give the same count every time.
+	Params [][4]float32
 	// Programs are the others it uses (the items'), each in a slot of its own.
 	Programs []FxProgram
 	Textures []FxTexture
@@ -90,10 +94,12 @@ type Overlay struct {
 
 // fxState is what the running helper has been given.
 type fxState struct {
-	h     *helper
-	progs map[int]string
-	texs  map[int]*fxTex
-	items map[int]*fxItems
+	h      *helper
+	progs  map[int]string
+	texs   map[int]*fxTex
+	items  map[int]*fxItems
+	params *buffer // the frame program's numbers
+	nparam int     // vec4s in params
 }
 
 type fxTex struct {
@@ -148,6 +154,9 @@ func (d *Display) freeFx() {
 	for _, it := range d.fx.items {
 		it.buf.close()
 	}
+	if d.fx.params != nil {
+		d.fx.params.close()
+	}
 	d.fx = fxState{}
 }
 
@@ -172,9 +181,36 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 	if o.Kept {
 		flags |= 1
 	}
+	n := len(o.Params)
+	if n > fxParams {
+		return fmt.Errorf("gpu: %d effect parameters, at most %d", n, fxParams)
+	}
+	var fds []int
+	if n > 0 {
+		if d.fx.params != nil && d.fx.nparam != n {
+			d.fx.params.close()
+			d.fx.params = nil
+		}
+		if d.fx.params == nil {
+			b, err := newBuffer("techo5-fx-params", n*16)
+			if err != nil {
+				return err
+			}
+			d.fx.params, d.fx.nparam = b, n
+		}
+		for i, v := range o.Params {
+			for j, f := range v {
+				binary.LittleEndian.PutUint32(d.fx.params.mem[(i*4+j)*4:], math.Float32bits(f))
+			}
+		}
+		fds = d.fx.params.fdFor()
+	}
 	_, err := h.call(request{op: opFxPresent, a: [7]uint32{
-		flags, uint32(o.Frame.Slot), 0, 0, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond),
-	}}, nil)
+		flags, uint32(o.Frame.Slot), uint32(n), 0, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond),
+	}}, fds)
+	if err == nil && fds != nil {
+		d.fx.params.given()
+	}
 	return err
 }
 
