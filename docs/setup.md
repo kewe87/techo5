@@ -1181,7 +1181,12 @@ other Shows don't have the switches.
   bars around the home clock. **E-ink** is ink on paper, and photos turn black and white.
   **Synthwave** is a neon sunset over a grid, the sun only behind a clock in the middle. **HAL 9000** is
   black and red with the computer's eye at the top right (not behind the Overlap style, whose figures
-  reach into that corner). **Commodore 64** is the home computer's blue screen in its light blue
+  reach into that corner). **Jarvis** is a heads-up display: near-black with cyan and amber, the
+  Saira font, cards with a thin glowing edge, and behind the home clock a faint grid with brackets in
+  the corners and a ring like the **Jarvis** turn screen's, dim enough that the words over it keep
+  4.5:1. Its segments stand a little further around each minute, so it costs no frames of its own.
+  Beside a clock that is not in the middle (the analog clock, the dashboard) the ring is small, at the
+  top right. **Commodore 64** is the home computer's blue screen in its light blue
   border, in an 8 by 8 pixel font drawn in its style: the home clock is its start-up screen, the
   banner, READY., the time as PRINT TI$ answers it in big characters, the date and weather, a line for
   each timer and the next alarm, and the cursor blinking as the computer's does (it redraws the screen
@@ -1267,7 +1272,16 @@ other Shows don't have the switches.
   answers) and **HAL 9000** is the computer's red eye, all moving with the voice. **Face** is a little
   face of glowing strokes with the words beside it (under it on the Spot): wide eyes while it listens,
   a squint and a sideways mouth while it thinks, a mouth moving with the answer, and smiling eyes after
-  ([see it move](screenshots/turn-face.gif)). **Cue light** leaves
+  ([see it move](screenshots/turn-face.gif)). **Jarvis** is a heads-up display's ring in cyan, with
+  none of what was heard or answered on the screen: a thin header at the top says J.A.R.V.I.S. and
+  what it is doing (listening, understood, processing, responding, done). The ring breathes and swells
+  with your voice while it listens; the moment it has heard you the inner ring flashes and a ripple runs
+  out; while it thinks its segments turn, arcs race round and a sweep scans around; and the main ring
+  pulses with the answer. When the answer is done the ring comes to rest and the screen goes back to
+  what was up before, without waiting out **Answer time**. A request that failed turns the ring amber
+  over the line that says why, which stays up as an answer would
+  ([see it move](screenshots/turn-jarvis.gif)).
+  **Cue light** leaves
   the screen as it is (the clock, the dashboard, the music, the photos, the night clock) and shows the
   request as a light along the top edge instead, with a microphone on it while the device listens: it
   breathes while the device listens, runs while it thinks and stays on while it answers. On the Spot
