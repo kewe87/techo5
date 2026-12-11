@@ -730,3 +730,44 @@ func TestTurnPackEveryFollowsTheVoiceAtTheRateAsked(t *testing.T) {
 		}
 	}
 }
+
+// A level between two loud steps is the two of them: the steps lie from quiet at 0 to loud at 1, the
+// louder is left out at the loudest, and the weights hand over at the halfway.
+func TestTurnPackLoudPairLiesBetweenTwoSteps(t *testing.T) {
+	h := useTurnHost(t, addonapi.TurnAbove)
+	h.has = true
+	h.frames.Pack.Phases = map[string]addonapi.TurnPhase{
+		addonapi.TurnListening: {Loud: []string{"red", "green"}},
+		addonapi.TurnThinking:  {Frames: []string{"red"}, FPS: 2},
+	}
+	setTurnStyle(nil, slices.Index(turnStyleOptions(), "Glow"))
+	decodeTurnPack("glow")
+	waitPack(t, "addon:glow", true)
+	v := addonTurnPack("addon:glow")
+
+	lo, hi, f := turnPackLoudPair(v, addonapi.TurnListening, 0)
+	if lo == nil || lo.RGBAAt(0, 0) != packRed || hi == nil || f != 0 {
+		t.Errorf("at 0: lo %v hi %v t %v, want red, green and 0", lo != nil, hi != nil, f)
+	}
+	lo, hi, f = turnPackLoudPair(v, addonapi.TurnListening, 0.25)
+	if lo == nil || lo.RGBAAt(0, 0) != packRed || hi == nil || hi.RGBAAt(0, 0) != packGreen || f != 0.25 {
+		t.Errorf("at 0.25: t = %v, want 0.25 of the way from red to green", f)
+	}
+	lo, hi, f = turnPackLoudPair(v, addonapi.TurnListening, 1)
+	if lo == nil || lo.RGBAAt(0, 0) != packGreen || hi != nil || f != 0 {
+		t.Errorf("at the loudest: lo %v hi %v t %v, want green alone", lo != nil, hi != nil, f)
+	}
+	if lo, hi, _ := turnPackLoudPair(v, addonapi.TurnThinking, 0.5); lo != nil || hi != nil {
+		t.Error("a phase with no loud frames gave some")
+	}
+}
+
+func TestTurnLoudWeightsHandOverAtTheHalfway(t *testing.T) {
+	for _, c := range []struct{ t, lo, hi float64 }{
+		{0, 1, 0}, {0.25, 1, 0.5}, {0.5, 1, 1}, {0.75, 0.5, 1}, {1, 0, 1},
+	} {
+		if lo, hi := turnLoudWeights(c.t); lo != c.lo || hi != c.hi {
+			t.Errorf("turnLoudWeights(%v) = %v, %v, want %v, %v", c.t, lo, hi, c.lo, c.hi)
+		}
+	}
+}

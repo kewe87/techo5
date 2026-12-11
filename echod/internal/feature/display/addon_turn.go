@@ -348,6 +348,47 @@ func resetAddonTurnPhase() {
 // and over it the loud frame for how loud the voice is. dim is whether to dim them for the night, which
 // a pack's own night frames are not.
 func turnPackFrames(v *turnPackView, phase string, energy float64, night bool, now time.Time) (frames []*image.RGBA, dim bool) {
+	frames, dim = turnPackTimed(v, phase, night, now)
+	ph := v.pack.Phase(phase)
+	if len(ph.Loud) > 0 {
+		i := int(energy * float64(len(ph.Loud)))
+		i = min(max(i, 0), len(ph.Loud)-1)
+		if f := v.frames[ph.Loud[i]]; f != nil {
+			frames = append(frames, f)
+		}
+	}
+	return frames, dim
+}
+
+// turnPackLoudPair is the two loud frames the voice lies between, and how far of the way to the louder
+// one it is, 0 to 1: the frames are steps from quiet to loud, and a level between two of them is drawn as
+// both. The louder is nil at the loudest step. Both are nil when the phase has no loud frames.
+func turnPackLoudPair(v *turnPackView, phase string, energy float64) (lo, hi *image.RGBA, t float64) {
+	ph := v.pack.Phase(phase)
+	n := len(ph.Loud)
+	if n == 0 {
+		return nil, nil, 0
+	}
+	pos := min(max(energy, 0), 1) * float64(n-1)
+	i := min(int(pos), n-1)
+	lo = v.frames[ph.Loud[i]]
+	if i+1 < n {
+		hi = v.frames[ph.Loud[i+1]]
+		t = pos - float64(i)
+	}
+	return lo, hi, t
+}
+
+// turnLoudWeights is how much of the quieter and of the louder loud frame is drawn at t of the way
+// between them: each in full to the halfway and then the other fading in or this one out, so a swell
+// passes from one step to the next and the frames lit by only one of them come and go with it.
+func turnLoudWeights(t float64) (lo, hi float64) {
+	return min(1, 2*(1-t)), min(1, 2*t)
+}
+
+// turnPackTimed is the phase's frame by time, bottom of turnPackFrames: the night's at night, and dim
+// whether the daemon is to dim it.
+func turnPackTimed(v *turnPackView, phase string, night bool, now time.Time) (frames []*image.RGBA, dim bool) {
 	ph := v.pack.Phase(phase)
 	addonTurn.mu.Lock()
 	if addonTurn.phase != phase {
@@ -371,13 +412,6 @@ func turnPackFrames(v *turnPackView, phase string, energy float64, night bool, n
 			i %= len(list)
 		}
 		if f := v.frames[list[max(i, 0)]]; f != nil {
-			frames = append(frames, f)
-		}
-	}
-	if len(ph.Loud) > 0 {
-		i := int(energy * float64(len(ph.Loud)))
-		i = min(max(i, 0), len(ph.Loud)-1)
-		if f := v.frames[ph.Loud[i]]; f != nil {
 			frames = append(frames, f)
 		}
 	}
@@ -428,19 +462,36 @@ func drawTurnPackFaded(dst *image.RGBA, band image.Rectangle, v *turnPackView, p
 	if side <= 0 {
 		return
 	}
-	frames, dim := turnPackFrames(v, turnPackPhase(phase, failed), turnEnergy(ev), ev.night, now)
-	var mask image.Image
-	if a := min(alpha, 1); dim || a < 1 {
-		if dim {
-			a *= 140.0 / 255
-		}
-		mask = image.NewUniform(color.Alpha{uint8(255*a + 0.5)})
+	ph := turnPackPhase(phase, failed)
+	frames, dim := turnPackTimed(v, ph, ev.night, now)
+	a := min(alpha, 1)
+	if dim {
+		a *= 140.0 / 255
 	}
-	for _, f := range frames {
+	put := func(f *image.RGBA, weight float64) {
+		var mask image.Image
+		if w := a * weight; w < 1 {
+			mask = image.NewUniform(color.Alpha{uint8(255*w + 0.5)})
+		}
 		s := turnScaled(v, f, side)
 		at := image.Pt(band.Min.X+(band.Dx()-s.Rect.Dx())/2, band.Min.Y+(band.Dy()-s.Rect.Dy())/2)
 		r := image.Rectangle{Min: at, Max: at.Add(s.Rect.Size())}
 		draw.DrawMask(dst, r, s, image.Point{}, mask, image.Point{}, draw.Over)
+	}
+	for _, f := range frames {
+		put(f, 1)
+	}
+	if lo, hi, t := turnPackLoudPair(v, ph, turnEnergy(ev)); lo != nil {
+		wl, wh := 1.0, 0.0
+		if hi != nil {
+			wl, wh = turnLoudWeights(t)
+		}
+		if wl > 0 {
+			put(lo, wl)
+		}
+		if hi != nil && wh > 0 {
+			put(hi, wh)
+		}
 	}
 }
 
