@@ -160,3 +160,20 @@ func fxTurnDraw(band image.Rectangle, side int, energy float64, phase string, no
 	fxTurn.frames.Add(1)
 	return true
 }
+
+// fxTurnReady is whether a look can be given to the GPU in this frame.
+func fxTurnReady() bool {
+	fxTurn.mu.Lock()
+	defer fxTurn.mu.Unlock()
+	return fxTurn.gpu
+}
+
+// fxTurnSet gives the GPU this frame's overlay, drawn with the next present. The page under it is not
+// taken to be as the last frame left it.
+func fxTurnSet(o *gpu.Overlay, key string) {
+	fxTurn.mu.Lock()
+	defer fxTurn.mu.Unlock()
+	fxTurn.pending = o
+	fxTurn.kept = ""
+	fxTurn.frames.Add(1)
+}

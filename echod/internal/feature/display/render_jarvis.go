@@ -29,7 +29,9 @@ func (r *renderer) jarvisTurn(s scene) {
 		mid = (top + bottom) / 2
 	}
 	band := image.Rect(r.s(40), mid-high/2, r.w-r.s(40), mid-high/2+high)
-	drawJarvis(r.dst, band, s.eq, s.failed != "", s.now, ground)
+	if !drawJarvisGPU(r.dst, band, s.eq, s.failed != "", s.now, ground) {
+		drawJarvis(r.dst, band, s.eq, s.failed != "", s.now, ground)
+	}
 	r.jarvisBar(s, ground)
 	if line == "" {
 		return
