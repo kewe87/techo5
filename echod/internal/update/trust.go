@@ -20,7 +20,7 @@ import (
 // manifest.json into manifest.json.sig). An update installs as root, so a manifest is believed only
 // when this key signed it: HTTPS alone would let anything that can present a certificate the device
 // accepts, or a device told to skip certificate checks, hand it a root filesystem.
-var releaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
+var releaseKey = "O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM="
 
 // client is the updater's own HTTP client. Not wrapped with tlsskip: updates believe only the
 // release key, so the diagnostics switch that skips certificate checks never reaches here. Nor does a

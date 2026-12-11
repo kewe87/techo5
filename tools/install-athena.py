@@ -99,7 +99,7 @@ from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Adb, Consol
                        default_dir, fail, let_add_done, need, new_api_key, note, pick_unit, run_main, step,
                        valid_api_key, wifi_conf, write_private)
 
-REPO = 'HuskerMinion/techo5'
+REPO = 'kewe87/techo5'
 BOARD_NAME = 'Echo Show 8 2nd gen'
 
 # The eMMC as TWRP's kernel names it (mmcblk1; TECHO5's mainline kernel calls it mmcblk0). Found again
