@@ -5,6 +5,12 @@
 <h3 align="center">Your Echo, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
 
 <p align="center">
+  <b>This is a fork</b> of <a href="https://github.com/HuskerMinion/techo5">HuskerMinion/techo5</a>, with a Jarvis look
+  for the Echo Show 8 2nd gen, its ring drawn and animated by the GPU. What is different, and what has been tried:
+  <a href="docs/fork-kw87.md">docs/fork-kw87.md</a>.
+</p>
+
+<p align="center">
   <a href="https://github.com/HuskerMinion/techo5/releases/latest"><img src="https://img.shields.io/github/v/release/HuskerMinion/techo5?label=release&color=e9a23b" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Linux-Alpine-0D597F?logo=alpinelinux&logoColor=white" alt="Alpine Linux">
   <img src="https://img.shields.io/badge/Android-none-3a2c22" alt="No Android">
