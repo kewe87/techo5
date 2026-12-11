@@ -41,6 +41,9 @@ type gpuState struct {
 	retryAt time.Time     // when to try it again, while the cores draw; zero: never
 	wait    time.Duration // the wait after the last failure
 	ahead   bool          // the last frame was presented ahead, and may not be on the panel yet
+
+	overlay *gpu.Overlay // what the next Present has the GPU draw over the canvas, once (SetOverlay)
+	fxOff   bool         // the helper refused effects: none are asked of it again
 }
 
 // useGPU moves the canvas into the helper's shared memory, and has the helper drive the panel when it
@@ -188,6 +191,22 @@ func (d *Device) presentGPU() bool {
 		return false
 	}
 	src := d.gpuSource()
+	if o := d.gpuPath.overlay; o != nil {
+		// Once: the display asks again before each frame that has one.
+		d.gpuPath.overlay = nil
+		switch err := d.presentOverlay(src, o); {
+		case err == nil:
+			return true
+		case isRefusal(err):
+			// The helper is fine and refused the effect: the frame is shown plainly, without it, and
+			// none is asked for again.
+			slog.Warn("screen: the GPU helper refused an effect; drawing frames without them", "err", err)
+			d.gpuPath.fxOff = true
+		default:
+			d.leaveGPU(err)
+			return false
+		}
+	}
 	err := lit.present(true, func(measure bool) (int, error) {
 		// Any call on the display waits for a frame given ahead before it, and fails if that frame
 		// did: once this one is presented, only a frame given ahead now is left for settleGPU.
@@ -210,6 +229,37 @@ func (d *Device) presentGPU() bool {
 		return false
 	}
 	return true
+}
+
+// SetOverlay has the next Present, if the GPU draws the panel, draw o over the canvas; nil asks for none.
+// It is for that one Present only. It reports whether the GPU can: false where the cores draw the
+// panel, or the helper refused effects, and the caller draws what it would have given as pictures on the
+// canvas instead.
+func (d *Device) SetOverlay(o *gpu.Overlay) bool {
+	d.yieldMu.Lock()
+	defer d.yieldMu.Unlock()
+	if d.gpu == nil || d.gpuPath.fxOff {
+		d.gpuPath.overlay = nil
+		return false
+	}
+	d.gpuPath.overlay = o
+	return true
+}
+
+// presentOverlay is the GPU's Present with o over the canvas. The panel shows more than the canvas
+// alone then, which the lift does not draw again (lit.present's false).
+func (d *Device) presentOverlay(src *image.RGBA, o *gpu.Overlay) error {
+	return lit.present(false, func(bool) (int, error) {
+		d.gpuPath.ahead = false // this frame waits for one given ahead, as presentGPU's do
+		return -1, d.gpu.FxPresent(src, o)
+	})
+}
+
+// isRefusal is whether err is the helper's own refusal of a request, which leaves it running, or a
+// helper from before the effects.
+func isRefusal(err error) bool {
+	var st *gpu.StatusError
+	return errors.As(err, &st)
 }
 
 // settleGPU waits for a frame the GPU was given ahead (presentGPU) to be on the panel. One that did not

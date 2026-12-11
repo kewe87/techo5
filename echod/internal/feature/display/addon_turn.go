@@ -428,6 +428,9 @@ func drawTurnPackFaded(dst *image.RGBA, band image.Rectangle, v *turnPackView, p
 	if side <= 0 {
 		return
 	}
+	if fxTurnDraw(band, side, turnEnergy(ev), phase, now) {
+		return
+	}
 	frames, dim := turnPackFrames(v, turnPackPhase(phase, failed), turnEnergy(ev), ev.night, now)
 	var mask image.Image
 	if a := min(alpha, 1); dim || a < 1 {
