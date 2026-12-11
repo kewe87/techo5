@@ -349,3 +349,19 @@ func TestJarvisHeaderAtNight(t *testing.T) {
 		t.Errorf("at night the header's red is %d, as bright as by day", red)
 	}
 }
+
+func TestJarvisPaceCountsFromTheStartOfTheFrame(t *testing.T) {
+	for _, c := range []struct{ took, want time.Duration }{
+		{0, jarvisFrame},
+		{10 * time.Millisecond, jarvisFrame - 10*time.Millisecond},
+		{jarvisFrame, jarvisGap},
+		{300 * time.Millisecond, jarvisGap},
+	} {
+		if got := jarvisPace(c.took); got != c.want {
+			t.Errorf("jarvisPace(%v) = %v, want %v", c.took, got, c.want)
+		}
+	}
+	if fps := time.Second / jarvisFrame; fps < 24 {
+		t.Errorf("the ring is paced at %d frames a second, want 24 or more", fps)
+	}
+}

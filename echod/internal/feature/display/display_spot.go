@@ -2238,8 +2238,11 @@ func (d *Display) frame() (next time.Duration) {
 		if every, ok := turnPackEvery(s.eq.style); ok {
 			return every // an add-on's look, as fast as its frames play
 		}
-		if s.eq.wave || s.eq.style == "orb" || s.eq.style == "face" || s.eq.style == "jarvis" {
-			return waveFrame // ten a second: the orb, the face and the ring are soft and need no more
+		if s.eq.style == "jarvis" {
+			return jarvisPace(time.Since(began)) // the ring turns, so it gets the frames the screen can give
+		}
+		if s.eq.wave || s.eq.style == "orb" || s.eq.style == "face" {
+			return waveFrame // ten a second: the orb and the face are soft and need no more
 		}
 		return eqFrame // the bars are moving
 	case s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.showVolume || s.menuOpen || s.btPairing || s.call.Phase != phone.Idle || s.ringing.any():

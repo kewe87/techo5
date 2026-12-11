@@ -104,6 +104,20 @@ const (
 	jarvisHeard = 900 * time.Millisecond
 )
 
+// jarvisFrame is the ring's frame time, 24 a second, and jarvisGap the least that is left between
+// two frames for a tap to be taken in.
+const (
+	jarvisFrame = 41 * time.Millisecond
+	jarvisGap   = 6 * time.Millisecond
+)
+
+// jarvisPace is the wait before the ring's next frame, counted from when the last began: the frame
+// time less what drawing took, so a ring that takes 45 ms to draw is drawn 18 times a second and not
+// 7. A screen that cannot keep the pace draws as fast as it can, with jarvisGap to spare.
+func jarvisPace(took time.Duration) time.Duration {
+	return max(jarvisFrame-took, jarvisGap)
+}
+
 // jarvisArcSpeed is the thinking arcs' turns a second.
 const jarvisArcSpeed = 0.7
 
