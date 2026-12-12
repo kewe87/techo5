@@ -18,7 +18,7 @@ func pageTop(w http.ResponseWriter, token string) {
 	fmt.Fprintf(w, `<div class="wrap"><div class="top"><div><h1>%s</h1><p class="sub">%s</p></div>
 	 <form method="post" action="/setup/done"><input type="hidden" name="token" value="%s">
 	 <button type="submit" class="quiet">%s</button></form></div>`,
-		html.EscapeString(deviceName()), tr("web_setup"), html.EscapeString(token), tr("web_done_done"))
+		html.EscapeString(deviceName()), setupSub(), html.EscapeString(token), tr("web_done_done"))
 }
 
 // done ends the session of the browser that pressed Done, and sends it to the locked page, which says

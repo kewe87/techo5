@@ -75,8 +75,11 @@ func TestThePageFallsBackToEnglish(t *testing.T) {
 		if !strings.Contains(body, `<html lang="en">`) {
 			t.Errorf("%q: the page is not lang=en: %q", lang, first(body))
 		}
-		if !strings.Contains(body, "Ask to be let in") || !strings.Contains(body, "<title>TECHO5 setup</title>") {
+		if !strings.Contains(body, "Ask to be let in") || !strings.Contains(body, "<title>TECHO5 setup · Jarvis Edition</title>") {
 			t.Errorf("%q: the page is not in English: %q", lang, first(body))
+		}
+		if !strings.Contains(body, `<p class="sub">Setup · TECHO5 Jarvis Edition</p>`) {
+			t.Errorf("%q: the page's head does not name the edition: %q", lang, first(body))
 		}
 		f.Close()
 	}

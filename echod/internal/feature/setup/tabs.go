@@ -234,7 +234,7 @@ func head(w http.ResponseWriter) {
  ul.folders a:hover{background:var(--field)}
  .checks{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;margin:.4rem 0 .8rem}
  .checks label{display:flex;align-items:center;margin:0;min-height:var(--tap);color:var(--text)}
-</style>`, htmlLang(), html.EscapeString(tr("web_page_title")), c[0], c[1], c[2], c[3], c[4], ok, bad, upd, scheme)
+</style>`, htmlLang(), html.EscapeString(pageTitle()), c[0], c[1], c[2], c[3], c[4], ok, bad, upd, scheme)
 }
 
 // nav is the tabs, the one being shown marked, with its sections listed under it (toc).
