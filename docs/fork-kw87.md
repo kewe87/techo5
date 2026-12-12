@@ -110,7 +110,16 @@ Releases are named `vX.Y.Z_kw87`: the numbers are the TECHO5 release they are bu
 underscore marks the fork. Home Assistant and the device leave that part out when they compare versions, so
 `v1.6.75_kw87` ranks as `v1.6.75`.
 
-**The add-on catalog does not load on this firmware.** TECHO5 signs the catalog with the same key as its releases, and this firmware trusts this fork's key only, so the Add-ons card reports that the catalog is not signed by the release key. Add-ons already installed keep running; new ones are put in /data/techo5-addons/<id>/ by hand, as the 	echo5-jarvis add-on was tried.
+**The add-on catalog is the original's, and it loads.** The Add-ons card reads TECHO5's add-on catalog, from
+TECHO5's own releases (`github.com/HuskerMinion/techo5/releases/download/addons/`; the address is compiled in and
+is not this fork's). TECHO5's maintainer signs it with the key that signs TECHO5's releases, which is not this
+fork's, so for the catalog (`catalog.json` and `catalog-v2.json`) alone this firmware believes either key: this
+fork's, or TECHO5's, `KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk=` (`catalogKey` in `trust.go`). A firmware
+manifest is still believed with this fork's key only, and a signature made for a catalog (it is made over a
+prefix of its own) never verifies a manifest, nor a manifest's a catalog. What follows from it: TECHO5 decides
+what appears in the Add-ons card, as it does for any other device; an add-on is still installed only when the
+owner agrees to what it asks for, and every file it downloads (its manifest, binary and extra files) is checked
+against the size and SHA-256 the catalog gives; and firmware comes from this fork alone.
 
 ### What a release holds
 
