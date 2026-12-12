@@ -48,6 +48,42 @@ adds the daemon's side: `hardware/gpu/fx.go`, the screen's `SetOverlay`, and a s
   before, 13.7 after.
 - **A level between two loud steps draws both**, so a swell passes from one step to the next.
 
+### What a device starts with
+
+On the Show's builds (Echo Show, Skylight, ThinkSmart; not the Spot, the Dots or the Panel, which keep upstream's
+defaults) the look is set from the start:
+
+| Setting | Upstream | This fork |
+|---|---|---|
+| Screen skin | None | Jarvis |
+| Turn screen | Classic | Jarvis |
+| Clock style | Classic | Words |
+| Theme | Ember | Midnight |
+| Font | Go | Saira |
+| Wake word, slot 1 | Alexa | Hey Jarvis |
+
+Nothing else is set: the night clock, the language, the sounds and the idle picture are as upstream's.
+
+It is set once, not as a default, because the settings file cannot tell "never chosen" from "chosen as the default"
+(`config.go`). A key in it, `edition.applied`, says the device has had it.
+
+- **A new device, a reset for someone else and a gift install** get all of it, the wake word included.
+- **A device that comes from upstream with its settings** gets the look once, at its first start on this firmware,
+  and only where a setting is empty or upstream's own (skin none, Classic clock, Ember, Go). A skin, a font, a clock
+  style or a theme chosen on purpose is kept. A skin left on None on purpose is not told from one never chosen, and
+  is set too. The wake word is not touched: a device that listened for "Alexa" still does.
+- **After that nothing is set again.** A device on Classic stays on Classic, through restarts and updates. A settings
+  file restored from a backup keeps what the file says; the key is the device's own and never travels in a file.
+
+To go back: Settings, Screen skin None; Turn screen Classic; Clock style Classic; Theme and Font as wanted; the wake
+word on the setup page or in Home Assistant. A reset for someone else puts the whole look on again.
+
+The Jarvis turn screen shows none of the words of a turn, neither what was heard nor the answer, only the ring and
+what it is doing (a request that failed says why). To read the words, choose Classic or Cue and captions.
+
+"Hey Jarvis" is a wake word of the same kind as the others the image carries; how often it wakes the device by
+mistake has not been measured here.
+
 ### Updates and versions
 
 A device on this firmware follows this fork's releases, not upstream's, and takes a manifest only with this fork's

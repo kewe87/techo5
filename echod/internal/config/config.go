@@ -65,6 +65,7 @@ type Config struct {
 	WallClock      WallClock      `json:"wall_clock,omitempty"`
 	FirstRun       FirstRun       `json:"first_run,omitempty"`
 	Maintenance    Maintenance    `json:"maintenance,omitzero"`
+	Edition        Edition        `json:"edition,omitzero"` // this fork's preset, once (edition.go)
 }
 
 // Defaults is a device nobody has set anything on.
