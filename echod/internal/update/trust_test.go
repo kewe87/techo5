@@ -204,3 +204,101 @@ func TestTheCatalogFormatsAreSignedApart(t *testing.T) {
 		t.Errorf("a missing format 2 catalog: %v, want ErrNotFound", err)
 	}
 }
+
+// The add-on catalog is the original's, signed with its maintainer's key, so a catalog is believed with
+// this build's release key or catalogKey; a firmware manifest, which is installed as root, only with the
+// release key. Each key's catalog verifies under its own domain only.
+func TestCatalogIsBelievedWithTheCatalogKeyAndTheManifestIsNot(t *testing.T) {
+	forkSeed, forkPub := testKey(t)
+	upSeed, upPub := testKey(t)
+	foreignSeed, _ := testKey(t)
+	restoreRel, restoreCat, restoreClock := releaseKey, catalogKey, clockSet
+	t.Cleanup(func() { releaseKey, catalogKey, clockSet = restoreRel, restoreCat, restoreClock })
+	releaseKey, catalogKey = forkPub, upPub
+	clockSet = func() bool { return true }
+
+	body := []byte(`{"format":2,"serial":7}`)
+	sign := func(f func([]byte, string) (string, error), seed string) []byte {
+		s, err := f(body, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(s)
+	}
+	for _, c := range []struct {
+		name   string
+		verify func(body, sig []byte) error
+		sign   func([]byte, string) (string, error)
+		other  func([]byte, string) (string, error)
+	}{
+		{"format 1", VerifyCatalog, SignCatalog, SignCatalogV2},
+		{"format 2", VerifyCatalogV2, SignCatalogV2, SignCatalog},
+	} {
+		if err := c.verify(body, sign(c.sign, forkSeed)); err != nil {
+			t.Errorf("%s: a catalog signed with the fork's key: %v", c.name, err)
+		}
+		if err := c.verify(body, sign(c.sign, upSeed)); err != nil {
+			t.Errorf("%s: a catalog signed with the original's key: %v", c.name, err)
+		}
+		if err := c.verify(body, sign(c.sign, foreignSeed)); err == nil {
+			t.Errorf("%s: a catalog signed with another key was believed", c.name)
+		}
+		if err := c.verify([]byte(`{"format":2,"serial":8}`), sign(c.sign, upSeed)); err == nil {
+			t.Errorf("%s: a changed catalog was believed", c.name)
+		}
+		// The other format's domain, and a manifest's (no domain), never verify a catalog, with either key.
+		for _, seed := range []string{forkSeed, upSeed} {
+			if err := c.verify(body, sign(c.other, seed)); err == nil {
+				t.Errorf("%s: the other format's signature was believed", c.name)
+			}
+			if err := c.verify(body, sign(Sign, seed)); err == nil {
+				t.Errorf("%s: a manifest's signature was believed as a catalog's", c.name)
+			}
+		}
+	}
+
+	// A firmware manifest is believed with the release key alone: the original's key, which signs
+	// catalogs here, does not sign what is installed as root, however it signed it.
+	if err := verify(body, sign(Sign, forkSeed), releaseKey); err != nil {
+		t.Errorf("a manifest signed with the fork's key: %v", err)
+	}
+	if err := verify(body, sign(Sign, upSeed), releaseKey); err == nil {
+		t.Error("a manifest signed with the original's key was believed")
+	}
+	if err := verify(body, sign(SignCatalogV2, upSeed), releaseKey); err == nil {
+		t.Error("a catalog signed with the original's key was believed as a manifest")
+	}
+
+	mbody, _ := json.Marshal(Manifest{Version: "9.9.9", Binaries: map[string]Binary{
+		arch: {URL: "https://example/echod", SHA256: strings.Repeat("a", 64), Size: 1},
+	}})
+	sig := ""
+	mux := http.NewServeMux()
+	mux.HandleFunc("/manifest.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(mbody) })
+	mux.HandleFunc("/manifest.json.sig", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(sig)) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	restoreURL := channelURL
+	t.Cleanup(func() { channelURL = restoreURL })
+	channelURL = func(Channel) string { return srv.URL + "/manifest.json" }
+	sig, _ = Sign(mbody, upSeed)
+	if _, err := Fetch(context.Background(), Stable); err == nil {
+		t.Error("a manifest signed with the original's key was fetched")
+	}
+	sig, _ = Sign(mbody, forkSeed)
+	if m, err := Fetch(context.Background(), Stable); err != nil || m.Version != "9.9.9" {
+		t.Errorf("a manifest signed with the fork's key: %v, %v", m.Version, err)
+	}
+}
+
+// The compiled-in keys are two different usable keys.
+func TestTheBuiltInKeysAreTwo(t *testing.T) {
+	for name, k := range map[string]string{"releaseKey": releaseKey, "catalogKey": catalogKey} {
+		if b, err := base64.StdEncoding.DecodeString(k); err != nil || len(b) != ed25519.PublicKeySize {
+			t.Errorf("%s is not a base64 ed25519 public key", name)
+		}
+	}
+	if releaseKey == catalogKey {
+		t.Error("the catalog key is the release key: nothing is added")
+	}
+}

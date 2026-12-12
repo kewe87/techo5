@@ -22,6 +22,13 @@ import (
 // accepts, or a device told to skip certificate checks, hand it a root filesystem.
 var releaseKey = "O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM="
 
+// catalogKey is the public half of the key TECHO5's maintainer signs the add-on catalog with (the
+// original's release key). This fork's firmware is signed with releaseKey alone, but the catalog it
+// shows is the original's, so the catalog is believed with either key, and a firmware manifest only
+// with releaseKey: this key never verifies anything that is installed as root. A catalog only lists
+// what an add-on's owner may then agree to install, each file pinned by hash.
+var catalogKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
+
 // client is the updater's own HTTP client. Not wrapped with tlsskip: updates believe only the
 // release key, so the diagnostics switch that skips certificate checks never reaches here. Nor does a
 // certificate authority of the owner's own (lib/ownca), which the rest of the device trusts:
@@ -157,6 +164,9 @@ var clockSet = func() bool { return time.Now().Year() >= 2025 }
 // ErrClock is a check that was not made because the clock is not set yet.
 var ErrClock = errors.New("update: the clock is not set yet; checking later")
 
+// errNotSigned is a signature that is well formed and not the key's.
+var errNotSigned = errors.New("update: the manifest is not signed by the release key")
+
 // verify checks a manifest's detached signature: base64 of the 64-byte ed25519 signature over the
 // manifest's bytes exactly as served.
 func verify(manifest, sig []byte, key string) error {
@@ -169,9 +179,23 @@ func verify(manifest, sig []byte, key string) error {
 		return fmt.Errorf("update: the manifest signature is malformed")
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pub), manifest, raw) {
-		return errors.New("update: the manifest is not signed by the release key")
+		return errNotSigned
 	}
 	return nil
+}
+
+// verifyCatalogSig is verify for a catalog's domain-prefixed bytes, with either of the keys a catalog is
+// believed with: releaseKey, or catalogKey. Only the catalogs go through here; a manifest is verified
+// with releaseKey alone.
+func verifyCatalogSig(msg, sig []byte) error {
+	err := verify(msg, sig, releaseKey)
+	if err == nil || !errors.Is(err, errNotSigned) {
+		return err
+	}
+	if err := verify(msg, sig, catalogKey); err == nil || !errors.Is(err, errNotSigned) {
+		return err
+	}
+	return errors.New("update: the catalog is not signed by a key this build believes catalogs from")
 }
 
 // CatalogDomain is what the add-on catalog's signature is made over, ahead of the catalog's own bytes.
@@ -200,17 +224,17 @@ func SignCatalogV2(catalog []byte, seed string) (string, error) {
 // keeps the catalog it last fetched and checks it again when it reads it back, so a copy changed on the
 // device's storage is not believed either.
 func VerifyCatalog(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomain), body...), sig, releaseKey)
+	return verifyCatalogSig(append([]byte(CatalogDomain), body...), sig)
 }
 
 // VerifyCatalogV2 is VerifyCatalog for the format 2 catalog.
 func VerifyCatalogV2(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomainV2), body...), sig, releaseKey)
+	return verifyCatalogSig(append([]byte(CatalogDomainV2), body...), sig)
 }
 
 // FetchSignedCatalog is Fetch for the add-on catalog (feature/addons). The file is fetched through the
 // updater's own client, its signature from beside it (url + ".sig"), and it is returned only once the
-// signature is the release key's over CatalogDomain and exactly the bytes served. Nothing is fetched
+// signature is the release key's or the catalog key's over CatalogDomain and exactly the bytes served. Nothing is fetched
 // before the clock is set, for the reason Fetch gives. A catalog that is not there is ErrNotFound; one
 // whose signature is not there is not.
 func FetchSignedCatalog(ctx context.Context, url string, max int64) (body, sig []byte, err error) {
