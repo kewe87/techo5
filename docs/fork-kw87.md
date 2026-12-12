@@ -1,4 +1,4 @@
-# This fork
+# TECHO5 Jarvis Edition (this fork)
 
 This repository is a fork of [HuskerMinion/techo5](https://github.com/HuskerMinion/techo5), kept by
 [kewe87](https://github.com/kewe87). It is TECHO5 with a few additions, made for one device and tried on it: an
@@ -8,6 +8,17 @@ for it is the original authors'.
 It is not the project and does not speak for it. A problem with TECHO5 itself belongs in
 [its issues](https://github.com/HuskerMinion/techo5/issues); one that only this fork has belongs in this
 repository's.
+
+The fork shows itself as **TECHO5 Jarvis Edition**: the splash, the title and head of the setup page and the
+release titles carry the name, with "Jarvis Edition" as a line under the TECHO5 wordmark. Everything technical keeps
+the name TECHO5 (paths, services, binaries, the Go module, the add-on API, the update logic), so that merging the
+original and running its add-ons keep working.
+
+> **Disclaimer.** This is an independent, non-commercial fan project. It is not affiliated with, endorsed by or sponsored by Marvel, The Walt Disney Company or their affiliates. "J.A.R.V.I.S." is used only to describe the style of the look; all trademarks belong to their owners. No artwork, logos, audio or footage from any film or franchise is included: every graphic is drawn by code.
+
+## Thanks
+
+This edition stands on the work of the TECHO5 project. A big thank you to HuskerMinion and everyone who contributes to TECHO5 for a great project: old Echo devices turned into private, local Home Assistant satellites, built with care, documented in detail, and open to contributions. Thanks as well to the projects TECHO5 builds on, such as EchoLocal. If you like this edition, please support the original: https://github.com/HuskerMinion/techo5
 
 ## What is different
 
