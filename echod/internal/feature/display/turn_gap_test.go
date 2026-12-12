@@ -79,6 +79,9 @@ func TestACueLeavesAPageNoGap(t *testing.T) {
 		}
 	}
 	for _, style := range []string{"cue", "captions", "rainbow"} {
+		if style == "rainbow" && !hasRainbow {
+			continue
+		}
 		useTurnStyle(t, style)
 		if got := turnGapLeft(now, now.Add(-30*time.Millisecond)); got != 0 {
 			t.Errorf("turn screen %q: %v of a gap for a page, want none", style, got)
