@@ -156,12 +156,18 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 	fillCanvas(r.dst, navy)
 	if s == nil {
 		r.text(r.title, "TECHO5", (r.w-r.width(r.title, "TECHO5"))/2, r.h/2, amber)
+		r.editionAt(r.w/2, r.h/2+r.s(40))
 		return
 	}
 	r.arcs(s, elapsed)
 	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
-	if elapsed >= waitingAfter {
-		r.splashWaiting(s)
+	waiting := elapsed >= waitingAfter
+	edition := r.editionFits(s, waiting)
+	if edition {
+		r.splashEdition(s)
+	}
+	if waiting {
+		r.splashWaiting(s, edition)
 	}
 }
 
@@ -177,7 +183,7 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 // Not said from the first frame: a device that is adopted already reaches Home Assistant in a couple
 // of seconds, and telling that owner to go and do something they did not need to do would be worse
 // than saying nothing.
-func (r *renderer) splashWaiting(s *splash) {
+func (r *renderer) splashWaiting(s *splash, edition bool) {
 	// The path is Home Assistant's own menu, which follows Home Assistant's language, not the screen's.
 	const where = "Settings > Devices & services > ESPHome"
 	what := tr("ui_waiting_for_home_assistant")
@@ -186,6 +192,10 @@ func (r *renderer) splashWaiting(s *splash) {
 	// they need, they sit on the bottom edge instead of climbing onto the mark.
 	gap, lead := r.s(26), r.s(32)
 	y := s.at.Y + s.img.Bounds().Dy() + gap
+	if edition { // under the edition line, which sits under the mark
+		_, end := r.editionRows(s)
+		y = end + r.s(waitingGap)
+	}
 	if bottom := r.h - r.s(6); y+lead > bottom {
 		y = bottom - lead
 	}

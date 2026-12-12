@@ -579,7 +579,7 @@ func doneCode(what string, r *http.Request) string {
 func (f *Feature) lockedPage(w http.ResponseWriter, mine bool, said string) {
 	waiting := f.Waiting()
 	head(w)
-	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">%s</p>`, html.EscapeString(deviceName()), tr("web_setup"))
+	fmt.Fprintf(w, `<div class="wrap"><h1>%s</h1><p class="sub">%s</p>`, html.EscapeString(deviceName()), setupSub())
 	defer fmt.Fprint(w, `</div>`)
 	ask := tr("web_ask_to_be_let_in")
 	if said != "" {

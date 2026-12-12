@@ -2,6 +2,8 @@
   <img src="logo/TECHO5_logo.png" alt="TECHO5" width="220">
 </p>
 
+<h1 align="center">TECHO5 Jarvis Edition</h1>
+
 <h3 align="center">Your Echo, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
 
 <p align="center">
@@ -9,6 +11,12 @@
   for the Echo Show 8 2nd gen, its ring drawn and animated by the GPU. What is different, and what has been tried:
   <a href="docs/fork-kw87.md">docs/fork-kw87.md</a>.
 </p>
+
+## Thanks
+
+This edition stands on the work of the TECHO5 project. A big thank you to HuskerMinion and everyone who contributes to TECHO5 for a great project: old Echo devices turned into private, local Home Assistant satellites, built with care, documented in detail, and open to contributions. Thanks as well to the projects TECHO5 builds on, such as EchoLocal. If you like this edition, please support the original: https://github.com/HuskerMinion/techo5
+
+> **Disclaimer.** This is an independent, non-commercial fan project. It is not affiliated with, endorsed by or sponsored by Marvel, The Walt Disney Company or their affiliates. "J.A.R.V.I.S." is used only to describe the style of the look; all trademarks belong to their owners. No artwork, logos, audio or footage from any film or franchise is included: every graphic is drawn by code.
 
 <p align="center">
   <a href="https://github.com/HuskerMinion/techo5/releases/latest"><img src="https://img.shields.io/github/v/release/HuskerMinion/techo5?label=release&color=e9a23b" alt="Latest release"></a>
