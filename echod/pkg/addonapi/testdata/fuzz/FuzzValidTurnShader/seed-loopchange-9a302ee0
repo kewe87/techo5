@@ -1,0 +1,2 @@
+go test fuzz v1
+string("vec4 shade(vec2 p) { for (int i = 0; i < 8; i++) { i = 0; i++; --i; } return vec4(0.0); }")

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("vec4 shade(vec2 p) { return texture2D(t0, p) + texture2D(t3, p) + texture2D(t4, p) + texture2D(canvas, p) + texture2D(t0 + 1, p); }")

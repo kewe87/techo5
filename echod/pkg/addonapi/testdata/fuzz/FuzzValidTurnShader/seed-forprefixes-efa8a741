@@ -1,0 +1,2 @@
+go test fuzz v1
+string("for for ( for (int for (int i = 0; for (int i = 0; i < 8; for (int i = 0; i < 8; i++) for (int i = 0; i < 8; i++) {")

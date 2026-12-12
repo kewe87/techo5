@@ -216,6 +216,10 @@ type TurnPhase struct {
 	// Night are frames for when the screen is dimmed for the night, played as Frames are; without
 	// them the daemon dims the day frames as it dims the built-in styles.
 	Night []string `json:"night,omitempty"`
+	// Shader is a drawing program the add-on put (turn.shader) for this phase, with the numbers it is
+	// given (turn3, a fork extension). The phase's Frames or Loud stay: they are what is drawn where the
+	// program is not.
+	Shader *TurnShaderRef `json:"shader,omitempty"`
 }
 
 // TurnPack is a turn.pack: the add-on's look for the turn screen. Its name on the Turn screen choice is
@@ -405,6 +409,12 @@ func TurnFrameDimensions(b []byte) (int, int, error) {
 // ValidTurnPack checks a pack: its place, its phases and their frames, each a name the add-on has put
 // (has), or any valid name when has is nil.
 func ValidTurnPack(p *TurnPack, has func(string) bool) error {
+	return ValidTurnPackShaders(p, has, nil)
+}
+
+// ValidTurnPackShaders is ValidTurnPack that also holds each shader a phase names to a name the add-on
+// has put (turn.shader), or to any valid name when hasShader is nil.
+func ValidTurnPackShaders(p *TurnPack, has, hasShader func(string) bool) error {
 	if p == nil {
 		return bad("a turn.pack needs a pack")
 	}
@@ -506,6 +516,9 @@ func ValidTurnPack(p *TurnPack, has func(string) bool) error {
 					return bad("%s names the frame %q, which the add-on has not put (turn.frame)", what, n)
 				}
 			}
+		}
+		if err := validTurnShaderRef(what, ph.Shader, hasShader); err != nil {
+			return err
 		}
 	}
 	return nil

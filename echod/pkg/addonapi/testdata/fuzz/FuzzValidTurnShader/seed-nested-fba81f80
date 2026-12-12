@@ -1,0 +1,2 @@
+go test fuzz v1
+string("const int N = 8;\nvec4 shade(vec2 p) {\n  float s = 0.0;\n  for (int i = 0; i < N; i++) { for (int j = 1; j <= 8; j += 2) { s += sin(float(i * j)); } }\n  return vec4(s);\n}\n")
