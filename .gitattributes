@@ -41,3 +41,6 @@ echod/third_party/microwakeword/testdata/*.bin binary
 
 # The person model's golden test pictures, raw gray: binary, byte for byte.
 echod/internal/feature/person/testdata/*.gray binary
+
+# Go fuzz seed corpora are read byte for byte: a CRLF checkout would put \r after the header line.
+echod/pkg/addonapi/testdata/fuzz/** text eol=lf

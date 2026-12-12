@@ -1,0 +1,2 @@
+go test fuzz v1
+string("/* a // b */ // c /* d\nvec4 shade(vec2 p) { /*/ */ return vec4(0.0); } /* never closed")

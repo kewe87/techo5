@@ -1,0 +1,2 @@
+go test fuzz v1
+string("// café \\\n\x00\x01\f\r vec4 shade(vec2 p) { return vec4(0.0); }")

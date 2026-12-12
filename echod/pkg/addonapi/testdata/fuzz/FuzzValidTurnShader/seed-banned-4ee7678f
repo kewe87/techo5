@@ -1,0 +1,2 @@
+go test fuzz v1
+string("#define N 8\nuniform float k;\nprecision highp float;\nvec4 shade(vec2 p) { while (true) { do { } while (false); } return texture2DLod(t0, p, 0.0) + vec4(gl_FragCoord) * dock * fade; }")

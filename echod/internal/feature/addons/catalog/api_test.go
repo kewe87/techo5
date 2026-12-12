@@ -666,6 +666,83 @@ func TestATurn2Version(t *testing.T) {
 	}
 }
 
+// A version with turn.shader has to have turn.style and to require turn3 (turn.style then turn1 as
+// well); turn3 may also be required beside turn.style alone, and by nothing else; and a device that does
+// not know turn3 skips the version rather than refusing the catalog.
+func TestATurn3Version(t *testing.T) {
+	parse := func(change func(v *Version)) error {
+		c := valid()
+		a := meals()
+		change(&a.Versions[0])
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		_, err := ParseKnown(b)
+		return err
+	}
+	shader := func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapTurnStyle, addonapi.CapTurnShader)
+		v.Requires = append(v.Requires, addonapi.LevelTurn1, addonapi.LevelTurn3)
+	}
+	if err := parse(shader); err != nil {
+		t.Errorf("turn.style and turn.shader requiring turn1 and turn3: %v", err)
+	}
+	if err := parse(func(v *Version) { shader(v); v.Requires = append(v.Requires, addonapi.LevelTurn2) }); err != nil {
+		t.Errorf("a shader look that also relies on turn2: %v", err)
+	}
+	if err := parse(func(v *Version) {
+		shader(v)
+		v.Requires = slices.DeleteFunc(v.Requires, func(f string) bool { return f == addonapi.LevelTurn3 })
+	}); err == nil || !strings.Contains(err.Error(), "uses turn3 but does not require it") {
+		t.Errorf("turn.shader without turn3 required: %v", err)
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapTurnShader)
+		v.Requires = append(v.Requires, addonapi.LevelTurn3)
+	}); err == nil || !strings.Contains(err.Error(), "needs "+addonapi.CapTurnStyle) {
+		t.Errorf("turn.shader without turn.style: %v", err)
+	}
+	if err := parse(func(v *Version) {
+		v.Capabilities = append(v.Capabilities, addonapi.CapTurnStyle)
+		v.Requires = append(v.Requires, addonapi.LevelTurn1, addonapi.LevelTurn3)
+	}); err != nil {
+		t.Errorf("turn3 beside turn.style: %v", err)
+	}
+	if err := parse(func(v *Version) { v.Requires = append(v.Requires, addonapi.LevelTurn3) }); err == nil {
+		t.Error("turn3 required without turn.style: taken")
+	}
+	if err := ValidCapabilities([]string{addonapi.CapCommands, addonapi.CapTurnShader}); err == nil {
+		t.Error("turn.shader without turn.style: taken by ValidCapabilities")
+	}
+	if err := ValidCapabilities([]string{addonapi.CapTurnShader, addonapi.CapTurnStyle}); err != nil {
+		t.Errorf("turn.style and turn.shader: %v", err)
+	}
+
+	c := valid()
+	a := meals()
+	shader(&a.Versions[0])
+	c.Addons = append(c.Addons, a)
+	b, _ := json.Marshal(c)
+	was := Features
+	Features = slices.DeleteFunc(slices.Clone(Features), func(f string) bool { return f == addonapi.LevelTurn3 })
+	defer func() { Features = was }()
+	got, err := Parse(b)
+	if err != nil {
+		t.Fatalf("refused where turn3 is unknown: %v", err)
+	}
+	if a, _ := got.Find("meals"); !a.NeedsNewer() {
+		t.Errorf("read where turn3 is unknown as %+v", a)
+	}
+	// A format 1 device is given none of it.
+	Features = was
+	full, err := ParseKnown(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := full.V1().Find("meals"); ok {
+		t.Error("a turn3 version is in the format 1 copy")
+	}
+}
+
 // A version with the screen may require card1 for an add-on that sets its card in a form (a line card),
 // which is sent at run time and so not inferred; a version without the screen may not; and a device that
 // does not know card1 skips the version.

@@ -108,6 +108,7 @@ Each is one line on the consent screen, word for word:
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
+| `turn.shader` | **Runs its own small drawing program on the graphics chip for its look while you talk to this device. It draws only inside a square, never sees the screen, the camera or what is said, and the device shows plain pictures instead if it is slow or fails.** | `turn.shader` (fork extension, requires `turn1` and `turn3`; needs `turn.style` too; no device draws the program yet, see [turn3](#turn3-drawing-programs-turnshader-a-fork-extension)) |
 | `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
@@ -122,7 +123,7 @@ Each is one line on the consent screen, word for word:
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+`turn.shader`, `voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
@@ -1099,8 +1100,132 @@ draw a light ring rather than words, `turn2`'s screen fields are ignored.
 
 ### turn.clear
 
-Lets the pack and every frame go; turns in the add-on's look are drawn as Classic until the next
-`turn.pack`.
+Lets the pack and every frame go (and every shader, see below); turns in the add-on's look are drawn as
+Classic until the next `turn.pack`.
+
+### turn3: drawing programs (`turn.shader`), a fork extension
+
+> **This is an extension of the TECHO5 fork, not part of the upstream add-on API.** A device that does
+> not have it answers `turn.shader` with `unknown_op` and refuses a pack with a `shader` as `bad_request`
+> (it does not know the key), and its catalog skips a version that requires `turn3`. Nothing here is
+> promised to upstream.
+>
+> **Not drawn on a device yet.** This level is the wire and the checker: a device takes the program,
+> checks it and keeps it, and always answers `"draws": "frames"`. The part of the device that draws a
+> program on the graphics chip follows; until then the phase's frames are what is shown, as the fallback
+> below says. Nothing here has been drawn on a device, and the fake daemon has no GPU either.
+
+An add-on with `turn.shader` (which needs `turn.style` as well, and `turn1`/`turn3` in its catalog entry's
+`requires`) may give the device a **shader**: a small fragment program in GLSL ES 1.00 that draws a phase
+of its turn look in a square the device chooses, on the graphics chip, instead of playing frames. The
+frames stay in the pack: they are what is drawn where the program is not.
+
+The consent line is in bold, with the other lines that reach furthest: *Runs its own small drawing program
+on the graphics chip for its look while you talk to this device. It draws only inside a square, never sees
+the screen, the camera or what is said, and the device shows plain pictures instead if it is slow or
+fails.*
+
+#### turn.shader
+
+```json
+{"name": "ring",
+ "source": "const int N = 8;\nvec4 shade(vec2 p) {\n  vec2 q = (p - 0.5 * size) / (0.5 * size.x);\n  float a = atan(q.y, q.x) + time * prm0.x;\n  float r = length(q);\n  float w = 0.04 + 0.06 * level;\n  float ring = smoothstep(w, 0.0, abs(r - 0.7));\n  vec4 t = texture2D(t0, vec2(a / 6.2832 + 0.5, 0.5));\n  return vec4(t.rgb * ring, ring) * prm0.y;\n}\n",
+ "textures": ["ring_a"]}
+```
+
+Like `turn.frame`, a shader is kept in RAM only, until `turn.clear`, another put of the name, or the
+add-on's last connection closing: put it again after `hello`, before the `turn.pack` that names it. `name`
+is lowercase letters, digits and underscores, starting with a letter; `textures` (up to 4) are names of
+turn frames the add-on has put, which the program reads as `t0`, `t1` and so on, in this order. At most 3
+shaders at once, and the pictures of all of them together may take at most 6 MiB (each frame counted as
+for `turn.frame`, four bytes a pixel, once however many shaders read it).
+
+It answers `{"cost": 143, "budget": 2000, "draws": "frames"}`: the estimated cost against what a program
+may cost, and what this device would draw it with, `"gpu"` or `"frames"`. **For now `draws` is always
+`"frames"`**, because no device draws programs yet; later it says `"gpu"` where one does. A client leaves a
+field it does not know alone, as more may come.
+
+A refused put is `bad_request` with every reason and its line (`line 7: "while" is not allowed; line 9: ...`,
+at most 12 given), or `too_large` for a source past 8 KiB, more than 4 pictures, more than 3 shaders or past
+the pictures' budget; `denied` for an add-on without `turn.shader` (or with it and without `turn.style`);
+`unavailable` where the device has no turn screen. A Dot checks a shader as any device does and lets it go.
+
+#### In turn.pack
+
+A phase names its shader and the numbers it is given, beside the frames it falls back to:
+
+```json
+"phases": {
+  "listening": {"frames": ["glow_1", "glow_2"], "fps": 8,
+                "shader": {"name": "ring", "params": [0.15, 0.9]}},
+  "thinking":  {"frames": ["spin_1", "spin_2"], "fps": 12,
+                "shader": {"name": "ring", "params": [-0.4, 0.7]}}}
+```
+
+`params` are up to 8 numbers from -1000 to 1000 (`prm0` and `prm1`). A phase with a shader must have
+`frames` or `loud`; a shader a pack names must have been put.
+
+#### What a shader is given
+
+A program declares nothing: it uses these names, which the device supplies, and defines one function.
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `size` | `vec2` | the size of the square in pixels |
+| `time` | `float` | seconds since the phase began, modulo 3600 |
+| `level` | `float` | how loud the voice is, 0 to 1, as the `loud` frames follow it |
+| `bands0`, `bands1` | `vec4` | eight bands of the voice, 0 to 1 |
+| `phase` | `float` | 0 listening, 1 thinking, 2 replying, 3 done, 4 failed |
+| `prm0`, `prm1` | `vec4` | the phase's `params` |
+| `t0` to `t3` | `sampler2D` | the named pictures, premultiplied RGBA; read only as `texture2D(t0, uv)` |
+| `vec4 shade(vec2 p)` | function of the add-on's | the colour of pixel `p` (x right, y down, the pixel's middle at .5) as **premultiplied** RGBA |
+
+The device draws the answer over the page and clamps it, so a program cannot make anything brighter than
+white or draw outside its square. It never sees the page, the camera, the words or the screen.
+
+The names `dock` and `fade` are **reserved**: a later level will give a program two more numbers, 0 to 1,
+for a look that docks at the side of the screen as its answer comes up (how far it has docked, and how
+far it has faded in), and fields for a rectangle the device moves and for how often to redraw, beside
+`params` in a phase's `shader`. They are not there now, so a source that uses either name is refused, and
+the fields are refused as unknown keys; programs written now will not meet them.
+
+#### The rules
+
+The program is checked by `addonapi.ValidTurnShader`, a tokenizer (no regular expression) that runs the
+same in the daemon, in the fake daemon and in an add-on's own tests, before anything goes near a compiler:
+
+| Rule | What it refuses |
+| --- | --- |
+| Bytes | a backslash, NUL, a byte past 0x7F, a control character other than newline, tab and carriage return before a line feed (in comments too); `/* */` and `//` comments are removed as a compiler removes them |
+| No preprocessor | `#` anywhere outside a comment: no `#define`, `#extension`, `#line`, `#pragma` |
+| Nothing declared | `uniform`, `attribute`, `varying`, `precision`; `out` and `inout`; any name starting `gl_`; `main` |
+| No screen | `canvas`, `csize` and `page`, which belong to the device's own effects |
+| Reserved | `dock` and `fade` |
+| Loops | no `while` or `do`; a `for` only as `for (int i = 0; i < 8; i++)`, with `<` or `<=`, `i++` or `i += 2`, a whole-number start, a whole-number or global `const int N = 8;` bound, a body in braces and a loop variable the body does not change; each loop runs at most 32 times, and the loops together weigh at most 256 (each counts its runs times those of the loops round it) |
+| Pictures | `texture2D(t0, uv)` to `t3` only; no `texture2DLod`, `texture2DProj`, `texture2DGrad`, `textureCube`, `texture`, `texelFetch`, `dFdx`, `dFdy`, `fwidth` |
+| One function | exactly one definition of `vec4 shade(vec2 p)` (the pixel's name is free) |
+| Size | at most 8 KiB, 3000 tokens, 16 brackets (`(` and `[`) and 8 blocks (`{`) deep, 16 functions, names of 32 characters; no recursion |
+| Cost | each operator and call counts 1, `sin cos tan asin acos atan pow exp exp2 log log2 sqrt inversesqrt normalize length distance mod` count 4, `texture2D` 8, a call of one of the source's own functions what its body costs, all times the runs of the loops round it; at most 2000 |
+
+It checks what can be checked from the text. It does not say whether the source is GLSL (the device's
+compiler decides that) or how long it takes on the chip. That is for the part that follows, and what is
+planned for it, none of it built yet, is that a device measures it and draws the frames instead for a
+program that is too slow, fails to compile or fails any other way, at night, when the device is hot, and
+on devices whose graphics driver is not one it trusts with a program (a Spot, and the Shows with the old
+Mali kernel driver, to begin with). `turn.shader.state` (`{"name": "ring", "state": "checking|ready|refused|off", "reason":
+"slow|compile|probe|device|night|heat"}`) is what a device will say of a program as it learns; the event
+is defined, and **this level sends none**. An add-on treats a state or a reason it does not know as a
+reason to expect frames.
+
+To check a source in an add-on's own tests, call `addonapi.ValidTurnShader(source)`, which returns the
+estimated `Cost` or an error; `mkcatalog -shader FILE` does it for a file. The catalog never holds a
+shader's source (it is sent at run time, like a pack), so the catalog's check is only that the entry
+lists `turn.shader` with `turn.style`, and requires `turn1` and `turn3`.
+
+`Client.PutTurnShader` checks a shader as the device does and puts it. In the fake daemon,
+`turn.shader` is checked the same way, and the log says
+`shader "ring" checked (cost 25 of 2000); this fake has no GPU: frames are shown`; the pack's frames are
+what it draws.
 
 ## Skins (`skin1`)
 
@@ -2472,7 +2597,9 @@ A turn look (`turn.pack`) is checked as a device checks it: every frame is decod
 its place, how many frames and bytes it takes, and which phases are its own and which borrowed, or which
 frame a device would refuse. With `-png`, it also draws each phase as a Show draws it (`-size show5` or
 `show8`), beside the page's PNG as `NAME-turn-PHASE.png`, with a turn's words under the pictures; a look
-laid over the page (`over`) is drawn over a home page with the turn screen it names.
+laid over the page (`over`) is drawn over a home page with the turn screen it names. A shader
+(`turn.shader`, `turn3`, a fork extension) is checked as a device checks it and its cost logged; the fake
+has no GPU, so it says the frames are shown and draws those.
 
 A skin pack (`skin.pack`) is checked as a device checks it: each file on `skin.file`, and the whole
 pack on `skin.pack` (including readability and known fonts). The log says the skin's details, or
@@ -2544,7 +2671,8 @@ in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`.
 `RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
 in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`. `Client.PutTurnFrame`,
-`SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`); `Client.PanelTake` and
+`SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`), and `PutTurnShader` puts a drawing
+program for it (`turn3`, a fork extension); `Client.PanelTake` and
 `PanelRelease` take and give back the panel, and `Client.WatchPanel` has its events arrive decoded on
 a channel of their own (`panel1`); `Client.DeviceStatus` and `AlarmsList` ask `device.status` and
 `alarms.list` (`device1`); `Client.LibraryForget` asks `library.forget`; and `Canvas` and

@@ -62,6 +62,7 @@ var needs = map[string]string{
 	addonapi.OpTurnFrame:      addonapi.CapTurnStyle,
 	addonapi.OpTurnPack:       addonapi.CapTurnStyle,
 	addonapi.OpTurnClear:      addonapi.CapTurnStyle,
+	addonapi.OpTurnShader:     addonapi.CapTurnShader,
 	addonapi.OpSkinFile:       addonapi.CapScreenSkin,
 	addonapi.OpSkinPack:       addonapi.CapScreenSkin,
 	addonapi.OpSkinClear:      addonapi.CapScreenSkin,
@@ -375,7 +376,7 @@ func (s *Server) handle(c *conn, req addonapi.Request) (any, error) {
 		return s.imageOp(c.a, req)
 	case addonapi.OpPanelTake, addonapi.OpPanelRelease:
 		return s.panelOp(c, req)
-	case addonapi.OpTurnFrame, addonapi.OpTurnPack, addonapi.OpTurnClear:
+	case addonapi.OpTurnFrame, addonapi.OpTurnShader, addonapi.OpTurnPack, addonapi.OpTurnClear:
 		return s.turnOp(c.a, req)
 	case addonapi.OpSkinFile, addonapi.OpSkinPack, addonapi.OpSkinClear:
 		return s.skinOp(c.a, req)

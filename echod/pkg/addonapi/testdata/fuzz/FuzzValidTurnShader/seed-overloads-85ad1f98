@@ -1,0 +1,2 @@
+go test fuzz v1
+string("float f(float x) { return x; }\nfloat f(vec2 x) { return sin(x.x); }\nvec4 shade(vec2 p);\nvec4 shade(vec2 p) { return vec4(f(p.x)); }\nvec4 shade(float q) { return vec4(q); }")

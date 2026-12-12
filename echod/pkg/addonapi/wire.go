@@ -53,6 +53,9 @@ const (
 	// LevelTurn2 extends turn.style packs with per-phase headings, word styling or picture-only mode,
 	// installed font selection, and a pack frame rate overridden per phase (turn.go).
 	LevelTurn2 = "turn2"
+	// LevelTurn3 is a fork extension, not part of the upstream API: a small drawing program for a turn
+	// look (turn.shader, shader.go), beside turn.style, with the fallback of the look's own frames.
+	LevelTurn3 = "turn3"
 	// LevelPage1 is the page's options: a page on the whole screen (screen.full), and an add-on whose
 	// tile is left out of the drawer's Add-ons tab (addon.json's "drawer": false).
 	LevelPage1 = "page1"
@@ -136,9 +139,15 @@ const (
 // said; with CapVoiceEvents beside it, it knows when a turn happens as any such add-on does.
 const CapTurnStyle = "turn.style"
 
+// CapTurnShader ("turn3", a fork extension) lets the add-on give the device a small drawing program
+// for a phase of its turn look, which the device runs on its graphics chip where it can and replaces
+// by the look's frames where it cannot (shader.go). It is in bold on the consent screen and needs
+// CapTurnStyle: the frames are what is drawn when the program is not.
+const CapTurnShader = "turn.shader"
+
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapSoundTone, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapRadioControl, CapScreen, CapScreenFull, CapScreenFace, CapScreenHold, CapPanel, CapTurnStyle, CapScreenSkin, CapVoiceEvents, CapVoiceTranscripts, CapMicListen, CapWakeDetect, CapHARead, CapHACall, CapLibraryRead,
+	CapEntities, CapMedia, CapRadioControl, CapScreen, CapScreenFull, CapScreenFace, CapScreenHold, CapPanel, CapTurnStyle, CapTurnShader, CapScreenSkin, CapVoiceEvents, CapVoiceTranscripts, CapMicListen, CapWakeDetect, CapHARead, CapHACall, CapLibraryRead,
 	CapButtons, CapDeviceState, CapAlarmsRead}
 
 // Ops an add-on can ask for.
@@ -184,6 +193,9 @@ const (
 	OpTurnPack  = "turn.pack"
 	OpTurnClear = "turn.clear"
 
+	// A drawing program for a turn look, with the turn.shader capability (shader.go).
+	OpTurnShader = "turn.shader"
+
 	// Stage 3, with the voice.events capability.
 	OpVoiceStatus = "voice.status"
 	// Stage 3, with ha.read and ha.call.
@@ -212,6 +224,9 @@ const (
 	EventPanelTouch = "panel.touch"
 	EventPanelKey   = "panel.key"
 	EventPanelInput = "panel.input"
+
+	// What became of a drawing program, with the turn.shader capability (shader.go).
+	EventTurnShaderState = "turn.shader.state"
 
 	// Stage 3, with the voice.events capability.
 	EventVoice = "voice"

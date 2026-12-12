@@ -1,0 +1,2 @@
+go test fuzz v1
+string("float f(float x) { return f(x); }\nvec4 shade(vec2 p) { return vec4(f(1.0)); }\n")
