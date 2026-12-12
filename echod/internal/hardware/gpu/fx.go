@@ -88,7 +88,8 @@ type Overlay struct {
 	// Every, for how long: the helper draws the frame again every Every, up to For after the request or
 	// until the next request, with `since` moving on. Zero is once.
 	Every, For time.Duration
-	// Kept says the canvas is as the last Present or FxPresent left it, so it is not copied again.
+	// Kept says the canvas is as the last Present or FxPresent left it, so it is not copied again. A
+	// helper that no FxPresent has copied the canvas to yet is given it all the same.
 	Kept bool
 	// Tag, when not 0, has the helper count the frames it shows from now on under that number, and say
 	// how they went on stderr (StatsOn). 0 counts nothing.
@@ -103,6 +104,7 @@ type fxState struct {
 	items  map[int]*fxItems
 	params *buffer // the frame program's numbers
 	nparam int     // vec4s in params
+	canvas bool    // an FxPresent has copied the canvas to this helper
 }
 
 type fxTex struct {
@@ -145,6 +147,8 @@ func (d *Display) FxPresent(src *image.RGBA, o *Overlay) error {
 	err = d.fxSend(h, o)
 	if broken(err) {
 		drop(err)
+	} else if err == nil {
+		d.fx.canvas = true
 	}
 	return err
 }
@@ -180,9 +184,15 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 			return err
 		}
 	}
+	// A new helper's canvas is empty, whatever the caller kept: it is copied to it once.
 	var flags uint32
-	if o.Kept {
+	if o.Kept && d.fx.canvas {
 		flags |= 1
+	}
+	// The frame program reads the textures the overlay gives; the items' own are in their Reads.
+	var reads uint32
+	for _, t := range o.Textures {
+		reads |= 1 << t.Slot
 	}
 	n := len(o.Params)
 	if n > fxParams {
@@ -209,7 +219,7 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 		fds = d.fx.params.fdFor()
 	}
 	_, err := h.call(request{op: opFxPresent, a: [7]uint32{
-		flags, uint32(o.Frame.Slot), uint32(n), 0, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond), o.Tag,
+		flags, uint32(o.Frame.Slot), uint32(n), reads, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond), o.Tag,
 	}}, fds)
 	if err == nil && fds != nil {
 		d.fx.params.given()
