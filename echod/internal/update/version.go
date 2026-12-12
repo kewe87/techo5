@@ -7,8 +7,11 @@ import (
 
 // Ranking two versions the way Home Assistant does, so the device can act on the same answer the card
 // shows. AwesomeVersion, which is what Home Assistant ranks with, compares the dotted numerals as
-// numbers, throws away anything after the underscore, and sorts a prerelease below the release of the
-// same numbers: v0.7.13 beats v0.7.9, and v0.8.0-beta.4 loses to v0.8.0.
+// numbers (as many as there are: v1.6.73.1 is past v1.6.73), and sorts a prerelease below the release of
+// the same numbers: v0.7.13 beats v0.7.9, and v0.8.0-beta.4 loses to v0.8.0. Anything after the
+// underscore is thrown away by Home Assistant's ESPHome integration before it ranks two versions
+// (ESPHomeUpdateEntity.version_is_newer), as it is here, since AwesomeVersion alone cannot rank a
+// version with a build suffix.
 //
 // Only versions matching versionPattern get here — ValidVersion refuses the rest before a manifest is
 // believed — so this does not have to rank names, dates or tags. Anything it cannot read says so with

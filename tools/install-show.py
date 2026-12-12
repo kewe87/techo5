@@ -69,7 +69,7 @@ from techo5lib import (CONSOLE_TECHO5, LET_ADD_HELP, LET_ADD_MARKER, Adb, Consol
                        ask_name, ask_wifi, check_gift, check_let_add, check_let_add_release, check_serial_access, collect_evidence, confirm,
                        console_hint, default_dir, fail, fetch_json, let_add_done, list_consoles, md5, need,
                        new_api_key, note, pick_unit, run_main, step, valid_api_key, wait_for, wifi_conf,
-                       write_private)
+                       release_numbers, write_private)
 
 REPO = 'kewe87/techo5'
 # The LineageOS kernel commit TECHO5's kernel is rebuilt from: the vendor modules only load on it.
@@ -498,8 +498,7 @@ def default_key_file(backup):
 
 
 def show_version(tag):
-    m = re.match(r'^v(\d+)\.(\d+)\.(\d+)$', tag)
-    return tuple(int(x) for x in m.groups()) if m else None
+    return release_numbers(tag)
 
 
 def boot_name(dev, tag):

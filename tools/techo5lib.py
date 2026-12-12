@@ -591,18 +591,27 @@ def check_let_add(a, **given):
              % ', '.join(clash))
 
 
+def release_numbers(version):
+    """The numbers of a release's version as a tuple, (1, 6, 73) for vX.Y.Z and (1, 6, 73, 1) for
+    vX.Y.Z.N, which is what a fork names its release when it counts its own on top of the release it
+    is built on (v1.6.73.1_kw87). Build detail after an underscore is dropped, as the daemon and Home
+    Assistant do. None for anything else, a prerelease and a tag name included."""
+    m = re.match(r'^v(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:_[0-9A-Za-z.-]+)?$', version or '')
+    return tuple(int(x) for x in m.groups() if x is not None) if m else None
+
+
 def check_let_add_release(a, version):
     """--let-home-assistant-add needs a release whose daemon knows the marker (LET_ADD_MIN_RELEASE).
-    version is the release's (vX.Y.Z), or None for images of one's own, which say nothing about it: those
-    are taken as they are, with a note."""
+    version is the release's (vX.Y.Z, or vX.Y.Z.N and _build detail on a fork's), or None for images of one's
+    own, which say nothing about it: those are taken as they are, with a note."""
     if not a.let_home_assistant_add:
         return
     if version is None:
         note('--let-home-assistant-add: your own images must carry a daemon from v%d.%d.%d or later, '
              'or the device ignores the marker and waits with no key' % LET_ADD_MIN_RELEASE)
         return
-    m = re.match(r'^v(\d+)\.(\d+)\.(\d+)$', version)
-    if not m or tuple(int(x) for x in m.groups()) < LET_ADD_MIN_RELEASE:
+    numbers = release_numbers(version)
+    if not numbers or numbers < LET_ADD_MIN_RELEASE:
         fail('--let-home-assistant-add needs release v%d.%d.%d or later, and %s is older: its daemon does not '
              'know the marker, and the device would wait with no key. Install a newer release with '
              '--release, or leave the switch out and add the device with its key' % (LET_ADD_MIN_RELEASE + (version,)))

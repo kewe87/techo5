@@ -77,6 +77,13 @@ func TestValidRefusesAVersionHomeAssistantCannotRank(t *testing.T) {
 		"v0.4.10-beta.4":       true,
 		"0.5.10":               true, // Releases before the tags carry no v, and AwesomeVersion ranks either.
 		"v0.5.10_20260922":     true, // Build detail, which Home Assistant truncates at the underscore.
+		"v1.6.73.1_kw87":       true, // A fork's release: its base's three numbers and a count of its own.
+		"v1.6.73.12":           true,
+		"v1.6.73.1-rc.1_kw87":  true,
+		"v1.6.73.1.1":          false, // One more number than that is not a release.
+		"v1.6.73.1.1_kw87":     false,
+		"v1.6.73.":             false,
+		"v1.6.73._kw87":        false,
 		"dot-v0.5.10":          false,
 		"spot-v0.4.10":         false,
 		"":                     false,
