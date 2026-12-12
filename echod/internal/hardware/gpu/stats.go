@@ -10,5 +10,9 @@ import "os"
 // tagged, nothing counted and nothing said.
 const StatsEnv = "TECHO5_FXSTATS"
 
-// StatsOn is whether the frames are to be counted (StatsEnv).
-func StatsOn() bool { return os.Getenv(StatsEnv) == "1" }
+// statsForced is set at link time (-ldflags "-X .../hardware/gpu.statsForced=1") for a test build that counts
+// without the daemon's environment; "1" is on, anything else leaves it to StatsEnv.
+var statsForced = ""
+
+// StatsOn is whether the frames are to be counted (StatsEnv, or a build that forces it).
+func StatsOn() bool { return statsForced == "1" || os.Getenv(StatsEnv) == "1" }
