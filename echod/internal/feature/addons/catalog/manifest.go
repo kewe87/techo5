@@ -332,6 +332,11 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapWakeDetect) && !slices.Contains(caps, addonapi.CapMicListen) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapWakeDetect, addonapi.CapMicListen)
 	}
+	// A drawing program for a turn look falls back to the look's frames where it is not drawn, so it
+	// never stands on its own.
+	if slices.Contains(caps, addonapi.CapTurnShader) && !slices.Contains(caps, addonapi.CapTurnStyle) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapTurnShader, addonapi.CapTurnStyle)
+	}
 	// Holding the screen holds the add-on's page, in answer to Home Assistant.
 	if slices.Contains(caps, addonapi.CapScreenHold) {
 		if !slices.Contains(caps, addonapi.CapScreen) {

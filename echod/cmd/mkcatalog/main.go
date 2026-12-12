@@ -20,6 +20,11 @@
 // With -pin it measures a downloaded file instead, and prints the url, sha256 and size an entry pins it
 // by, so an entry is never typed by hand; with -file as well, the pin is an extra file's, under that
 // name (catalog.File).
+//
+// A catalog never holds an add-on's shader source (turn.shader, a fork extension): the add-on sends it
+// when it runs, and the catalog entry only pins its binary and says it has the capability. So a catalog
+// cannot be held to the shader rules, and a reviewer checks the source itself with -shader, which runs
+// the check a device runs (addonapi.ValidTurnShader).
 package main
 
 import (
@@ -37,6 +42,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 func main() {
@@ -49,10 +55,18 @@ func main() {
 		pin      = flag.String("pin", "", "URL=FILE: print the url, sha256 and size an entry pins FILE by, and nothing else")
 		manifest = flag.String("manifest", "", "an add-on's addon.json to check, against its entry in -in when it has one, and nothing else")
 		file     = flag.String("file", "", "with -pin: the name an extra file is installed under, to print its pin as an entry's \"files\" lists it")
+		shader   = flag.String("shader", "", "an add-on's shader source (turn.shader) to check as a device checks it, and nothing else")
 	)
 	flag.Var(&previous, "previous", "a catalog published now, of either format, whose serial this one has to be above; once for each")
 	flag.Parse()
 
+	if *shader != "" {
+		if err := checkShaderFile(os.Stderr, *shader); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *manifest != "" {
 		if err := checkManifest(os.Stderr, *manifest, *in); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -284,6 +298,22 @@ func checkManifest(w io.Writer, path, in string) error {
 		}
 	}
 	fmt.Fprintf(w, "mkcatalog: %s is %s %s, a manifest a device would take; the catalog has no entry for it yet\n", path, m.ID, m.Version)
+	return nil
+}
+
+// checkShaderFile reads a shader's source as a device does when an add-on sends it, and says what it
+// would cost, or every reason it would be refused.
+func checkShaderFile(w io.Writer, path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	c, err := addonapi.ValidTurnShader(string(b))
+	if err != nil {
+		return fmt.Errorf("mkcatalog: %s: %w", path, err)
+	}
+	fmt.Fprintf(w, "mkcatalog: %s is a shader a device would take: estimated cost %d of %d, loops weigh %d of %d, reads %d pictures\n",
+		path, c.Total, addonapi.MaxShaderCost, c.Loops, addonapi.MaxShaderLoopWeight, c.Samplers)
 	return nil
 }
 

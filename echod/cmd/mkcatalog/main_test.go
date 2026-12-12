@@ -128,6 +128,25 @@ func TestCheckManifest(t *testing.T) {
 	}
 }
 
+// A shader source is checked as a device checks it: taken with its cost, or refused with the lines.
+func TestCheckShaderFile(t *testing.T) {
+	dir := t.TempDir()
+	var b bytes.Buffer
+	good := write(t, dir, "ring.glsl", "vec4 shade(vec2 p) { return texture2D(t0, p / size) * level; }\n")
+	if err := checkShaderFile(&b, good); err != nil || !strings.Contains(b.String(), "a shader a device would take: estimated cost 10 of 2000") ||
+		!strings.Contains(b.String(), "reads 1 pictures") {
+		t.Errorf("a good shader: %v %q", err, b.String())
+	}
+	bad := write(t, dir, "bad.glsl", "uniform float k;\nvec4 shade(vec2 p) {\n  while (true) { }\n  return vec4(k);\n}\n")
+	err := checkShaderFile(&b, bad)
+	if err == nil || !strings.Contains(err.Error(), `line 1: "uniform" is not allowed`) || !strings.Contains(err.Error(), `line 3: "while" is not allowed`) {
+		t.Errorf("a bad shader: %v", err)
+	}
+	if err := checkShaderFile(&b, filepath.Join(dir, "none.glsl")); err == nil {
+		t.Error("a file that is not there")
+	}
+}
+
 func TestPin(t *testing.T) {
 	dir := t.TempDir()
 	f := write(t, dir, "x", "hello")

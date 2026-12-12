@@ -57,6 +57,9 @@ func (f fakeTurn) TurnChanged(id string) {
 		}
 		f.d.say("the turn look is set: %s, %d frames, %d of %d bytes; phases %s", where, len(tf.Frames),
 			f.d.srv.TurnUsed(id), addonapi.MaxTurnBudget, strings.Join(phases, ", "))
+		if names := tf.Pack.ShaderNames(); len(names) > 0 {
+			f.d.say("the turn look names the shaders %s; this fake draws the phases' frames in their place", strings.Join(names, ", "))
+		}
 		f.draw(tf)
 	}
 	if len(tf.Pack.Ring) > 0 {
@@ -71,6 +74,14 @@ func (f fakeTurn) TurnChanged(id string) {
 		}
 		f.d.say("the ring look is set: %s", strings.Join(ring, ", "))
 	}
+}
+
+// TurnShaderPut is a shader the add-on put (turn.shader), which the server has checked as a device does
+// (addonapi.ValidTurnShaderPut). The fake has no graphics chip, so it says so, and answers "frames": the
+// look's frames are what it draws, as a device does where it cannot draw the program.
+func (f fakeTurn) TurnShaderPut(id, name string, cost addonapi.Cost) string {
+	f.d.say("shader %q checked (cost %d of %d); this fake has no GPU: frames are shown", name, cost.Total, addonapi.MaxShaderCost)
+	return addonapi.TurnDrawsFrames
 }
 
 // draw writes each phase of the look, as a Show draws it, beside the -png path: NAME-turn-PHASE.png.
