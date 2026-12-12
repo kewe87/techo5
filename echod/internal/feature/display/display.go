@@ -3613,9 +3613,15 @@ func (d *Display) frame() (next time.Duration) {
 	d.calendarScene(&s, now)
 	d.alertScene(&s, now)
 	d.mu.Lock()
-	s.showWeather = (s.phase == "idle" || s.phase == "lingering") && now.Before(d.weatherUntil)
+	s.showWeather = pageOwns(s.phase, now, d.weatherUntil, turnGapLeft(now, d.viewAt))
 	s.showRadar = s.showWeather && d.radar
+	asked := now.Before(d.weatherUntil) || now.Before(d.calUntil)
 	d.mu.Unlock()
+	if gap := turnGapLeft(now, at); gap > 0 && asked {
+		// A page waits out the turn state's last change (turnGap): the frame that shows it is not left
+		// to the idle clock's second.
+		defer func() { next = min(next, gap) }()
+	}
 	if s.showWeather {
 		s.forecast = home.Get().Forecast()
 		// Asked for while the forecast is up, so the rain map is there by the time its button is
