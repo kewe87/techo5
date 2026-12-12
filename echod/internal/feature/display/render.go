@@ -49,6 +49,9 @@ type scene struct {
 	// for none.
 	notifyPulse float64
 
+	// dock is the Jarvis ring docked to the page an answer brought, whose phase is idle then (dock_scene.go).
+	dock dockView
+
 	streaming bool // the camera is being streamed (feature/camstream)
 	listening bool // the room is being listened to in a browser (feature/babymon)
 
@@ -817,6 +820,7 @@ func (r *renderer) draw(s scene) {
 		}
 	}
 	defer r.turnCue(s)
+	defer r.dockRing(s) // the Jarvis ring over the page its dock holds (dock_render.go)
 	// Clear faceAt whenever this frame does not actually draw the home face (e.g. an early return,
 	// Now Playing, or a big timer), while preserving it across rainbowKept above.
 	faceDrawn := false

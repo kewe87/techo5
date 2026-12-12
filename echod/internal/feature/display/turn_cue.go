@@ -87,8 +87,13 @@ func turnOverBase(over string) string {
 
 // pageIdle is whether the page is up for a turn in the phase given: idle, or any phase under a cue,
 // which leaves the page up. What the touch side asks before handing a finger to a page, so it is
-// the same page the frame drew.
-func pageIdle(phase string) bool { return phase == "idle" || cueOn() }
+// the same page the frame drew. The Jarvis dock holds an answer's page up over the talk, and a finger on
+// it is the page's once the ring is in its corner (dockHoldsPage, set by the dock, false where there is
+// none).
+func pageIdle(phase string) bool { return phase == "idle" || cueOn() || dockHoldsPage() }
+
+// dockHoldsPage is whether the Jarvis dock holds a page up that is to take a finger (dock_scene.go).
+var dockHoldsPage = func() bool { return false }
 
 // cueTurn takes a turn off the page when turns are a cue: page is the phase the page is drawn for,
 // idle, so whatever was up stays up; cue is the turn's own phase, for the light; and the words are

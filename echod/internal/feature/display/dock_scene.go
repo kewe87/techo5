@@ -1,0 +1,255 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
+)
+
+// The Jarvis dock in the frame: what the display tells the machine (dock.go) each frame, and what it does
+// with what the machine says. The machine decides when a page is up behind the ring and when the talk
+// is over; this file makes the frame agree, in the way the Cue turn screens have already worked out
+// (turn_cue.go): while the dock holds a page the scene's phase is idle, so every page and every rule
+// that is tied to idle goes on working unchanged, and the turn's own phase waits in the scene's dock.
+//
+// Nothing here draws the dock. Until the compositor (it is the next step) the ring does not slide: the
+// machine's k is a cut. While it is below dockCutAt the turn screen is what the frame draws, the Jarvis
+// ring full in the middle; from there the page takes the screen, and the same ring, full, is drawn over
+// it for as long as the microphones are open (dockRing). Where the Jarvis look is not the turn screen, or
+// the GPU is not there to draw it, the machine is out and nothing here changes anything.
+
+const (
+	// dockCutAt is how far in the corner the ring has to be for the page to take the screen, while the
+	// slide is a cut.
+	dockCutAt = 0.5
+	// dockRingAt is how much of the ring has to be there for it to be drawn over the page, while the
+	// fading is a cut.
+	dockRingAt = 0.5
+	// dockDrawTimeout is how long a page the machine asked the canvas for may stay undrawn before the
+	// display gives it up: the page comes by the way it always has, after the talk.
+	dockDrawTimeout = 3 * time.Second
+	// dockHoldMax is the most of the time between two frames that a held page's time is put back: a
+	// screen that was dark for an hour does not hold a page for an hour.
+	dockHoldMax = 2 * time.Second
+)
+
+// dockState is the display's side of the dock. It is guarded by Display.mu, but for m, which only the
+// frame touches.
+type dockState struct {
+	m   dockMachine
+	out dockOut // what the machine said last
+
+	// answer is the page the last answer asked for, which the dock is to take care of; "" when none.
+	// shown is that the dock has had it on the screen.
+	answer answerRef
+	shown  bool
+
+	pageUp  bool // the dock holds a page on the screen in this frame
+	holds   bool // ... and a finger on it is the page's
+	blocked bool // the last frame had something up that no turn's light goes over
+
+	holdAt    time.Time // the frame before, while a page's time is being held
+	waitSince time.Time // when the machine's page was first asked of the canvas and not drawn
+	active    bool      // a talk was on in the last frame
+	ran       bool      // the machine was in during the talk that is on or has just been
+}
+
+// dockView is what a frame's scene says of the dock.
+type dockView struct {
+	out dockOut
+	// page is the page the dock holds on the screen ("" when it holds none), ring the Jarvis ring over it
+	// (nil when none is drawn there), and pace whether the frames are to come as fast as the ring's.
+	page string
+	ring *eqView
+	pace bool
+}
+
+// dockHolds is dockState.holds for the touch side, which asks pageIdle without the display (turn_cue.go).
+var dockHolds atomic.Bool
+
+func init() { dockHoldsPage = dockHolds.Load }
+
+// dockAsked is a page asked for by the voice assistant (showPage): the dock is to take care of it, if it
+// came up.
+func (d *Display) dockAsked(page string, ok bool) {
+	if !ok {
+		return
+	}
+	now := time.Now()
+	if a, is := answerOf(page, now); is {
+		d.mu.Lock()
+		d.dock.answer, d.dock.shown = a, false
+		d.mu.Unlock()
+	}
+}
+
+// dockAskedLocked is the forecast or the rain map asked for by a question about them (changed()).
+func (d *Display) dockAskedLocked(radar bool) {
+	kind := "weather"
+	if radar {
+		kind = "radar"
+	}
+	d.dock.answer, d.dock.shown = answerRef{kind: kind, at: time.Now()}, false
+}
+
+// wantLocked is the page of the answer that the dock is to take care of, and its painter: the page asked
+// for that is up or on its way, and "" when it was put away or has run out, which also forgets the answer.
+func (dk *dockState) wantLocked(d *Display, now time.Time) (string, answerPainter) {
+	a := dk.answer
+	if a.kind == "" {
+		return "", nil
+	}
+	if mk := answerPainters[a.kind]; mk != nil {
+		p := mk(d, a)
+		// A forecast that is armed has no time yet, and may wait for the talk to be over; once it has been
+		// on the screen it is up or it is gone.
+		if p.Up(now) || (p.Pending() && !dk.shown) {
+			return a.want(), p
+		}
+	}
+	dk.answer, dk.shown = answerRef{}, false
+	return "", nil
+}
+
+// pageGapLocked is how much of the gap after the turn's last change of state a page waits out
+// (turnGapLeft), none while the dock holds the page: the machine bridges the gaps itself.
+func (d *Display) pageGapLocked(now time.Time) time.Duration {
+	if d.dock.pageUp {
+		return 0
+	}
+	return turnGapLeft(now, d.viewAt)
+}
+
+// dockNoTouchLocked is whether a page the frame drew is not to have the finger: the dock holds it, and
+// the ring has not come so far into the corner that its buttons are all there. A tap there is the turn's,
+// as it is on the turn screen.
+func (d *Display) dockNoTouchLocked() bool { return d.dock.pageUp && !d.dock.holds }
+
+// weatherScene says whether the forecast or the rain map is the page in this frame, and whether a page
+// is asked for that has not come yet (the frame's own wait for it).
+func (d *Display) weatherScene(s *scene, now time.Time) (asked bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	s.showWeather = pageOwns(s.phase, now, d.weatherUntil, d.pageGapLocked(now))
+	s.showRadar = s.showWeather && d.radar
+	return now.Before(d.weatherUntil) || now.Before(d.calUntil)
+}
+
+// dockSeen is the end of a frame's scene: whether something is up that no turn's light goes over, for
+// the next frame's dock (the one list of them is turnLightBlocked).
+func (d *Display) dockSeen(s *scene) {
+	blocked := turnLightBlocked(*s) || s.redClockFace()
+	d.mu.Lock()
+	d.dock.blocked = blocked
+	d.mu.Unlock()
+}
+
+// dockScene steps the machine for this frame, with the turn as the voice has it (view, changed at at),
+// and makes the scene say what the machine says. It runs before the pages' scenes, so what it does to the
+// scene's phase and to the pages' times is what they find.
+func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
+	dk := &d.dock
+	enabled := equalizerOn() && turnStyleValue() == "jarvis" && fxOverlayReady()
+	phase := view.Phase
+	if s.phase == "idle" {
+		phase = "idle" // a screen command's turn is no turn on the screen (quiet)
+	}
+
+	d.mu.Lock()
+	want, p := dk.wantLocked(d, now)
+	drawn := ""
+	if p != nil && dk.out.Page == want && p.Ready(now) {
+		drawn = want
+	}
+	blocked := dk.blocked || s.call.Phase != phone.Idle || s.ring.any()
+	d.mu.Unlock()
+
+	out := dk.m.Step(now, dockIn{
+		Enabled: enabled, Blocked: blocked, GPU: true, Night: nightNow(now),
+		Phase: phase, Audio: view.Audio, GapLeft: turnGapLeft(now, at), Failed: view.Failed != "",
+		Want: want, Drawn: drawn,
+	})
+
+	// The page is on the screen from the moment the ring is half the way in, until it has been half the
+	// way out, and only for the page that is wanted.
+	up := want != "" && out.Overlay && out.Page == want && out.Springs[0].Target == 1 && out.K >= dockCutAt &&
+		(out.State == dockDocking || out.State == dockDocked || out.State == dockFading)
+
+	d.mu.Lock()
+	if out.Release != dockKeep {
+		// The page of the last talk is used up, or the request failed: the page and what it armed go, in
+		// this frame, so that the scene below does not find them.
+		if p != nil {
+			p.Close()
+		}
+		dk.answer, dk.shown = answerRef{}, false
+		want, p, up = "", nil, false
+	}
+	if out.HoldTimers && p != nil {
+		var dt time.Duration
+		if !dk.holdAt.IsZero() {
+			dt = min(max(now.Sub(dk.holdAt), 0), dockHoldMax)
+		}
+		dk.holdAt = now
+		p.Hold(now, dt, up)
+	} else {
+		dk.holdAt = time.Time{}
+	}
+	switch {
+	case out.Page == "" || out.Page == drawn:
+		dk.waitSince = time.Time{}
+	case dk.waitSince.IsZero():
+		dk.waitSince = now
+	case now.Sub(dk.waitSince) > dockDrawTimeout:
+		slog.Warn("jarvis dock: the page was not drawn in time, left to come as it does without the dock", "page", out.Page)
+		dk.answer, dk.shown, dk.waitSince = answerRef{}, false, time.Time{}
+	}
+	if out.Active && !dk.active {
+		dk.ran = false // a new talk
+	}
+	dk.active = out.Active
+	if out.State != dockNone {
+		dk.ran = true
+	}
+	dk.shown = dk.shown || up
+	dk.pageUp, dk.holds = up, up && out.HoldsPage
+	dockHolds.Store(dk.holds)
+	was := dk.out.State
+	dk.out = out
+	ran := dk.ran
+	d.mu.Unlock()
+
+	if out.State != was && gpu.StatsOn() {
+		slog.Info("jarvis dock", "state", out.State, "from", was, "k", out.K, "f", out.F, "page", out.Page, "why", out.Why)
+	}
+
+	s.dock = dockView{out: out}
+	switch {
+	case up:
+		s.dock.page = want
+		if out.F >= dockRingAt {
+			s.dock.ring = eqFor(dockRingPhase(s.phase), nightNow(now), now)
+		}
+		s.phase, s.heard, s.reply = "idle", "", ""
+	case ran && !out.Active && s.phase == "lingering" && s.failed == "" &&
+		(out.State == dockNone || out.State == dockStanding || out.F < dockRingAt):
+		// The ring has gone out with the machine; what it left on the screen is not to linger as the
+		// turn screen the machine has no hand in. (A request that failed is to be read: it stays.)
+		s.phase, s.heard, s.reply = "idle", "", ""
+	}
+	s.dock.pace = s.dock.ring != nil || (out.Overlay && out.Moving)
+}
+
+// dockRingPhase is the turn's phase for the ring drawn over a page: at rest once the talk is over.
+func dockRingPhase(phase string) string {
+	if phase == "idle" || phase == "" {
+		return "lingering"
+	}
+	return phase
+}
