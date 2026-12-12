@@ -41,6 +41,7 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include "fxwait.h"
 #if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -557,6 +558,7 @@ static struct {
 	uint32_t fx_vbo_count[FX_ITEMSETS]; // the items each vertex buffer holds now
 	struct shm fx_imem[FX_ITEMSETS];
 	double fx_t0, fx_every, fx_until;
+	double fx_flip; // when the last frame of the effects was shown: what a frame that draws itself waits on
 
 	// camera
 	GLuint p_unpack, p_develop, p_yuyv, p_planar;
@@ -1555,8 +1557,10 @@ static int fx_draw(void)
 			return err;
 	}
 	int err = show();
-	if (!err)
+	if (!err) {
+		g.fx_flip = now_ms();
 		fxs_flip();
+	}
 	return err;
 }
 
@@ -1676,6 +1680,14 @@ static int fx_again(void)
 	return fx_draw();
 }
 
+// panel_period is the panel's frame time in ms: from its mode on DRM, 60 a second on the framebuffer.
+static double panel_period(void)
+{
+	if (g.fb < 0 && g.mode.clock > 0 && g.mode.htotal && g.mode.vtotal)
+		return (double)g.mode.htotal * g.mode.vtotal / g.mode.clock;
+	return 1000.0 / 60;
+}
+
 // fx_wait is how long to wait for a request before the frame in hand is drawn again, in ms; -1: for
 // as long as it takes, nothing moving.
 static int fx_wait(void)
@@ -1687,8 +1699,8 @@ static int fx_wait(void)
 		g.fx_every = 0;
 		return -1;
 	}
-	double next = g.fx_t0 + g.fx_every * (double)(int64_t)((t - g.fx_t0) / g.fx_every + 1);
-	return next > t ? (int)(next - t + 0.999) : 0;
+	// Against the last flip, not a grid of its own (fxwait.h): the panel's flip is the clock.
+	return (int)(fx_gap_ms(t, g.fx_flip, g.fx_every, panel_period()) + 0.999);
 }
 
 // ---- the framebuffer's panel ----
