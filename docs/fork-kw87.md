@@ -90,3 +90,37 @@ changes to add-on turn looks above offered to upstream, with their numbers.
 
 Upstream's `main` is merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
+
+### Staying close to upstream
+
+A new upstream release is tried against this fork before anyone merges it. The workflow
+`.github/workflows/upstream-watch.yml` (script: `tools/ci/upstream_watch.py`) looks once a day, at 05:17 UTC, for a
+new `vX.Y.Z` tag of the original. When there is one it merges the tag into a scratch copy of the base branch
+(`fork-fw`), then the feature branches in the order listed at the top of the workflow, and runs `go vet`, the ARM
+build and `go test` for every device's build tags (one job each, in parallel), `gofmt -l`,
+`tools/locale/status.py --check` and the two installer tests that need no Docker. The same checks run on the
+upstream tag alone, and **only a failure the tag does not have counts**: what upstream has broken itself is
+listed as known and does not fail the run. A test that fails and then passes on a second run is listed as
+flaky and does not count either.
+
+The result is the run's summary: a table of the merge (per branch: merged, conflict with the files, or not on
+`origin`) and one of the checks per build tags. A conflict in `docs/translating.md` alone is not one, the file is
+made again as above. The run fails on a conflict or a new failure, and GitHub mails the failed scheduled run. A
+tag is tried once for the same state of the branches (a finished run leaves an artifact, `upstream-watch-<tag>-<state>`,
+which the next days' runs find), so a red run mails once, not daily. The failures that are the fork's own
+(a branch that fails gofmt, say) fail the same way in every run, since they are compared with the tag alone and
+not with the fork before the merge.
+
+It reads this repository and the original's tags and nothing else: no secrets, no push, no release, no
+signature, and nothing opened, commented or posted at the original. The merges are never published.
+
+**When a run is red.** Open the run's summary and read the merge table first. For a conflict, merge the tag
+into the release branch by hand (`git fetch upstream --tags`, `git merge vX.Y.Z`), resolve it, and run the same
+checks locally (CONTRIBUTING.md lists them); the logs of each job are in the run's `result-*` artifacts.
+
+**Starting it by hand.** Actions, "upstream watch", Run workflow, with the tag to try (empty for the newest
+release); or `gh workflow run upstream-watch.yml -R kewe87/techo5 -f tag=v1.6.74`. A run started by hand always runs,
+also for a tag already tried. Scheduled workflows and the Run workflow button use the file on the repository's
+default branch, so the workflow has to be there (see the settings of the fork); the base and feature branches are
+read from `origin` whichever branch that is. To follow another release line, change `BASE_BRANCH` and
+`FEATURE_BRANCHES` at the top of the workflow.

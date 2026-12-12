@@ -1,0 +1,141 @@
+name: upstream watch
+
+# Early warning for this fork: once a day it looks for a new release (a vX.Y.Z tag) of the original,
+# TECHO5 upstream, and when there is one, merges it into a scratch copy of the fork's base branch, then
+# the fork's feature branches one by one, and runs the checks on the result: go vet, the ARM build and
+# go test for every device's build tags, gofmt, the translation status and the installer tests. The same
+# checks run on the upstream tag alone, and only a failure the tag does not have itself counts, so what
+# upstream has broken (known) shows in the report and does not turn the run red. The report is this run's
+# summary. A run fails on a merge conflict or a new failure, and GitHub mails a failed scheduled run.
+#
+# It signs nothing, builds no release and pushes nothing: it has read access to this repository, no
+# secrets, and talks to the original only to read its tags (git fetch). Nothing is opened, commented or
+# posted there. The merges are git worktrees of the runner and go away with it.
+#
+# A tag is tried once for the same state of the branches: a finished run leaves an artifact named
+# upstream-watch-<tag>-<state>, and the next day's run finds it and does nothing. A run started by hand
+# always runs, for the newest tag or the one given. A tag already in the base branch is not a new release.
+#
+# Scheduled workflows run from the default branch only (Settings, Branches), and a dispatch by hand
+# needs the file there too; docs/fork-kw87.md says where this fork keeps it. Every action is pinned to a
+# full commit SHA, the ones check.yml and build.yml use and no others; see build.yml for why.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream tag to try, e.g. v1.6.74 (empty: the newest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_URL: https://github.com/HuskerMinion/techo5
+  # The fork's release line, and the branches merged into it after the tag, in this order. A branch
+  # that is not on origin is skipped and said so in the report.
+  BASE_BRANCH: fork-fw
+  FEATURE_BRANCHES: turn-gap-fix branding edition-defaults addon-shader catalog-trust version-4part jarvis-dock
+  # One job each, in parallel; "show" is no tags.
+  DEVICE_TAGS: show dot dot,donut dot,cannoli dot,cannoli,brownie spot panel
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # to find the artifact of an earlier run
+    outputs:
+      run: ${{ steps.detect.outputs.run }}
+      marker: ${{ steps.detect.outputs.marker }}
+      plan: ${{ steps.detect.outputs.plan }}
+      matrix: ${{ steps.detect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Newest upstream release
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python3 -B tools/ci/upstream_watch.py detect
+
+  check:
+    needs: detect
+    if: needs.detect.outputs.run == 'true'
+    name: merge and check (tags ${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: '1.27'
+          cache-dependency-path: echod/go.sum
+
+      - name: Merge, check, and check the tag alone
+        env:
+          WATCH_PLAN: ${{ needs.detect.outputs.plan }}
+          LEG_NAME: ${{ matrix.name }}
+          LEG_TAGS: ${{ matrix.tags }}
+          LEG_EXTRAS: ${{ matrix.extras }}
+        run: python3 -B tools/ci/upstream_watch.py leg --work "$RUNNER_TEMP/watch"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: result-${{ matrix.name }}
+          path: watch-out/
+          if-no-files-found: warn
+
+  report:
+    needs: [detect, check]
+    if: always() && needs.detect.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: result-*
+          path: watch-out
+          merge-multiple: true
+
+      - name: Report
+        id: report
+        continue-on-error: true
+        env:
+          WATCH_PLAN: ${{ needs.detect.outputs.plan }}
+        run: python3 -B tools/ci/upstream_watch.py report
+
+      # Leaves the mark that stops the next days' runs from trying the same state again. Not left when a
+      # leg gave no result: that is a run to try again.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.report.outputs.complete == 'true'
+        with:
+          name: ${{ needs.detect.outputs.marker }}
+          path: watch-out/report.md
+
+      - name: Verdict
+        if: steps.report.outcome != 'success' || needs.check.result != 'success'
+        run: exit 1
