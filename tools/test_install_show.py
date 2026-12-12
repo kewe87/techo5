@@ -465,6 +465,25 @@ class LetHomeAssistantAdd(unittest.TestCase):
         lib.check_let_add_release(on, None)       # images of one's own: a note, not a stop
         lib.check_let_add_release(off, older)     # without the switch any release will do
 
+    def test_a_forks_release_names_are_read(self):
+        on = types.SimpleNamespace(let_home_assistant_add=True)
+        for v in ('v1.6.73.1_kw87', 'v1.6.75_kw87', 'v1.6.73.12', 'v2.0.0.1_kw87'):
+            lib.check_let_add_release(on, v)
+        for v in ('v1.6.43.9_kw87', 'v1.6.44.x', 'v1.6.73.1.1_kw87', 'v1.6.73.1-rc.1'):
+            with self.assertRaises(lib.Fail, msg=v):
+                lib.check_let_add_release(on, v)
+
+    def test_release_numbers(self):
+        self.assertEqual(lib.release_numbers('v1.6.73'), (1, 6, 73))
+        self.assertEqual(lib.release_numbers('v1.6.73_kw87'), (1, 6, 73))
+        self.assertEqual(lib.release_numbers('v1.6.73.1_kw87'), (1, 6, 73, 1))
+        self.assertEqual(lib.release_numbers('v1.6.73.1_kw87-b1'), (1, 6, 73, 1))
+        for v in (None, '', 'v1.6', 'v1.6.73.1.1', 'dot-v1.6.73', 'v0.0.0-dev', '1.6.73', 'v1.6.73.'):
+            self.assertIsNone(lib.release_numbers(v), v)
+        # What install-show.py asks it for: an earlier release's boot image, by the order of the numbers.
+        self.assertLess(lib.release_numbers('v1.6.73_kw87'), lib.release_numbers('v1.6.73.1_kw87'))
+        self.assertLess(lib.release_numbers('v1.6.73.1_kw87'), lib.release_numbers('v1.6.75'))
+
 
 class MdevConfParity(unittest.TestCase):
     def test_mdev_conf_and_shared_devices(self):

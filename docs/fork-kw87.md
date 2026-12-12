@@ -55,9 +55,14 @@ signature (`echod/internal/update/trust.go`, `tools/techo5lib.py`; the public ke
 `O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM=`). A device that takes an update from here runs what this fork
 published, as root, so trust it as you would the original's maintainer.
 
-Releases are named `vX.Y.Z_kw87`: the numbers are the TECHO5 release they are built on, and the part after the
-underscore marks the fork. Home Assistant and the device leave that part out when they compare versions, so
-`v1.6.75_kw87` ranks as `v1.6.75`.
+Releases are named `vX.Y.Z.N_kw87`: `X.Y.Z` is the TECHO5 release they are built on, `N` counts this fork's own
+releases on that base (`v1.6.73.1_kw87`, then `v1.6.73.2_kw87`; on the next base it starts again, at
+`v1.6.74.1_kw87`), and the part after the underscore marks the fork. The device ranks versions by their numbers,
+as many as there are: `v1.6.73.1` is past `v1.6.73` and below `v1.6.74`. Home Assistant's ESPHome integration
+leaves the underscore part out when it ranks two versions, and a manifest with more than four numbers is refused.
+This fork's first release was named `v1.6.75_kw87` (three numbers, and 1.6.75 although its base was 1.6.73); a
+device on it ranks above `v1.6.73.1_kw87` and is not offered it, so the first install of the new naming is made
+by hand (`slotctl install`), and the old release must not stay the feed's latest.
 
 **The add-on catalog does not load on this firmware.** TECHO5 signs the catalog with the same key as its releases, and this firmware trusts this fork's key only, so the Add-ons card reports that the catalog is not signed by the release key. Add-ons already installed keep running; new ones are put in /data/techo5-addons/<id>/ by hand, as the 	echo5-jarvis add-on was tried.
 
