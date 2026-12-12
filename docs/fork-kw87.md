@@ -47,6 +47,10 @@ adds the daemon's side: `hardware/gpu/fx.go`, the screen's `SetOverlay`, and a s
   start of one frame to the next. Measured on the Show 8 2nd gen with one add-on's look: 6.4 frames a second
   before, 13.7 after.
 - **A level between two loud steps draws both**, so a swell passes from one step to the next.
+- **Drawing programs for a look (`turn3`, `turn.shader`), not upstream's API**: an add-on may give a phase
+  a small GLSL program, held to a much smaller language than GLSL by a tokenizer before it goes near a
+  compiler (`addonapi.ValidTurnShader`). Only the wire and that checker are in so far; no device draws a
+  program yet and every answer is "frames". See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
 
 ### Updates and versions
 
