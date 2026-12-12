@@ -138,10 +138,15 @@ func Finish() {
 // and its ring breathes orange (led.Splash) while first run waits.
 func Settle() {
 	defer startPastHello()
+	// A device that starts from nothing here (a new one, a reset, a gift install) gets the whole
+	// edition preset; any other start gets it at most once (edition.go).
+	fresh := false
+	defer func() { applyEdition(fresh) }()
 	_, err := os.Stat(resetPath())
 	reset := err == nil
 	if reset {
 		wipe() // a reset for someone else asked for at the last run (reset.go)
+		fresh = true
 	}
 	c := config.Get()
 	if marked() {
@@ -153,6 +158,7 @@ func Settle() {
 			if !reset {
 				wipe()
 			}
+			fresh = true
 			if err := config.Set().FirstRun().Marked(); err != nil {
 				slog.Warn("saving first run to do failed", "err", err)
 			}
@@ -168,6 +174,7 @@ func Settle() {
 		slog.Warn("saving the first-run look failed", "err", err)
 		return
 	}
+	fresh = !done
 	slog.Info("first run", "set up already", done)
 }
 

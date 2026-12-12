@@ -377,6 +377,10 @@ func KeepOwn(c *Config, from Config) {
 
 	// Where this device is and whether it has been set up are its own, not a household's settings.
 	c.FirstRun = from.FirstRun
+	// Whether it has had the edition's preset is its own too: a file never carries it, and a restore
+	// that took it from the file would hand a device that had it the preset again at its next start,
+	// over the look it has just restored.
+	c.Edition = from.Edition
 	c.Home.Area = from.Home.Area
 
 	// What has the microphones or the camera take in the room: listening in, sending it to Home
