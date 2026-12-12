@@ -90,6 +90,9 @@ type Overlay struct {
 	Every, For time.Duration
 	// Kept says the canvas is as the last Present or FxPresent left it, so it is not copied again.
 	Kept bool
+	// Tag, when not 0, has the helper count the frames it shows from now on under that number, and say
+	// how they went on stderr (StatsOn). 0 counts nothing.
+	Tag uint32
 }
 
 // fxState is what the running helper has been given.
@@ -206,7 +209,7 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 		fds = d.fx.params.fdFor()
 	}
 	_, err := h.call(request{op: opFxPresent, a: [7]uint32{
-		flags, uint32(o.Frame.Slot), uint32(n), 0, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond),
+		flags, uint32(o.Frame.Slot), uint32(n), 0, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond), o.Tag,
 	}}, fds)
 	if err == nil && fds != nil {
 		d.fx.params.given()

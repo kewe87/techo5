@@ -242,6 +242,7 @@ func jarvisGPUOverlay(cx, cy int, R float64, v *eqView, line, hot color.RGBA, ga
 		Params: p,
 		Every:  16 * time.Millisecond,
 		For:    1500 * time.Millisecond,
+		Tag:    fxStatsTag(fxStateRing, v.phase),
 	}
 }
 

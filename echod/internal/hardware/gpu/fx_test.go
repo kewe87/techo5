@@ -153,6 +153,29 @@ func TestFxRefusalKeepsTheHelper(t *testing.T) {
 	}
 }
 
+// The tag the display gives a frame goes to the helper in the request's a[6], which counts the frames by
+// it; no tag is 0, which counts nothing.
+func TestFxPresentGivesTheHelperTheTag(t *testing.T) {
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	o := overlay(0, 1)
+	if err := d.FxPresent(nil, o); err != nil {
+		t.Fatal(err)
+	}
+	o.Tag = 15<<3 | 7
+	if err := d.FxPresent(nil, o); err != nil {
+		t.Fatal(err)
+	}
+	got := log.Ops("fxpresent")
+	if len(got) != 2 || !strings.HasSuffix(got[0], " tag=0") || !strings.HasSuffix(got[1], " tag=127") {
+		t.Errorf("presents: %q, want tag 0 and then 127", got)
+	}
+}
+
 // What the helper would refuse for its size is refused here, before a request is made.
 func TestFxPresentChecksWhatItIsGiven(t *testing.T) {
 	log := gputest.Use(t, gputest.Config{Panel: "4x8"})

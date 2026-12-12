@@ -246,6 +246,14 @@ func (d *Device) SetOverlay(o *gpu.Overlay) bool {
 	return true
 }
 
+// overlayTag is the tag of the overlay the next Present draws, 0 for none (frames.go).
+func (d *Device) overlayTag() uint32 {
+	if o := d.gpuPath.overlay; o != nil {
+		return o.Tag
+	}
+	return 0
+}
+
 // presentOverlay is the GPU's Present with o over the canvas. The panel shows more than the canvas
 // alone then, which the lift does not draw again (lit.present's false).
 func (d *Device) presentOverlay(src *image.RGBA, o *gpu.Overlay) error {

@@ -296,7 +296,7 @@ func serve() {
 			if len(fds) > 0 && n > 0 {
 				fxParams = mapped(fds[0], n*16)
 			}
-			say("fxpresent program=%d n=%d kept=%v every=%d for=%d fd=%v p0=%g", req.a[1], n, req.a[0]&1 != 0, req.a[4], req.a[5], len(fds) > 0, float0(fxParams))
+			say("fxpresent program=%d n=%d kept=%v every=%d for=%d fd=%v p0=%g reads=%d tag=%d", req.a[1], n, req.a[0]&1 != 0, req.a[4], req.a[5], len(fds) > 0, float0(fxParams), req.a[3], req.a[6])
 		case 15: // effect items
 			set, count := int(req.a[4]), int(req.a[1])
 			if set < len(fxItems) && len(fds) > 0 && req.a[5]&1 != 0 && count > 0 {
