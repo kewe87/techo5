@@ -819,8 +819,17 @@ func (r *renderer) draw(s scene) {
 			return
 		}
 	}
+	if s.dock.keep && !turnLightBlocked(s) && !s.redClockFace() {
+		// The page the dock's compositor has under the ring is in the canvas and is not to change: not
+		// drawn, not copied again; the frame is the compositor's alone (dock_render.go).
+		r.keepCallBar()
+		r.seekBars.keep()
+		r.appsNext = r.appsDrawn.Load()
+		r.dockCompose(s)
+		return
+	}
 	defer r.turnCue(s)
-	defer r.dockRing(s) // the Jarvis ring over the page its dock holds (dock_render.go)
+	defer r.dockCompose(s) // the Jarvis screen over the page its dock holds (dock_render.go)
 	// Clear faceAt whenever this frame does not actually draw the home face (e.g. an early return,
 	// Now Playing, or a big timer), while preserving it across rainbowKept above.
 	faceDrawn := false

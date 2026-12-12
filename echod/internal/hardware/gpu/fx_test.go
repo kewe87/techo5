@@ -262,3 +262,45 @@ func TestFxPresentChecksWhatItIsGiven(t *testing.T) {
 		t.Errorf("%d effect presents reached the helper, want none", n)
 	}
 }
+
+// The Jarvis compositor's frame: 31 lines of numbers (the helper takes 32) and the header's strip as the one
+// texture the program reads, drawn again every 8 ms; the strip crosses once while its pixels stay, and the
+// numbers go on in the buffer the helper has.
+func TestFxPresentGivesTheCompositorsFrame(t *testing.T) {
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	frame := func(gen uint64, kept bool) *gpu.Overlay {
+		return &gpu.Overlay{
+			Frame:    gpu.FxProgram{Slot: 0, Kind: gpu.FxFrame, Src: "vec3 fx(vec2 c) { return page(c); }"},
+			Params:   make([][4]float32, 31),
+			Textures: []gpu.FxTexture{{Slot: 0, W: 64, H: 8, Pix: make([]byte, 64*8*4), Gen: gen}},
+			Every:    8 * time.Millisecond,
+			For:      1500 * time.Millisecond,
+			Kept:     kept,
+		}
+	}
+	for _, o := range []*gpu.Overlay{frame(1, false), frame(1, true), frame(2, true)} {
+		if err := d.FxPresent(nil, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(log.Ops("fxtexture")); n != 2 {
+		t.Errorf("%d textures given, want the strip and, as its pixels changed, once more", n)
+	}
+	got := log.Ops("fxpresent")
+	if len(got) != 3 {
+		t.Fatalf("presents: %q", got)
+	}
+	for i, l := range got {
+		if !strings.Contains(l, " reads=1 ") || !strings.Contains(l, "n=31") || !strings.Contains(l, "every=8 for=1500") {
+			t.Errorf("present %d: %s", i, l)
+		}
+	}
+	if !strings.Contains(got[0], "kept=false") || !strings.Contains(got[1], "kept=true") || !strings.Contains(got[2], "fd=false") {
+		t.Errorf("presents: %q", got)
+	}
+}

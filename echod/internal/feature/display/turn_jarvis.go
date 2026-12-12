@@ -593,15 +593,29 @@ func jarvisPut(dst *image.RGBA, x, y int, solid, glow, hot float64, line, hotC c
 	p[0], p[1], p[2], p[3] = add(p[0], line.R, hotC.R), add(p[1], line.G, hotC.G), add(p[2], line.B, hotC.B), 255
 }
 
+// jarvisSides are the rules either side of the ring in the full ring's place: how far in from the band's
+// ends and from the middle they run, how far apart their marks are and how tall the marks and the ends.
+type jarvisSides struct {
+	pad, gapR, step, mark, end int
+}
+
+// jarvisSidesFor is the rules' layout for a ring of scale R.
+func jarvisSidesFor(R float64) jarvisSides {
+	return jarvisSides{
+		pad: int(R * 0.12), gapR: int(R * 1.32), step: max(int(R*0.22), 6),
+		mark: max(int(R*0.035), 2), end: max(int(R*0.07), 3),
+	}
+}
+
+// jarvisSideLevel is the light of the rules' strongest line, as a share of the gain.
+const jarvisSideLevel = 0.32
+
 // jarvisRules are the thin rules either side of the ring across band, at its middle's height, with a
 // mark every so often and a short upright one at each end: the page's heads-up display.
 func jarvisRules(dst *image.RGBA, band image.Rectangle, cx, cy int, R float64, line color.RGBA, glows bool, gain float64) {
-	pad := int(R * 0.12)
-	gapR := int(R * 1.32)
-	step := max(int(R*0.22), 6)
-	mark := max(int(R*0.035), 2)
-	end := max(int(R*0.07), 3)
-	alpha := 0.32 * gain
+	sd := jarvisSidesFor(R) // the GPU's program draws them from the same numbers (jarvis_hud.go)
+	pad, gapR, step, mark, end := sd.pad, sd.gapR, sd.step, sd.mark, sd.end
+	alpha := jarvisSideLevel * gain
 	put := func(x, y int, a float64) {
 		if glows {
 			jarvisPut(dst, x, y, a, 0, 0, line, line, true, 1)

@@ -151,35 +151,44 @@ func (k dockKind) ask(h *dockFrames) {
 	k.arm(h)
 }
 
-// talk plays a talk that is asked for kind's page, up to the ring being in the corner and the page on
-// the screen with it; it fails the test if the page is on the screen before the ring is half in.
+// want is the page as the machine names it.
+func (k dockKind) want() string { return k.name }
+
+// talk plays a talk that is asked for kind's page, up to the ring being in the corner and the page faded
+// in behind it. The page is in the canvas from when it is asked for, unseen: the ring is the turn's, in
+// the middle, until the sound of the answer starts; it fails the test if the page shows before.
 func (h *dockFrames) talk(k dockKind) {
 	h.t.Helper()
 	h.voice(voice.State{Phase: "listening"})
 	h.run(25, frameDt, nil)
 	k.ask(h)
-	h.run(20, frameDt, func(s scene) {
-		if k.shown(s) || s.dock.page != "" || s.phase != "thinking" {
-			h.t.Fatalf("%s: staged, the frame is %q with the page up %v, dock page %q", k.name, s.phase, k.shown(s), s.dock.page)
+	staged := func(phase string) func(scene) {
+		return func(s scene) {
+			o := s.dock.out
+			if !k.shown(s) || s.dock.page != k.want() || !s.dock.layer || s.dock.ring == nil || s.phase != "idle" ||
+				o.State != dockFull || o.Reveal != 0 || o.K != 0 {
+				h.t.Fatalf("%s: staged in %s, the frame is %q with the page drawn %v (%q), state %s, reveal %.2f, ring %v",
+					k.name, phase, s.phase, k.shown(s), s.dock.page, o.State, o.Reveal, s.dock.ring != nil)
+			}
 		}
-	})
+	}
+	h.run(1, frameDt, nil) // the page is swapped in with the first frame after it is asked for
+	h.run(20, frameDt, staged("thinking"))
 	h.voice(voice.State{Phase: "replying", Heard: h.heard, Reply: "Rain tonight."})
-	h.run(18, frameDt, func(s scene) {
-		if k.shown(s) || s.phase != "replying" {
-			h.t.Fatalf("%s: before the sound, the frame is %q with the page up %v", k.name, s.phase, k.shown(s))
-		}
-	})
+	h.run(18, frameDt, staged("replying"))
 	h.voice(voice.State{Phase: "replying", Heard: h.heard, Reply: "Rain tonight.", Audio: true})
-	if !h.until(func(s scene) bool { return s.dock.page != "" }, frameDt, time.Second) {
-		h.t.Fatalf("%s: the page never took the screen", k.name)
+	h.run(2, frameDt, nil)
+	if h.state() != dockDocking {
+		h.t.Fatalf("%s: %s with the sound of the answer, want docking", k.name, h.state())
 	}
-	if !k.shown(h.s) || h.s.phase != "idle" || h.s.heard != "" || h.s.reply != "" || h.s.dock.ring == nil {
-		h.t.Fatalf("%s: the page's frame: phase %q, shown %v, heard %q, ring %v", k.name, h.s.phase, k.shown(h.s), h.s.heard, h.s.dock.ring != nil)
-	}
-	if st := h.s.dock.out; st.K < dockCutAt {
-		h.t.Fatalf("%s: the page came with the ring at k %.2f", k.name, st.K)
-	}
-	h.run(60, frameDt, nil)
+	last := -1.0
+	h.run(40, frameDt, func(s scene) {
+		if !k.shown(s) || s.dock.page != k.want() || s.dock.out.Reveal < last-1e-9 {
+			h.t.Fatalf("%s: on the way: page drawn %v, reveal %.3f after %.3f", k.name, k.shown(s), s.dock.out.Reveal, last)
+		}
+		last = s.dock.out.Reveal
+	})
+	h.run(40, frameDt, nil)
 	if h.state() != dockDocked {
 		h.t.Fatalf("%s: %s, want docked", k.name, h.state())
 	}
@@ -531,8 +540,8 @@ func TestDockSceneAPageThatIsNeverDrawnIsGivenUp(t *testing.T) {
 	h.voice(voice.State{Phase: "replying", Heard: "hello", Reply: "Hi.", Audio: true})
 	gone := false
 	h.run(int((dockDrawTimeout+time.Second)/frameDt), frameDt, func(s scene) {
-		if s.dock.page != "" {
-			t.Fatalf("%v: docked to a page that is not drawn", h.now)
+		if s.dock.out.State != dockFull || s.dock.out.K != 0 {
+			t.Fatalf("%v: %s, k %.2f: docked to a page that is not drawn", h.now, s.dock.out.State, s.dock.out.K)
 		}
 		h.d.mu.Lock()
 		kind := h.d.dock.answer.kind
@@ -740,66 +749,6 @@ func TestDockSceneTheScriptReachesTheDockWhereItIsOn(t *testing.T) {
 	h.talk(dockKinds[0])
 	if h.state() != dockDocked {
 		t.Fatalf("%s", h.state())
-	}
-}
-
-// The renderer: the ring over a page the dock holds is drawn on the page, from the GPU as an overlay and
-// on the cores where there is none; with no ring in the scene nothing is added to the page.
-func TestDockRingOverThePage(t *testing.T) {
-	const w, hgt = 960, 480
-	page := func() *image.RGBA {
-		img := image.NewRGBA(image.Rect(0, 0, w, hgt))
-		for i := 0; i < len(img.Pix); i += 4 {
-			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 40, 30, 20, 255
-		}
-		return img
-	}
-	count := func(a, b *image.RGBA) (n int) {
-		for i := range a.Pix {
-			if a.Pix[i] != b.Pix[i] {
-				n++
-			}
-		}
-		return n
-	}
-	at := time.Date(2026, 12, 12, 8, 32, 0, 0, time.Local)
-	ring := &eqView{style: "jarvis", phase: "replying", level: make([]float64, eqBands), peak: make([]float64, eqBands)}
-	useTurnStyle(t, "jarvis")
-
-	fxOverlayBegin(false)
-	t.Cleanup(func() { fxOverlayBegin(false) })
-	none, with := page(), page()
-	newRenderer(none).dockRing(scene{now: at, phase: "idle"})
-	if n := count(none, page()); n != 0 {
-		t.Errorf("no ring in the scene and %d bytes drawn", n)
-	}
-	newRenderer(with).dockRing(scene{now: at, phase: "idle", dock: dockView{ring: ring}})
-	if count(with, page()) == 0 {
-		t.Error("the ring was not drawn on the cores")
-	}
-
-	fxOverlayBegin(true)
-	gpuPage := page()
-	newRenderer(gpuPage).dockRing(scene{now: at, phase: "idle", dock: dockView{ring: ring}})
-	if fxOverlayTake() == nil {
-		t.Error("the GPU was not asked for the ring")
-	}
-
-	// The frame draws it: a page with the ring in its scene is not the page without.
-	fxOverlayBegin(false)
-	plain, ringed := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)), image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
-	newRenderer(plain).draw(scene{now: at, phase: "idle", showWeather: true})
-	newRenderer(ringed).draw(scene{now: at, phase: "idle", showWeather: true, dock: dockView{ring: ring}})
-	if count(plain, ringed) == 0 {
-		t.Error("draw() puts no ring over the page")
-	}
-
-	// Not over a page nothing goes over.
-	fxOverlayBegin(true)
-	blocked := page()
-	newRenderer(blocked).dockRing(scene{now: at, phase: "idle", showSheet: true, dock: dockView{ring: ring}})
-	if fxOverlayTake() != nil || count(blocked, page()) != 0 {
-		t.Error("a ring over the settings")
 	}
 }
 

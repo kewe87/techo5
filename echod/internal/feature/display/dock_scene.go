@@ -13,30 +13,32 @@ import (
 )
 
 // The Jarvis dock in the frame: what the display tells the machine (dock.go) each frame, and what it does
-// with what the machine says. The machine decides when a page is up behind the ring and when the talk
-// is over; this file makes the frame agree, in the way the Cue turn screens have already worked out
-// (turn_cue.go): while the dock holds a page the scene's phase is idle, so every page and every rule
-// that is tied to idle goes on working unchanged, and the turn's own phase waits in the scene's dock.
+// with what the machine says. The machine decides when a page is staged behind the ring, when it is docked
+// to and when the talk is over; this file makes the frame agree, in the way the Cue turn screens have
+// already worked out (turn_cue.go): while the canvas holds an answer's page the scene's phase is idle, so
+// every page and every rule that is tied to idle goes on working unchanged, and the turn's own phase waits
+// in the scene's dock.
 //
-// Nothing here draws the dock. Until the compositor (it is the next step) the ring does not slide: the
-// machine's k is a cut. While it is below dockCutAt the turn screen is what the frame draws, the Jarvis
-// ring full in the middle; from there the page takes the screen, and the same ring, full, is drawn over
-// it for as long as the microphones are open (dockRing). Where the Jarvis look is not the turn screen, or
-// the GPU is not there to draw it, the machine is out and nothing here changes anything.
+// The canvas is the page's layer alone, and the compositor (jarvis_gpu.go) puts the screen together over
+// it: the page faded in by the machine's springs, the header, the rules and the ring. So the page is drawn
+// into the canvas when the machine has swapped it in, unseen (reveal is 0), and the frame says to the
+// machine that it is there (dockCanvasRec): only then does the ring start to go into the corner. While the
+// ring is on its way, and while one page waits for the next, the canvas is not drawn at all and not copied
+// again (scene.dock.keep).
+//
+// Where the Jarvis look is not the turn screen, or the GPU is not there to draw it, the machine is out and
+// nothing here changes anything.
 
 const (
-	// dockCutAt is how far in the corner the ring has to be for the page to take the screen, while the
-	// slide is a cut.
-	dockCutAt = 0.5
-	// dockRingAt is how much of the ring has to be there for it to be drawn over the page, while the
-	// fading is a cut.
-	dockRingAt = 0.5
 	// dockDrawTimeout is how long a page the machine asked the canvas for may stay undrawn before the
 	// display gives it up: the page comes by the way it always has, after the talk.
 	dockDrawTimeout = 3 * time.Second
 	// dockHoldMax is the most of the time between two frames that a held page's time is put back: a
 	// screen that was dark for an hour does not hold a page for an hour.
 	dockHoldMax = 2 * time.Second
+	// dockPageEvery is how often the page in the canvas is drawn again while it waits unseen: its clock and
+	// its sky go on moving, a second at a time.
+	dockPageEvery = time.Second
 )
 
 // dockState is the display's side of the dock. It is guarded by Display.mu, but for m, which only the
@@ -58,16 +60,20 @@ type dockState struct {
 	waitSince time.Time // when the machine's page was first asked of the canvas and not drawn
 	active    bool      // a talk was on in the last frame
 	ran       bool      // the machine was in during the talk that is on or has just been
+	lastNow   time.Time // the last frame's time: what the canvas's record is looked up by
 }
 
 // dockView is what a frame's scene says of the dock.
 type dockView struct {
 	out dockOut
-	// page is the page the dock holds on the screen ("" when it holds none), ring the Jarvis ring over it
-	// (nil when none is drawn there), and pace whether the frames are to come as fast as the ring's.
-	page string
-	ring *eqView
-	pace bool
+	// layer is that the canvas holds a page's layer for the compositor to fade in, page which page it is that
+	// the scene draws into it ("" when the scene draws none: the canvas is kept, or is the ground), keep that
+	// the canvas is as it was and is not drawn, ring the turn's view for the ring over the page, and pace
+	// whether the frames are to come as fast as the ring's.
+	layer, keep bool
+	page        string
+	ring        *eqView
+	pace        bool
 }
 
 // dockHolds is dockState.holds for the touch side, which asks pageIdle without the display (turn_cue.go).
@@ -155,7 +161,7 @@ func (d *Display) dockSeen(s *scene) {
 // scene's phase and to the pages' times is what they find.
 func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	dk := &d.dock
-	enabled := equalizerOn() && turnStyleValue() == "jarvis" && fxOverlayReady()
+	enabled := equalizerOn() && turnStyleValue() == "jarvis" && fxOverlayReady() && dockGlows(now)
 	phase := view.Phase
 	if s.phase == "idle" {
 		phase = "idle" // a screen command's turn is no turn on the screen (quiet)
@@ -164,10 +170,18 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	d.mu.Lock()
 	want, p := dk.wantLocked(d, now)
 	drawn := ""
-	if p != nil && dk.out.Page == want && p.Ready(now) {
-		drawn = want
+	if dk.out.State == dockStanding && want != "" && dk.out.Page == want {
+		drawn = want // the page stands alone, as the cores draw it, and the compositor is not in it
+	} else if d.r != nil {
+		// The page the canvas had in the last frame, as the compositor left it.
+		if page, _, ok := dockCanvasWas(dk.lastNow); ok && page != "" && page == want && page == dk.out.Page {
+			drawn = page
+		}
+	} else if p != nil && dk.out.Page == want && p.Ready(now) {
+		drawn = want // with no renderer (a test): what the painter can draw is drawn
 	}
 	blocked := dk.blocked || s.call.Phase != phone.Idle || s.ring.any()
+	before := dk.out
 	d.mu.Unlock()
 
 	out := dk.m.Step(now, dockIn{
@@ -176,10 +190,10 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 		Want: want, Drawn: drawn,
 	})
 
-	// The page is on the screen from the moment the ring is half the way in, until it has been half the
-	// way out, and only for the page that is wanted.
-	up := want != "" && out.Overlay && out.Page == want && out.Springs[0].Target == 1 && out.K >= dockCutAt &&
-		(out.State == dockDocking || out.State == dockDocked || out.State == dockFading)
+	// The canvas is the page's layer while the machine has a page in it, whether it is wanted or on its way
+	// out; and the page is drawn into it while it is the one wanted.
+	layer := out.Overlay && out.Page != ""
+	pageWanted := layer && want != "" && out.Page == want
 
 	d.mu.Lock()
 	if out.Release != dockKeep {
@@ -189,7 +203,7 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 			p.Close()
 		}
 		dk.answer, dk.shown = answerRef{}, false
-		want, p, up = "", nil, false
+		want, p, pageWanted = "", nil, false
 	}
 	if out.HoldTimers && p != nil {
 		var dt time.Duration
@@ -197,7 +211,7 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 			dt = min(max(now.Sub(dk.holdAt), 0), dockHoldMax)
 		}
 		dk.holdAt = now
-		p.Hold(now, dt, up)
+		p.Hold(now, dt, pageWanted)
 	} else {
 		dk.holdAt = time.Time{}
 	}
@@ -217,33 +231,45 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	if out.State != dockNone {
 		dk.ran = true
 	}
-	dk.shown = dk.shown || up
-	dk.pageUp, dk.holds = up, up && out.HoldsPage
+
+	// Whether the canvas has the page in it already, and so need not be drawn: while the ring is on its way
+	// and while the page is not the one wanted (another is coming, or none), what is in the canvas is what the
+	// compositor fades, and a page waiting unseen is drawn again only now and then.
+	keep := false
+	if layer {
+		page, drewAt, ok := dockCanvasWas(dk.lastNow)
+		has := ok && page == out.Page
+		if !has && before.State == dockStanding && before.Page == out.Page {
+			// The page that stood alone is in the canvas as the cores drew it.
+			has, drewAt = true, dk.lastNow
+		}
+		keep = has && (!pageWanted || out.Moving || (out.Reveal <= dockSwapAt && now.Sub(drewAt) < dockPageEvery))
+	}
+	dk.shown = dk.shown || (pageWanted && out.Reveal > dockSwapAt)
+	dk.pageUp, dk.holds = pageWanted, pageWanted && out.HoldsPage
 	dockHolds.Store(dk.holds)
-	was := dk.out.State
-	dk.out = out
+	dk.out, dk.lastNow = out, now
 	ran := dk.ran
 	d.mu.Unlock()
 
-	if out.State != was && gpu.StatsOn() {
-		slog.Info("jarvis dock", "state", out.State, "from", was, "k", out.K, "f", out.F, "page", out.Page, "why", out.Why)
+	if out.State != before.State && gpu.StatsOn() {
+		slog.Info("jarvis dock", "state", out.State, "from", before.State, "k", out.K, "f", out.F, "page", out.Page, "why", out.Why)
 	}
 
-	s.dock = dockView{out: out}
+	s.dock = dockView{out: out, layer: layer, keep: keep}
+	if layer {
+		s.dock.ring = eqFor(dockRingPhase(s.phase), nightNow(now), now)
+	}
 	switch {
-	case up:
+	case pageWanted:
 		s.dock.page = want
-		if out.F >= dockRingAt {
-			s.dock.ring = eqFor(dockRingPhase(s.phase), nightNow(now), now)
-		}
 		s.phase, s.heard, s.reply = "idle", "", ""
-	case ran && !out.Active && s.phase == "lingering" && s.failed == "" &&
-		(out.State == dockNone || out.State == dockStanding || out.F < dockRingAt):
+	case ran && !out.Active && !out.Overlay && s.phase == "lingering" && s.failed == "":
 		// The ring has gone out with the machine; what it left on the screen is not to linger as the
 		// turn screen the machine has no hand in. (A request that failed is to be read: it stays.)
 		s.phase, s.heard, s.reply = "idle", "", ""
 	}
-	s.dock.pace = s.dock.ring != nil || (out.Overlay && out.Moving)
+	s.dock.pace = out.Overlay && (out.Active || out.Moving)
 }
 
 // dockRingPhase is the turn's phase for the ring drawn over a page: at rest once the talk is over.
