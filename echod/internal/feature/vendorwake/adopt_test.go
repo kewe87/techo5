@@ -1,0 +1,931 @@
+package vendorwake
+
+import (
+	"debug/elf"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeInspector returns canned ELFInfo keyed by file basename so tests can
+// exercise closure walking and architecture checks without crafting ARM binaries.
+type fakeInspector struct {
+	byName map[string]ELFInfo
+}
+
+func (f fakeInspector) Inspect(filePath string) (ELFInfo, error) {
+	info, ok := f.byName[filepath.Base(filePath)]
+	if !ok {
+		return ELFInfo{}, os.ErrNotExist
+	}
+	return info, nil
+}
+
+func arm32(needed ...string) ELFInfo {
+	return ELFInfo{
+		Class:   elf.ELFCLASS32,
+		Machine: elf.EM_ARM,
+		Needed:  needed,
+	}
+}
+
+// writeFile creates parent directories and writes data to path.
+func writeFile(t *testing.T, filePath string, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filePath, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// makeFakeSystem creates a minimal Fire OS /system tree with build.prop, linker,
+// libpryon.so, and en-US/ALEXA models.
+func makeFakeSystem(t *testing.T, buildID string) string {
+	t.Helper()
+	sys := t.TempDir()
+	writeFile(t, filepath.Join(sys, "build.prop"), "# Fire OS\nro.product.model=test\nro.build.display.id="+buildID+"\n")
+	writeFile(t, filepath.Join(sys, "bin", "linker"), "fake-arm32-linker")
+	writeFile(t, filepath.Join(sys, "lib", "libpryon.so"), "fake-libpryon")
+	writeFile(t, filepath.Join(sys, "lib", "libc.so"), "fake-libc")
+	writeFile(t, filepath.Join(sys, "lib", "libm.so"), "fake-libm")
+	writeFile(t, filepath.Join(sys, "lib", "libunused.so"), "not-needed")
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "en-US", "ALEXA", "pryon.manifest"), "en-US-manifest")
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "en-US", "ALEXA", "pryon.config"), "en-US-config")
+	// Other words and other model trees must never be adopted.
+	writeFile(t, filepath.Join(sys, "local", "models", "keyword", "en-US", "ECHO", "pryon.manifest"), "echo-word")
+	writeFile(t, filepath.Join(sys, "local", "models", "aligner", "alexa-en-US.wa"), "aligner-data")
+	return sys
+}
+
+func TestAdoptClosureAndArch(t *testing.T) {
+	tests := []struct {
+		name      string
+		setup     func(t *testing.T, sys string) ELFInspector
+		wantLibs  []string
+		wantErr   string
+		checkMode bool
+	}{
+		{
+			name: "diamond and transitive closure",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				writeFile(t, filepath.Join(sys, "lib", "liba.so"), "a")
+				writeFile(t, filepath.Join(sys, "lib", "libb.so"), "b")
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      arm32(),
+					"libpryon.so": arm32("liba.so", "libb.so"),
+					"liba.so":     arm32("libc.so"),
+					"libb.so":     arm32("libc.so", "libm.so"),
+					"libc.so":     arm32(),
+					"libm.so":     arm32("libc.so"),
+				}}
+			},
+			wantLibs:  []string{"liba.so", "libb.so", "libc.so", "libm.so", "libpryon.so"},
+			checkMode: true,
+		},
+		{
+			name: "cyclic dependencies terminate cleanly",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				writeFile(t, filepath.Join(sys, "lib", "liba.so"), "a")
+				writeFile(t, filepath.Join(sys, "lib", "libb.so"), "b")
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      arm32(),
+					"libpryon.so": arm32("liba.so"),
+					"liba.so":     arm32("libb.so"),
+					"libb.so":     arm32("liba.so"),
+				}}
+			},
+			wantLibs: []string{"liba.so", "libb.so", "libpryon.so"},
+		},
+		{
+			name: "direct missing dependency",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      arm32(),
+					"libpryon.so": arm32("libmissing.so"),
+				}}
+			},
+			wantErr: `missing dependency "libmissing.so"`,
+		},
+		{
+			name: "transitive missing dependency",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				writeFile(t, filepath.Join(sys, "lib", "liba.so"), "a")
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      arm32(),
+					"libpryon.so": arm32("liba.so"),
+					"liba.so":     arm32("libgone.so"),
+				}}
+			},
+			wantErr: `missing dependency "libgone.so" (needed by "liba.so")`,
+		},
+		{
+			name: "rejects non-arm32 linker",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      {Class: elf.ELFCLASS64, Machine: elf.EM_AARCH64},
+					"libpryon.so": arm32("libc.so"),
+					"libc.so":     arm32(),
+				}}
+			},
+			wantErr: "bin/linker is ELFCLASS64/EM_AARCH64",
+		},
+		{
+			name: "rejects non-arm32 library",
+			setup: func(t *testing.T, sys string) ELFInspector {
+				return fakeInspector{byName: map[string]ELFInfo{
+					"linker":      arm32(),
+					"libpryon.so": arm32("libc.so"),
+					"libc.so":     {Class: elf.ELFCLASS64, Machine: elf.EM_X86_64},
+				}}
+			},
+			wantErr: "lib/libc.so is ELFCLASS64/EM_X86_64",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sys := makeFakeSystem(t, "NS6575/8349")
+			store := t.TempDir()
+			insp := tc.setup(t, sys)
+
+			res, err := Adopt(Options{
+				SystemDir: sys,
+				StoreDir:  store,
+				Inspector: insp,
+			})
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error %q does not contain %q", err, tc.wantErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(store, DirName)); !os.IsNotExist(statErr) {
+					t.Fatalf("destination %s should not exist after error", DirName)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Adopt failed: %v", err)
+			}
+			if !res.Found || res.UpToDate {
+				t.Fatalf("unexpected result: %+v", res)
+			}
+
+			dst := filepath.Join(store, DirName)
+			entries, err := os.ReadDir(filepath.Join(dst, "system", "lib"))
+			if err != nil {
+				t.Fatalf("read adopted lib dir: %v", err)
+			}
+			var gotLibs []string
+			for _, e := range entries {
+				gotLibs = append(gotLibs, e.Name())
+			}
+			if !slices.Equal(gotLibs, tc.wantLibs) {
+				t.Errorf("adopted libs = %v, want %v", gotLibs, tc.wantLibs)
+			}
+
+			if tc.checkMode {
+				st, err := os.Stat(filepath.Join(dst, "system", "bin", "linker"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.Mode().Perm() != 0o755 {
+					t.Errorf("linker mode = %#o, want 0755", st.Mode().Perm())
+				}
+				st, err = os.Stat(filepath.Join(dst, "system", "lib", "libpryon.so"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.Mode().Perm() != 0o644 {
+					t.Errorf("libpryon.so mode = %#o, want 0644", st.Mode().Perm())
+				}
+				st, err = os.Stat(filepath.Join(dst, "system", "lib"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.Mode().Perm() != 0o755 {
+					t.Errorf("system/lib dir mode = %#o, want 0755", st.Mode().Perm())
+				}
+			}
+
+			// Verify other words and other model trees were never copied.
+			for _, forbidden := range []string{
+				filepath.Join(dst, "system", "lib", "libunused.so"),
+				filepath.Join(dst, "system", "local", "models", "keyword", "en-US", "ECHO"),
+				filepath.Join(dst, "system", "local", "models", "aligner"),
+			} {
+				if _, err := os.Stat(forbidden); !os.IsNotExist(err) {
+					t.Errorf("forbidden path %s was copied", forbidden)
+				}
+			}
+		})
+	}
+}
+
+func TestAdoptLocales(t *testing.T) {
+	baseInspector := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	tests := []struct {
+		name        string
+		extraSetup  func(t *testing.T, sys string)
+		reqLocales  []string
+		wantLocales []string
+		checkFiles  []string
+	}{
+		{
+			name:        "en-US always adopted with no extra locales",
+			reqLocales:  nil,
+			wantLocales: []string{"en-US"},
+			checkFiles: []string{
+				"system/local/models/keyword/en-US/ALEXA/pryon.manifest",
+				"system/local/models/keyword/en-US/ALEXA/pryon.config",
+			},
+		},
+		{
+			name: "extra locale present and absent",
+			extraSetup: func(t *testing.T, sys string) {
+				writeFile(t, filepath.Join(sys, "local", "models", "keyword", "de-DE", "ALEXA", "pryon.manifest"), "de-DE-manifest")
+				writeFile(t, filepath.Join(sys, "local", "models", "keyword", "de-DE", "COMPUTER", "pryon.manifest"), "computer-word")
+			},
+			reqLocales:  []string{"de-DE", "ja-JP"},
+			wantLocales: []string{"de-DE", "en-US"},
+			checkFiles: []string{
+				"system/local/models/keyword/de-DE/ALEXA/pryon.manifest",
+				"system/local/models/keyword/en-US/ALEXA/pryon.manifest",
+			},
+		},
+		{
+			name: "symlinked locale dir copied as real files",
+			extraSetup: func(t *testing.T, sys string) {
+				kw := filepath.Join(sys, "local", "models", "keyword")
+				if err := os.Symlink("en-US", filepath.Join(kw, "mul-021")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			reqLocales:  []string{"mul-021"},
+			wantLocales: []string{"en-US", "mul-021"},
+			checkFiles: []string{
+				"system/local/models/keyword/mul-021/ALEXA/pryon.manifest",
+				"system/local/models/keyword/mul-021/ALEXA/pryon.config",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sys := makeFakeSystem(t, "NS6575/8349")
+			if tc.extraSetup != nil {
+				tc.extraSetup(t, sys)
+			}
+			store := t.TempDir()
+
+			res, err := Adopt(Options{
+				SystemDir: sys,
+				StoreDir:  store,
+				Locales:   tc.reqLocales,
+				Inspector: baseInspector,
+			})
+			if err != nil {
+				t.Fatalf("Adopt failed: %v", err)
+			}
+			if !slices.Equal(res.Locales, tc.wantLocales) {
+				t.Errorf("locales = %v, want %v", res.Locales, tc.wantLocales)
+			}
+
+			dst := filepath.Join(store, DirName)
+			for _, rel := range tc.checkFiles {
+				p := filepath.Join(dst, filepath.FromSlash(rel))
+				st, err := os.Lstat(p)
+				if err != nil {
+					t.Errorf("expected adopted file %s: %v", rel, err)
+					continue
+				}
+				if !st.Mode().IsRegular() {
+					t.Errorf("adopted file %s is not a regular file (mode %v)", rel, st.Mode())
+				}
+			}
+
+			// Non-ALEXA word inside extra locale must not be copied.
+			if _, err := os.Stat(filepath.Join(dst, "system", "local", "models", "keyword", "de-DE", "COMPUTER")); !os.IsNotExist(err) {
+				t.Errorf("non-ALEXA model directory COMPUTER was copied")
+			}
+		})
+	}
+}
+
+func TestAdoptIdempotentAndDryRun(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	// Dry run before adoption writes nothing to store.
+	dry, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		DryRun:    true,
+		Inspector: insp,
+	})
+	if err != nil {
+		t.Fatalf("dry run failed: %v", err)
+	}
+	if !dry.Found || !dry.DryRun || dry.UpToDate {
+		t.Fatalf("unexpected dry-run result: %+v", dry)
+	}
+	if _, err := os.Stat(filepath.Join(store, DirName)); !os.IsNotExist(err) {
+		t.Fatalf("dry run should not create %s", DirName)
+	}
+
+	// First real run adopts everything.
+	first, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: insp,
+	})
+	if err != nil {
+		t.Fatalf("first Adopt failed: %v", err)
+	}
+	if !first.Found || first.UpToDate || first.BuildID != "NS6575/8349" {
+		t.Fatalf("unexpected first result: %+v", first)
+	}
+
+	// Stamp an older mtime on manifest.json and libpryon.so so any rewrite is detectable.
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	pryonDst := filepath.Join(store, DirName, "system", "lib", "libpryon.so")
+	for _, p := range []string{manifestPath, pryonDst} {
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Second run with same build and locales must be a no-op.
+	second, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: insp,
+	})
+	if err != nil {
+		t.Fatalf("second Adopt failed: %v", err)
+	}
+	if !second.Found || !second.UpToDate {
+		t.Fatalf("second run should be up to date, got %+v", second)
+	}
+	for _, p := range []string{manifestPath, pryonDst} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.ModTime().Equal(past) {
+			t.Errorf("%s mtime changed from %v to %v on no-op run", p, past, st.ModTime())
+		}
+	}
+
+	// Corrupting an adopted file triggers a re-adoption on the next run.
+	if err := os.WriteFile(pryonDst, []byte("corrupted-xxx"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: insp,
+	})
+	if err != nil {
+		t.Fatalf("repair Adopt failed: %v", err)
+	}
+	if repaired.UpToDate {
+		t.Fatalf("expected re-adoption after file corruption")
+	}
+	got, err := os.ReadFile(pryonDst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "fake-libpryon" {
+		t.Errorf("repaired libpryon.so = %q, want %q", got, "fake-libpryon")
+	}
+}
+
+func TestAdoptAtomicReplaceAndLeftovers(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6574/1000")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	// Seed a stale .new directory from an interrupted run.
+	writeFile(t, filepath.Join(store, DirName+".new", "stale.txt"), "leftover")
+
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp}); err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store, DirName+".new")); !os.IsNotExist(err) {
+		t.Fatalf("stale .new directory was not cleaned up")
+	}
+
+	// Simulate a Fire OS OTA with a new build id and updated library bytes.
+	writeFile(t, filepath.Join(sys, "build.prop"), "ro.build.display.id=NS6575/8349\n")
+	writeFile(t, filepath.Join(sys, "lib", "libpryon.so"), "fake-libpryon-v2")
+
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("OTA Adopt failed: %v", err)
+	}
+	if res.UpToDate || res.BuildID != "NS6575/8349" {
+		t.Fatalf("unexpected OTA result: %+v", res)
+	}
+
+	rawManifest, err := os.ReadFile(filepath.Join(store, DirName, ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.BuildID != "NS6575/8349" {
+		t.Errorf("manifest build_id = %q, want NS6575/8349", m.BuildID)
+	}
+	got, err := os.ReadFile(filepath.Join(store, DirName, "system", "lib", "libpryon.so"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "fake-libpryon-v2" {
+		t.Errorf("libpryon.so = %q, want fake-libpryon-v2", got)
+	}
+	if _, err := os.Stat(filepath.Join(store, DirName+".old")); !os.IsNotExist(err) {
+		t.Errorf("backup .old directory was left behind")
+	}
+
+	// A failed subsequent adoption must leave the existing vendor-wake intact.
+	brokenInsp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libmissing.so"),
+	}}
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: brokenInsp}); err == nil {
+		t.Fatal("expected error from broken dependency")
+	}
+	got, err = os.ReadFile(filepath.Join(store, DirName, "system", "lib", "libpryon.so"))
+	if err != nil {
+		t.Fatalf("previous adoption lost after failed run: %v", err)
+	}
+	if string(got) != "fake-libpryon-v2" {
+		t.Errorf("previous adoption altered: got %q", got)
+	}
+}
+
+func TestAdoptSizeGuard(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	_, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		MaxBytes:  32,
+		Inspector: insp,
+	})
+	if err == nil {
+		t.Fatal("expected size guard error, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeding 32-byte limit") {
+		t.Errorf("unexpected error: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(store, DirName)); !os.IsNotExist(statErr) {
+		t.Errorf("destination should not exist when size guard trips")
+	}
+}
+
+func TestAdoptNoPryon(t *testing.T) {
+	sys := t.TempDir()
+	store := t.TempDir()
+
+	res, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+	})
+	if err != nil {
+		t.Fatalf("missing libpryon.so should not error, got: %v", err)
+	}
+	if res.Found {
+		t.Fatalf("expected Found=false, got %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(store, DirName)); !os.IsNotExist(err) {
+		t.Errorf("destination should not be created when Pryon is absent")
+	}
+}
+
+func TestAdoptRejectsSymlinkEscape(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	writeFile(t, outside, "do-not-read")
+
+	if err := os.Symlink(outside, filepath.Join(sys, "lib", "libescape.so")); err != nil {
+		t.Fatal(err)
+	}
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":       arm32(),
+		"libpryon.so":  arm32("libescape.so"),
+		"libescape.so": arm32(),
+	}}
+
+	_, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: insp,
+	})
+	if err == nil || !strings.Contains(err.Error(), "resolves outside") {
+		t.Fatalf("expected symlink escape error, got: %v", err)
+	}
+}
+
+func TestStdELFInspectorOnHostExecutable(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skipf("cannot locate host executable: %v", err)
+	}
+	f, err := os.Open(exe)
+	if err != nil {
+		t.Skipf("cannot open host executable: %v", err)
+	}
+	var magic [4]byte
+	_, readErr := f.Read(magic[:])
+	f.Close()
+	if readErr != nil || string(magic[:]) != "\x7fELF" {
+		t.Skip("host executable is not an ELF binary")
+	}
+
+	info, err := (stdELFInspector{}).Inspect(exe)
+	if err != nil {
+		t.Fatalf("stdELFInspector.Inspect(%s) failed: %v", exe, err)
+	}
+	if info.Class == elf.ELFCLASSNONE || info.Machine == elf.EM_NONE {
+		t.Errorf("unexpected ELF header from %s: %+v", exe, info)
+	}
+}
+
+type panickingInspector struct{}
+
+func (panickingInspector) Inspect(string) (ELFInfo, error) {
+	panic("simulated debug/elf panic")
+}
+
+func TestAdoptELFInspectorPanicRecovered(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+
+	_, err := Adopt(Options{
+		SystemDir: sys,
+		StoreDir:  store,
+		Inspector: panickingInspector{},
+	})
+	if err == nil || !strings.Contains(err.Error(), "parser panic") {
+		t.Fatalf("Adopt with panicking inspector err = %v, want parser panic error", err)
+	}
+}
+
+func TestAdoptModelCaps(t *testing.T) {
+	baseInspector := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	t.Run("file count cap", func(t *testing.T) {
+		sys := makeFakeSystem(t, "NS6575/8349")
+		store := t.TempDir()
+		alexaDir := filepath.Join(sys, "local", "models", "keyword", "en-US", "ALEXA")
+		for i := 0; i < maxModelFiles; i++ {
+			writeFile(t, filepath.Join(alexaDir, fmt.Sprintf("f%03d.bin", i)), "x")
+		}
+
+		_, err := Adopt(Options{
+			SystemDir: sys,
+			StoreDir:  store,
+			Inspector: baseInspector,
+		})
+		if err == nil || !strings.Contains(err.Error(), "model file count exceeds limit") {
+			t.Fatalf("Adopt with >%d model files err = %v, want file count limit error", maxModelFiles, err)
+		}
+	})
+
+	t.Run("directory depth cap", func(t *testing.T) {
+		sys := makeFakeSystem(t, "NS6575/8349")
+		store := t.TempDir()
+		deep := filepath.Join(sys, "local", "models", "keyword", "en-US", "ALEXA")
+		for i := 0; i <= maxModelDepth+1; i++ {
+			deep = filepath.Join(deep, fmt.Sprintf("d%d", i))
+		}
+		writeFile(t, filepath.Join(deep, "leaf.bin"), "x")
+
+		_, err := Adopt(Options{
+			SystemDir: sys,
+			StoreDir:  store,
+			Inspector: baseInspector,
+		})
+		if err == nil || !strings.Contains(err.Error(), "model directory depth exceeds limit") {
+			t.Fatalf("Adopt with depth >%d err = %v, want depth limit error", maxModelDepth, err)
+		}
+	})
+}
+
+func TestAdoptManifestHashTamperTriggersReadopt(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	if _, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp}); err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.ManifestHash == "" {
+		t.Fatal("expected manifest_hash to be populated at adoption")
+	}
+	for _, f := range m.Files {
+		if f.ModTimeUnix == 0 {
+			t.Errorf("expected mtime_unix to be populated for %s", f.Path)
+		}
+	}
+
+	// Tampering with manifest_hash must invalidate the fast path and trigger re-adoption.
+	m.ManifestHash = strings.Repeat("0", 64)
+	tampered, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, tampered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Adopt(Options{SystemDir: sys, StoreDir: store, Inspector: insp})
+	if err != nil {
+		t.Fatalf("Adopt after manifest_hash tamper failed: %v", err)
+	}
+	if res.UpToDate {
+		t.Fatal("expected re-adoption after manifest_hash tamper, got UpToDate=true")
+	}
+}
+
+func TestAdoptFullRehashOnBuildChangeAndAfterSevenDays(t *testing.T) {
+	sys := makeFakeSystem(t, "NS6575/8349")
+	store := t.TempDir()
+	insp := fakeInspector{byName: map[string]ELFInfo{
+		"linker":      arm32(),
+		"libpryon.so": arm32("libc.so"),
+		"libc.so":     arm32(),
+	}}
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	// Initial adoption records TECHO5Build and LastFullHashAt.
+	first, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.70",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("initial Adopt failed: %v", err)
+	}
+	if first.UpToDate {
+		t.Fatal("initial Adopt should not report UpToDate")
+	}
+
+	manifestPath := filepath.Join(store, DirName, ManifestName)
+	pryonDst := filepath.Join(store, DirName, "system", "lib", "libpryon.so")
+
+	readManifest := func(t *testing.T) Manifest {
+		t.Helper()
+		raw, err := os.ReadFile(manifestPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m Manifest
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	m := readManifest(t)
+	if m.TECHO5Build != "v1.6.70" {
+		t.Fatalf("manifest techo5_build = %q, want v1.6.70", m.TECHO5Build)
+	}
+	if m.LastFullHashAt != now.Unix() {
+		t.Fatalf("manifest last_full_hash_at = %d, want %d", m.LastFullHashAt, now.Unix())
+	}
+
+	// Corrupt libpryon.so with same-length bytes while preserving its exact mtime.
+	// Within 7 days and on the same TECHO5 build, the size+mtime fast path runs
+	// without hashing or writing.
+	origStat, err := os.Stat(pryonDst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptSameSizePreserveMtime := func(t *testing.T) {
+		t.Helper()
+		corrupt := strings.Repeat("X", len("fake-libpryon"))
+		if err := os.WriteFile(pryonDst, []byte(corrupt), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(pryonDst, origStat.ModTime(), origStat.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(manifestPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	corruptSameSizePreserveMtime(t)
+
+	now = now.Add(6*24*time.Hour + 23*time.Hour)
+	fast, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.70",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("fast-path Adopt failed: %v", err)
+	}
+	if !fast.UpToDate {
+		t.Fatal("expected fast-path Adopt within 7 days to report UpToDate")
+	}
+	if st, err := os.Stat(manifestPath); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("manifest.json was rewritten on fast-path boot (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+
+	// Changing TECHO5Build forces a full re-hash, catches the same-size/same-mtime
+	// corruption, and re-adopts clean files.
+	rebuilt, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.71",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt on TECHO5 build change failed: %v", err)
+	}
+	if rebuilt.UpToDate {
+		t.Fatal("expected re-adoption when full re-hash on TECHO5 build change detects corruption")
+	}
+	if got, err := os.ReadFile(pryonDst); err != nil || string(got) != "fake-libpryon" {
+		t.Fatalf("libpryon.so after build-change repair = %q (err=%v), want fake-libpryon", got, err)
+	}
+	m = readManifest(t)
+	if m.TECHO5Build != "v1.6.71" || m.LastFullHashAt != now.Unix() {
+		t.Fatalf("manifest after build-change repair = {build:%q last:%d}, want {v1.6.71 %d}",
+			m.TECHO5Build, m.LastFullHashAt, now.Unix())
+	}
+
+	// Changing TECHO5Build when all files are intact refreshes manifest.json
+	// without rewriting the adopted files.
+	if err := os.Chtimes(pryonDst, past, past); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	cleanUpgrade, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt on clean TECHO5 build change failed: %v", err)
+	}
+	if !cleanUpgrade.UpToDate {
+		t.Fatal("expected UpToDate=true when full re-hash on build change finds intact files")
+	}
+	if st, err := os.Stat(pryonDst); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("libpryon.so was rewritten on clean build-change re-hash (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+	m = readManifest(t)
+	if m.TECHO5Build != "v1.6.72" || m.LastFullHashAt != now.Unix() {
+		t.Fatalf("manifest after clean build change = {build:%q last:%d}, want {v1.6.72 %d}",
+			m.TECHO5Build, m.LastFullHashAt, now.Unix())
+	}
+
+	// After 7 days with intact files, full re-hash refreshes LastFullHashAt
+	// without rewriting adopted files; a follow-up boot writes nothing.
+	now = now.Add(7*24*time.Hour + time.Minute)
+	weeklyClean, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt after 7 days failed: %v", err)
+	}
+	if !weeklyClean.UpToDate {
+		t.Fatal("expected UpToDate=true on 7-day full re-hash with intact files")
+	}
+	if st, err := os.Stat(pryonDst); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("libpryon.so was rewritten on clean 7-day re-hash (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+	m = readManifest(t)
+	if m.LastFullHashAt != now.Unix() {
+		t.Fatalf("last_full_hash_at after 7-day refresh = %d, want %d", m.LastFullHashAt, now.Unix())
+	}
+
+	if err := os.Chtimes(manifestPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	afterWeekly, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("follow-up Adopt after 7-day refresh failed: %v", err)
+	}
+	if !afterWeekly.UpToDate {
+		t.Fatal("expected UpToDate=true on follow-up boot")
+	}
+	if st, err := os.Stat(manifestPath); err != nil || !st.ModTime().Equal(past) {
+		t.Fatalf("manifest.json was rewritten on follow-up boot (mtime=%v, err=%v)", st.ModTime(), err)
+	}
+
+	// After 7 days with same-size/same-mtime corruption (matching the manifest's
+	// recorded mtime so the fast path would otherwise skip hashing), full re-hash
+	// catches the mismatch and re-adopts.
+	var recordedMtime time.Time
+	for _, f := range m.Files {
+		if f.Path == "system/lib/libpryon.so" {
+			recordedMtime = time.Unix(0, f.ModTimeUnix)
+			break
+		}
+	}
+	if recordedMtime.IsZero() {
+		t.Fatal("manifest missing system/lib/libpryon.so mtime_unix")
+	}
+	corrupt := strings.Repeat("Y", len("fake-libpryon"))
+	if err := os.WriteFile(pryonDst, []byte(corrupt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(pryonDst, recordedMtime, recordedMtime); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(7*24*time.Hour + time.Minute)
+	weeklyRepair, err := Adopt(Options{
+		SystemDir:   sys,
+		StoreDir:    store,
+		Inspector:   insp,
+		TECHO5Build: "v1.6.72",
+		Now:         clock,
+	})
+	if err != nil {
+		t.Fatalf("Adopt on 7-day corruption failed: %v", err)
+	}
+	if weeklyRepair.UpToDate {
+		t.Fatal("expected re-adoption when 7-day full re-hash detects corruption")
+	}
+	if got, err := os.ReadFile(pryonDst); err != nil || string(got) != "fake-libpryon" {
+		t.Fatalf("libpryon.so after 7-day repair = %q (err=%v), want fake-libpryon", got, err)
+	}
+}

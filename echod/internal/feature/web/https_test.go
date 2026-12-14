@@ -557,6 +557,7 @@ type fakeTables struct {
 	input  map[string][]string // tool -> "-A INPUT ..." lines
 	chains map[string][]string // tool+" "+chain -> rule specs
 	failA  string
+	failS  bool // iptables -S fails, as with the xtables lock held
 	calls  []string
 }
 
@@ -643,6 +644,9 @@ func (f *fakeTables) install(t *testing.T) {
 		return nil
 	}
 	doorOutput = func(tool string, args ...string) (string, error) {
+		if f.failS {
+			return "", io.ErrClosedPipe
+		}
 		return "-P INPUT ACCEPT\n" + strings.Join(f.input[tool], "\n") + "\n", nil
 	}
 }
@@ -711,6 +715,36 @@ func TestTailnetGuardRules(t *testing.T) {
 		}
 		if ft.first(tool) != jump || n != 1 || len(ft.input[tool]) != 2 {
 			t.Errorf("%s after another door: %v", tool, ft.input[tool])
+		}
+	}
+	// INPUT unreadable for many rounds: a copy goes on top each round, but no more than guardBlindMax,
+	// and the first readable round leaves one ([ring]'s check).
+	ft.failS = true
+	for i := 0; i < guardBlindMax+10; i++ {
+		f.guardTailnet()
+	}
+	for _, tool := range doorTools {
+		if ft.first(tool) != jump || len(ft.input[tool]) > 2+guardBlindMax {
+			t.Errorf("%s while unreadable: %d rules", tool, len(ft.input[tool]))
+		}
+	}
+	// At the cap, a flushed INPUT is noticed (by -C) and the jump goes back.
+	ft.input["iptables-legacy"] = nil
+	f.guardTailnet()
+	if ft.first("iptables-legacy") != jump {
+		t.Errorf("flushed at the cap: the jump was not put back: %v", ft.input["iptables-legacy"])
+	}
+	ft.failS = false
+	f.guardTailnet()
+	for _, tool := range doorTools {
+		n := 0
+		for _, r := range ft.input[tool] {
+			if r == jump {
+				n++
+			}
+		}
+		if ft.first(tool) != jump || n != 1 || blindTops[tool] != 0 {
+			t.Errorf("%s after a readable round: %v", tool, ft.input[tool])
 		}
 	}
 	// A flushed INPUT gets the jump back.
