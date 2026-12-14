@@ -152,7 +152,7 @@ func (d *Display) calendarUp() bool {
 // calendarScene fills in what the calendar page shows, when it is up.
 func (d *Display) calendarScene(s *scene, now time.Time) {
 	d.mu.Lock()
-	up := pageOwns(s.phase, now, d.calUntil, turnGapLeft(now, d.viewAt))
+	up := pageOwns(s.phase, now, d.calUntil, d.pageGapLocked(now))
 	month, day, agenda, detail, scroll, week, chips := d.calMonth, d.calDay, d.calAgenda, d.calDetail, d.calScroll, d.calWeek, d.calChips
 	d.mu.Unlock()
 	if !up {

@@ -417,6 +417,7 @@ type Display struct {
 	weatherArmed bool
 	weatherUntil time.Time
 	sun          sunCache
+	dock         dockState // the Jarvis ring's dock to the page an answer brought (dock_scene.go)
 
 	// askedNight is a page Home Assistant asked for at night (askedAtNight), the forecast, the rain map
 	// or the calendar: shown over the night for as long as it is up, however long a tap keeps it there,
@@ -1175,6 +1176,7 @@ func (d *Display) changed(s voice.State) {
 	if newHeard && aboutWeather(s.Heard) && !config.Get().Brain.Direct() {
 		d.weatherArmed = true
 		d.radar = aboutRadar(s.Heard)
+		d.dockAskedLocked(d.radar)
 	}
 	// "Show the front door": the camera goes up at once, while the assistant answers. Once per
 	// sentence: the state repeats the transcript on every phase change.
@@ -1220,7 +1222,8 @@ func (d *Display) changed(s voice.State) {
 
 // showPage is the voice assistant putting a page up (feature/assistant): the forecast or the rain map
 // once the answer has been said, as a question about the weather does, or the calendar now.
-func (d *Display) showPage(page string) bool {
+func (d *Display) showPage(page string) (ok bool) {
+	defer func() { d.dockAsked(page, ok) }()
 	switch page {
 	case "weather", "radar":
 		d.mu.Lock()
@@ -1959,7 +1962,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		}
 	case touch.Tap:
 		d.mu.Lock()
-		weatherUp := time.Now().Before(d.weatherUntil)
+		weatherUp := time.Now().Before(d.weatherUntil) && !d.dockNoTouchLocked()
 		idle := d.pageIdleLocked() // under a cue, or a mid-turn add-on page, the page is up and the tap is its (turn_cue.go)
 		d.mu.Unlock()
 		// A finished turn's words: a tap puts them away. It used to start another turn, which is not
@@ -3476,6 +3479,10 @@ func (d *Display) frame() (next time.Duration) {
 			s.cue, s.heard, s.reply, s.turnOver = "", "", "", false
 		}
 	}
+	d.dockScene(&s, view, at, now) // the Jarvis ring docked to an answer's page holds the page's phase (dock_scene.go)
+	if s.dock.pace {
+		defer func() { next = min(next, jarvisPace(time.Since(began))) }()
+	}
 	s.said = voice.Spoken(s.reply, now)
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
@@ -3677,11 +3684,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.style.named = d.styleName(now)
 	d.calendarScene(&s, now)
 	d.alertScene(&s, now)
-	d.mu.Lock()
-	s.showWeather = pageOwns(s.phase, now, d.weatherUntil, turnGapLeft(now, d.viewAt))
-	s.showRadar = s.showWeather && d.radar
-	asked := now.Before(d.weatherUntil) || now.Before(d.calUntil)
-	d.mu.Unlock()
+	asked := d.weatherScene(&s, now)
 	if gap := turnGapLeft(now, at); gap > 0 && asked {
 		// A page waits out the turn state's last change (turnGap): the frame that shows it is not left
 		// to the idle clock's second.
@@ -3763,6 +3766,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.missed = missedNote(now, false)
 	d.addonHeldSuppress(&s)
+	d.dockSeen(&s)
 	if s.addonPage != nil {
 		boring = false
 	}

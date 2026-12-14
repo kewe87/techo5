@@ -40,13 +40,21 @@ func cueOver(s scene) (light, words bool) {
 		// A ring under the night clock is stopped by a tap anywhere; nothing goes over that.
 		return !s.ring.any(), !s.ring.any()
 	}
-	if s.call.Phase != phone.Idle || s.ring.any() || s.pin.open || s.setupAsking || s.showVideoAsk || s.bt.Pairing ||
-		s.showWifi || s.showSheet || s.showCamera || s.showDrawer || s.showAlert || s.showCalendar || s.showRadar ||
-		s.showWeather || s.announceRecording {
+	if turnLightBlocked(s) || s.showCalendar || s.showRadar || s.showWeather {
 		return false, false
 	}
 	words = !s.showAnnouncement && !s.showReminder && !s.showNotification && s.popup == nil && !s.showVolume
 	return true, words
+}
+
+// turnLightBlocked is whether a page is up that no light of a turn goes over: a call, a ring, the PIN
+// pad, a question at the device, the Wi-Fi page, the settings, the camera, the drawer, an alert, a
+// recording being announced. The cue turn screens keep the answer pages (the forecast, the rain map, the
+// calendar) off the list too (cueOver); the Jarvis dock puts the ring over them, and so asks only this.
+// The red night clock is the dock's to refuse as well (redClockFace), though a cue goes over it.
+func turnLightBlocked(s scene) bool {
+	return s.call.Phase != phone.Idle || s.ring.any() || s.pin.open || s.setupAsking || s.showVideoAsk || s.bt.Pairing ||
+		s.showWifi || s.showSheet || s.showCamera || s.showDrawer || s.showAlert || s.announceRecording
 }
 
 // turnCue draws a cue turn over whatever the frame turned out to be.

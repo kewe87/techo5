@@ -280,8 +280,10 @@ func (d *Device) Present() error {
 	}
 	err := d.settle()
 	began := time.Now()
+	tag := d.overlayTag()
 	if d.presentGPU() {
 		d.frames.add(time.Since(began), true)
+		d.frames.flip(tag, time.Now())
 		return err
 	}
 	// The tint is laid on here, on the caller's goroutine: the canvas is put back before the next frame
