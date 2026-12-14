@@ -105,15 +105,15 @@ func TestVisuColumnOrderChoiceAndSlots(t *testing.T) {
 			visuTextBlock("rain", 4, inkAccent, 1, text, ""), // nothing to say: no block
 		}
 	}
-	draw := func() ([]string, []visuSlot) {
+	draw := func() ([]string, []visuSlot, *renderer) {
 		r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
 		pg := newVisuPage(r, visuWide, true, false)
 		shown := pg.Column("weather", page())
-		return shown, pg.Done()
+		return shown, pg.Done(), r
 	}
 
 	visuOrderOf = func(string) []string { return nil }
-	if shown, slots := draw(); !slices.Equal(shown, []string{"now", "condition", "range"}) || len(slots) != 1 || slots[0].Name != "w.now" {
+	if shown, slots, _ := draw(); !slices.Equal(shown, []string{"now", "condition", "range"}) || len(slots) != 1 || slots[0].Name != "w.now" {
 		t.Errorf("the page's own: %v, places %v", shown, slots)
 	}
 	visuOrderOf = func(page string) []string {
@@ -122,24 +122,23 @@ func TestVisuColumnOrderChoiceAndSlots(t *testing.T) {
 		}
 		return []string{"range", "now"}
 	}
-	shown, slots := draw()
+	shown, slots, r := draw()
 	if !slices.Equal(shown, []string{"range", "now"}) {
 		t.Errorf("the pack's order and choice: %v", shown)
 	}
 	// The slot is under the range now, where the pack put it, in the column.
-	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
 	col := newVisuPage(r, visuWide, true, false).F.Column
 	if len(slots) != 1 || !slots[0].At.In(col) || slots[0].At.Min.Y <= col.Min.Y {
 		t.Errorf("the place %v is not under the range in %v", slots, col)
 	}
-	if got := visuSlotsAt(); !slices.Equal(got, slots) {
+	if got := r.visuSlotsAt(); !slices.Equal(got, slots) {
 		t.Errorf("visuSlotsAt %v, want %v", got, slots)
 	}
 	// With a pack that leaves the block with the place out there is no place, and the list the frame gave
 	// out before is not kept.
 	visuOrderOf = func(string) []string { return []string{"condition"} }
-	if shown, slots := draw(); !slices.Equal(shown, []string{"condition"}) || len(slots) != 0 || len(visuSlotsAt()) != 0 {
-		t.Errorf("a block left out: %v, places %v, seen %v", shown, slots, visuSlotsAt())
+	if shown, slots, r := draw(); !slices.Equal(shown, []string{"condition"}) || len(slots) != 0 || len(r.visuSlotsAt()) != 0 {
+		t.Errorf("a block left out: %v, places %v, seen %v", shown, slots, r.visuSlotsAt())
 	}
 }
 

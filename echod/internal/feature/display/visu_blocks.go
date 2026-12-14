@@ -62,26 +62,70 @@ func (pg *visuPage) Slot(name string, at image.Rectangle) {
 	pg.slots = append(pg.slots, visuSlot{name, at})
 }
 
-// slotsSeen are the places of the frame last finished.
-var slotsSeen struct {
-	mu    sync.Mutex
-	slots []visuSlot
+// visuKeep is what a renderer keeps for the pages' blocks: the places for animations of its last finished
+// frame, those of the frame under way, and the smaller faces its text has made (visuScaled). It is the
+// renderer's own, so a preview's renderer never changes the places the screen's has.
+type visuKeep struct {
+	mu     sync.Mutex
+	seen   []visuSlot // the last finished frame's
+	next   []visuSlot // the frame under way's, published when it is done
+	hold   bool       // the frame under way is the kept copy of the one before: its places stay
+	inDraw bool
+	faces  map[visuFaceKey]font.Face
 }
 
-// Done ends the page: the places its blocks and it have named are what visuSlotsAt gives from now on. It
-// returns them.
+// begin starts a frame: it has no places yet.
+func (k *visuKeep) begin() {
+	k.mu.Lock()
+	k.next, k.hold, k.inDraw = nil, false, true
+	k.mu.Unlock()
+}
+
+// end finishes the frame: its places, none if no page of the frame drew, are the renderer's now.
+func (k *visuKeep) end() {
+	k.mu.Lock()
+	if !k.hold {
+		k.seen = k.next
+	}
+	k.next, k.hold, k.inDraw = nil, false, false
+	k.mu.Unlock()
+}
+
+// set says the places of the page just drawn: the frame's, which are published when it is done, or at once for
+// a page drawn outside a frame (a test).
+func (k *visuKeep) set(slots []visuSlot) {
+	k.mu.Lock()
+	k.next = slices.Clone(slots)
+	if !k.inDraw {
+		k.seen = k.next
+	}
+	k.mu.Unlock()
+}
+
+// Done ends the page: the places its blocks and it have named are what the renderer's visuSlotsAt gives from
+// the end of the frame on. It returns them.
 func (pg *visuPage) Done() []visuSlot {
-	slotsSeen.mu.Lock()
-	slotsSeen.slots = slices.Clone(pg.slots)
-	slotsSeen.mu.Unlock()
+	pg.r.visu.set(pg.slots)
 	return pg.slots
 }
 
-// visuSlotsAt are the places for animations in the frame last finished by a page's Done, a copy.
-func visuSlotsAt() []visuSlot {
-	slotsSeen.mu.Lock()
-	defer slotsSeen.mu.Unlock()
-	return slices.Clone(slotsSeen.slots)
+// visuSlotsAt are the places for animations in the renderer's last finished frame, a copy; none for a frame
+// that drew no page of the frame.
+func (r *renderer) visuSlotsAt() []visuSlot {
+	if r == nil {
+		return nil
+	}
+	r.visu.mu.Lock()
+	defer r.visu.mu.Unlock()
+	return slices.Clone(r.visu.seen)
+}
+
+// visuSlotsHold says that the frame under way shows the page of the frame before, copied (the forecast's
+// kept page): its places stay as they were, and no Done is called.
+func (r *renderer) visuSlotsHold() {
+	r.visu.mu.Lock()
+	r.visu.hold = true
+	r.visu.mu.Unlock()
 }
 
 // visuOrderOf is the blocks the pack in force names for a page, in its order; nil for none. A seam for tests.
@@ -184,16 +228,38 @@ func (r *renderer) visuLines(f font.Face, text string, w, most int) []string {
 	return lines
 }
 
+// visuTextFace is the face for text in a column w wide in at most most lines: f, or the largest smaller size
+// (down to 70%) in which no word is wider than the column and the lines are no more than most. Only past that
+// is the text cut (visuLines); a word is never broken in the middle.
+func (r *renderer) visuTextFace(f font.Face, text string, w, most int) font.Face {
+	text = strings.TrimSpace(text)
+	return r.visuShrink(f, func(g font.Face) bool {
+		lines := r.wrap(g, text, w)
+		if len(lines) > most {
+			return false
+		}
+		for _, l := range lines {
+			if r.width(g, l) > w {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // visuTextBlock is a block of text in the face face names, in the color of role, at most lines lines long,
-// each as wide as the column and cut where it is wider. Without text it has no height.
+// each as wide as the column; in a smaller face, down to 70%, where it would not fit, and cut only where it
+// still does not. Without text it has no height.
 func visuTextBlock(name string, weight int, role visuRole, lines int, face func(*renderer) font.Face, text string) visuBlock {
 	return visuBlock{
 		Name: name, Weight: weight,
 		Height: func(r *renderer, w int) int {
-			return len(r.visuLines(face(r), text, w, lines)) * face(r).Metrics().Height.Ceil()
+			f := r.visuTextFace(face(r), text, w, lines)
+			return len(r.visuLines(f, text, w, lines)) * f.Metrics().Height.Ceil()
 		},
 		Draw: func(pg *visuPage, at image.Rectangle) {
-			r, f := pg.r, face(pg.r)
+			r := pg.r
+			f := r.visuTextFace(face(r), text, at.Dx(), lines)
 			for i, line := range r.visuLines(f, text, at.Dx(), lines) {
 				r.text(f, line, at.Min.X, at.Min.Y+i*f.Metrics().Height.Ceil()+f.Metrics().Ascent.Ceil(), pg.In.of(role))
 			}
