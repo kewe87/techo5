@@ -24013,13 +24013,13 @@ var uiTranslations = map[string]map[string]string{
 		// Thinking
 		"ui_thinking": "Denkt na",
 		// Thinking…
-		"ui_thinking_turn": "Denkt na…",
-		"ui_jarvis_listening": "Luistert",
+		"ui_thinking_turn":     "Denkt na…",
+		"ui_jarvis_listening":  "Luistert",
 		"ui_jarvis_understood": "Begrepen",
 		"ui_jarvis_processing": "Verwerken",
 		"ui_jarvis_responding": "Antwoordt",
-		"ui_jarvis_done": "Klaar",
-		"ui_jarvis_error": "Fout",
+		"ui_jarvis_done":       "Klaar",
+		"ui_jarvis_error":      "Fout",
 		// This video can't be played
 		"ui_this_video_can_t_be_played": "Deze video kan niet worden afgespeeld",
 		// Banner
@@ -30798,13 +30798,13 @@ var uiTranslations = map[string]map[string]string{
 		// Listening…
 		"ui_listening_turn": "Hört zu…",
 		// Thinking…
-		"ui_thinking_turn": "Denkt nach…",
-		"ui_jarvis_listening": "Hört zu",
+		"ui_thinking_turn":     "Denkt nach…",
+		"ui_jarvis_listening":  "Hört zu",
 		"ui_jarvis_understood": "Verstanden",
 		"ui_jarvis_processing": "Verarbeite",
 		"ui_jarvis_responding": "Antwortet",
-		"ui_jarvis_done": "Fertig",
-		"ui_jarvis_error": "Fehler",
+		"ui_jarvis_done":       "Fertig",
+		"ui_jarvis_error":      "Fehler",
 		// Thinking
 		"ui_thinking":                   "Denkt nach",
 		"ui_set_here":                   "Hier gestellt",
