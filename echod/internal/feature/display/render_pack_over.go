@@ -153,9 +153,8 @@ func (r *renderer) turnOverCue(s scene, captions bool) {
 		// This fork's ring (turn_jarvis.go), without its header: the page's own is under it.
 		band := squareIn(image.Rect(r.w/4, top, r.w-r.w/4, bottom))
 		turnShade(r.dst, band.Inset(-band.Dx()/5), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
-		if !drawJarvisGPU(r.dst, band, ev, s.failed != "", s.now, eqGround) {
-			drawJarvis(r.dst, band, ev, s.failed != "", s.now, eqGround)
-		}
+		// On the cores, as the Spot's: the GPU's ring is a layer over the whole frame.
+		drawJarvis(r.dst, band, ev, s.failed != "", s.now, eqGround)
 	case "orb", "hal":
 		band := squareIn(image.Rect(r.w/4, top, r.w-r.w/4, bottom))
 		turnShade(r.dst, band.Inset(-band.Dx()/5), addonapi.DefaultTurnShade, 0.4, image.Rectangle{})
