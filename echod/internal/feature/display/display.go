@@ -306,6 +306,7 @@ type Display struct {
 	shotPlain bool
 	dev       *screen.Device
 	r         *renderer
+	anim      *animator // the animations over the Visu's places (visu_anim.go); nil without a screen
 
 	// booting is the splash: from the first frame until Home Assistant is listening and at least
 	// splashMin has passed.
@@ -3175,6 +3176,7 @@ func (d *Display) Run(ctx context.Context) error {
 	}()
 	go d.settle(ctx)
 	go d.watchCalendarLists(ctx)
+	d.animStart(ctx)
 	defer func() {
 		if d.boost.on {
 			d.boost.set(false)
@@ -3994,10 +3996,12 @@ func (d *Display) frame() (next time.Duration) {
 	unskinned(d.dev, d.shotPlain)
 	if d.dev != nil {
 		d.dev.SetOverlay(fxOverlayTake())
+		d.animFrame(s, on, now, night, latestTime(touched, at))
 	}
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
+	d.animShown()
 	d.answerShots()
 	if s.updateActive {
 		return 250 * time.Millisecond

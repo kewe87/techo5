@@ -44,6 +44,7 @@ type gpuState struct {
 
 	overlay *gpu.Overlay // what the next Present has the GPU draw over the canvas, once (SetOverlay)
 	fxOff   bool         // the helper refused effects: none are asked of it again
+	surf    surfaceState // surfaces over the page (screen_surfaces.go)
 }
 
 // useGPU moves the canvas into the helper's shared memory, and has the helper drive the panel when it
@@ -191,12 +192,22 @@ func (d *Device) presentGPU() bool {
 		return false
 	}
 	src := d.gpuSource()
-	if o := d.gpuPath.overlay; o != nil {
+	o := d.gpuPath.overlay
+	sf := &d.gpuPath.surf
+	sf.live = false // set again by a frame with surfaces that was shown
+	if s := sf.next; len(s) > 0 && !sf.off {
+		o = withSurfaces(o, s)
+	}
+	sf.next = nil
+	if o != nil {
 		// Once: the display asks again before each frame that has one.
 		d.gpuPath.overlay = nil
 		switch err := d.presentOverlay(src, o); {
 		case err == nil:
 			return true
+		case len(o.Surfaces) > 0 && surfaceRefusal(err):
+			// The frame is shown plainly, without them; the report says why.
+			d.surfaceFailed(err)
 		case isRefusal(err):
 			// The helper is fine and refused the effect: the frame is shown plainly, without it, and
 			// none is asked for again.
@@ -259,7 +270,16 @@ func (d *Device) overlayTag() uint32 {
 func (d *Device) presentOverlay(src *image.RGBA, o *gpu.Overlay) error {
 	return lit.present(false, func(bool) (int, error) {
 		d.gpuPath.ahead = false // this frame waits for one given ahead, as presentGPU's do
-		return -1, d.gpu.FxPresent(src, o)
+		if len(o.Surfaces) == 0 {
+			return -1, d.gpu.FxPresent(src, o)
+		}
+		res, err := d.gpu.FxPresentSurfaces(src, o)
+		sf := &d.gpuPath.surf
+		sf.report = SurfaceReport{Used: true, Results: res, Err: err}
+		if err == nil {
+			sf.live, sf.src = true, src
+		}
+		return -1, err
 	})
 }
 
@@ -291,6 +311,7 @@ func (d *Device) presentFrameGPU(frame []byte, over image.Rectangle) bool {
 	if d.gpu == nil {
 		return false
 	}
+	d.gpuPath.surf.live, d.gpuPath.surf.next = false, nil
 	layout := gpu.FrameRGBA
 	if pixFmt(d.shift) == "bgra" {
 		layout = gpu.FrameBGRA
@@ -317,6 +338,7 @@ func (d *Device) leaveGPU(err error) {
 	}
 	d.gpu = nil
 	g.ahead = false
+	g.surf.live, g.surf.next = false, nil
 	d.pageOnShow()
 	useLift(nil)
 	d.tintTable = tintTable(d.tint) // a tint the pipeline was showing is drawn on the cores now

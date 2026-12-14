@@ -58,6 +58,9 @@ const (
 // ErrNoSurfaces is a helper from before surfaces: nothing was drawn, and the caller shows its frame without them.
 var ErrNoSurfaces = errors.New("gpu: the helper cannot draw surfaces")
 
+// ErrSurfaceSet is in every refusal of a set of surfaces made here, before anything is sent: the helper is as it was.
+var ErrSurfaceSet = errors.New("gpu: the surfaces are refused before anything is sent")
+
 // The reasons a set of surfaces is refused here, before anything is sent (the helper refuses the same, one request at
 // a time).
 var (
@@ -248,7 +251,7 @@ func (d *Display) FxPresentSurfaces(src *image.RGBA, o *Overlay) ([]SurfaceResul
 // (mu is not held by the caller; frame is called with it held).
 func (d *Display) withSurfaces(src *image.RGBA, s []*AddonLook, frame func(h *helper) (reply, error)) ([]SurfaceResult, error) {
 	if err := checkSurfaces(d.w, d.h, s); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrSurfaceSet, err)
 	}
 	b, err := d.bufferOf(src)
 	if err != nil {
