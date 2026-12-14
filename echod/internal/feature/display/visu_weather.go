@@ -358,47 +358,22 @@ func visuWeatherBlocks(t visuToday, alerts []home.Alert, night bool) []visuBlock
 	if len(alerts) > 0 {
 		kinds := alertKinds(alerts)
 		a := alerts[0]
-		label := a.Event
-		if len(kinds) > 1 {
-			label += "  +" + itoa(len(kinds)-1)
-		}
-		fill := a.Color
-		if night {
-			fill = nightTone(fill)
-		}
-		// The warning is the most severe kind's name in its color, in the key's shape, in two lines where one
-		// is too short for it: it is what the column is not to lose, so it is the other blocks that give way.
+		more := len(kinds) - 1
+		// The warning is the most severe kind's name in its color, in the chip the rain map has too, with the
+		// number of the others in a badge that is never left out: it is what the column is not to lose, so it
+		// is the other blocks that give way.
 		blocks = append(blocks, visuBlock{
 			Name: "warnings", Weight: 10, Keep: true,
-			Height: func(r *renderer, w int) int {
-				f, lines, pitch := r.visuWarningLines(label, w)
-				return capHeight(f) + (len(lines)-1)*pitch + r.s(16)
-			},
+			Height: func(r *renderer, w int) int { return r.visuChipH() },
 			Draw: func(pg *visuPage, at image.Rectangle) {
 				r := pg.r
-				f, lines, pitch := r.visuWarningLines(label, at.Dx())
-				r.visuPoly(visuKeyShape(at, 0), fill, 1)
-				ink := inkOn(fill)
-				if night {
-					ink = pg.In.Hot
-				}
-				for i, l := range lines {
-					r.text(f, l, at.Min.X+r.s(12), at.Min.Y+r.s(8)+capHeight(f)+i*pitch, ink)
-				}
+				f := r.visuChipFace(r.visuChipRoom(at.Dx(), more), a.Event)
+				fill, ink := visuChipInks(a.Color, pg.In, night)
+				r.visuChip(at, f, a.Event, more, fill, ink)
 			},
 		})
 	}
 	return blocks
-}
-
-// visuWarningLines is the text of a warning's chip in w: the face (a little smaller than the column's words,
-// shrunk further to hold a long name), the lines, and the pitch between them. The slanted corners take a
-// quarter of the chip's height from the text's room, and the chip is not as wide as the column's words may be.
-func (r *renderer) visuWarningLines(label string, w int) (font.Face, []string, int) {
-	room := w - r.s(24)
-	f := r.visuWordsFace(false, 20, label, room, 2)
-	lines := r.visuLines(f, label, room, 2)
-	return f, lines, capHeight(f) * 3 / 2
 }
 
 // visuTextBlockOf is a block of text of the column: units tall in the face it is shrunk to, in the color of
@@ -525,17 +500,13 @@ func (r *renderer) visuWeatherPage(s scene) {
 	f := visuForecastOf(s)
 
 	pg.Head(tr("weather"))
-	clock := clockText(s.now)
-	h := pg.F.Head
-	r.text(r.small, clock, h.Max.X-r.width(r.small, clock), h.Min.Y+(h.Dy()+capHeight(r.small))/2, pg.In.Hot)
+	pg.Clock(clockText(s.now))
 
 	pg.Column("weather", visuWeatherBlocks(f.Today, s.alerts.Here, night))
-	if len(f.Days) > 0 || f.Nodata {
-		pg.Frame()
-		r.visuWeatherBoard(pg, f, night)
-	} else {
-		r.visuScale(pg.F.Scale, pg.In) // today alone: the rule is the frame's, a board with no rows is not
-	}
+	// The board stands with any number of days, from none to five: the days there are are its rows from the
+	// top, and a short forecast leaves no hole where the board would be.
+	pg.Frame()
+	r.visuWeatherBoard(pg, f, night)
 	r.visuKey(r.weatherButton(), tr("ui_radar"), visuKeyNormal, pg.In)
 	pg.Done()
 }
