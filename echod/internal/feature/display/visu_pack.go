@@ -35,8 +35,8 @@ var visuPageBlocks = map[string][]string{
 	// The forecast's column.
 	"weather": {"now", "condition", "range", "rain", "warnings"},
 
-	// The rain map's.
-	"radar": {"time", "legend", "warnings"},
+	// The rain map's: "state" is what the column says while there is no picture (being loaded, or why not).
+	"radar": {"time", "legend", "warnings", "state"},
 
 	// The calendar's.
 	"calendar": {"day", "count", "next", "upcoming"},
