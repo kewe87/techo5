@@ -162,6 +162,20 @@ var radarLegend = []struct {
 	{"ui_radar_rain_heavy", 50, color.RGBA{225, 45, 35, 255}},
 }
 
+// radarWord is the legend step's word in the language shown, each key a literal of its own (the tool that
+// finds the keys in use reads literals only).
+func radarWord(key string) string {
+	switch key {
+	case "ui_radar_rain_light":
+		return tr("ui_radar_rain_light")
+	case "ui_radar_rain_moderate":
+		return tr("ui_radar_rain_moderate")
+	case "ui_radar_rain_heavy":
+		return tr("ui_radar_rain_heavy")
+	}
+	return key
+}
+
 // radarFace is the first of the faces in which text fits whole in a column w wide and at most most lines, each
 // taken down to 70% (visuTextFace) before the next, smaller one is tried; the last, shrunk, if none does, for
 // the text to be cut then. A word is never broken, so a long one gets a smaller face rather than losing its end.
@@ -387,8 +401,9 @@ func radarLegendBlock(night bool) visuBlock {
 				mid := y + radarLineH(r.tiny)/2
 				r.visuFill(image.Rect(at.Min.X, mid-sh/2, at.Min.X+sw, mid-sh/2+sh), c, 1)
 				x := at.Min.X + sw + r.s(10)
-				wf := r.visuTextFace(r.tiny, tr(step.key), at.Max.X-x, 1)
-				r.text(wf, r.visuFit(wf, tr(step.key), at.Max.X-x), x, y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Hot)
+				word := radarWord(step.key)
+				wf := r.visuTextFace(r.tiny, word, at.Max.X-x, 1)
+				r.text(wf, r.visuFit(wf, word, at.Max.X-x), x, y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Hot)
 				y += rowH(r)
 			}
 		},

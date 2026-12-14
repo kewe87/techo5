@@ -676,8 +676,8 @@ func TestVisuWeatherPlacesSurviveTheKeptCopy(t *testing.T) {
 	}
 	// Another page's frame takes the places; the forecast again must have them back.
 	r.draw(visuRadar())
-	if got := r.visuSlotsAt(); len(got) != 0 {
-		t.Fatalf("the rain map's frame has the places %v", got)
+	if got := r.visuSlotsAt(); len(got) != 1 || got[0].Name != "radar.home" {
+		t.Fatalf("the rain map's frame has the places %v, want radar.home alone", got)
 	}
 	r.draw(s)
 	if got := r.visuSlotsAt(); !slices.Equal(got, want) {
