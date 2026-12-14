@@ -491,10 +491,11 @@ const radarStep = 600 * time.Millisecond
 
 // weatherButton is the button at the foot of the weather page that turns between the forecast and
 // the rain map. In the layout "command" it is the key at the right end of the wide frame's foot
-// (visuFootKey), where Entwurf C has Radar.
+// (visuFootKeyFor), where Entwurf C has Radar: as wide as the longest of its labels needs (Radar, Forecast and
+// the alert page's Close), so it is one key on every page that has it, and the tap finds what is drawn.
 func (r *renderer) weatherButton() image.Rectangle {
 	if commandOn() {
-		return visuFootKey(r.w, r.h, r.textSize)
+		return r.visuFootKeyFor(tr("ui_radar"), tr("ui_forecast"), tr("close"))
 	}
 	return image.Rect(r.w-r.margin-r.s(150), r.h-r.s(100), r.w-r.margin, r.h-r.s(52))
 }

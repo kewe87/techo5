@@ -70,15 +70,36 @@ func visuFrame(w, h int, col visuCol, foot bool, textPct int) visuAreas {
 	return visuAreas{Head: head, Column: column, Scale: scale, Board: board, Inner: board.Inset(s(15)), Foot: footer, Ring: ring}
 }
 
-// visuFootKey is the key at the right end of the wide frame's foot, a key 150 units wide and as tall as the
-// text size lets it be, in the foot's middle: Radar and Forecast, as Entwurf C has them.
-func visuFootKey(w, h, textPct int) image.Rectangle {
-	a := visuFrame(w, h, visuWide, true, textPct)
-	p := &paint{sNum: w, sDen: drawnFor}
-	k := min(max(textPct, 100), 200)
-	kh := min(p.s(42)*(100+k)/200, a.Foot.Dy())
+// The least width of a key, in units, by where it stands: in the head (the calendar's Done), in the foot (Radar,
+// Forecast) and in a window (a pop-up's keys). A key is as wide as its label and its padding need, and not
+// narrower than this; it grows to the left, and its tap area with it (visuKeyWidth).
+const (
+	visuHeadKeyMin   = 100
+	visuFootKeyMin   = 150
+	visuWindowKeyMin = 100
+)
+
+// visuKeyWidth is the width in pixels of a key h tall that has to show the longest of labels: the label in
+// the key's face, the slanted corners' room (a quarter of h on each side, as visuKey leaves them) and a
+// padding, and not less than min units.
+func (r *renderer) visuKeyWidth(h, least int, labels ...string) int {
+	most := 0
+	for _, l := range labels {
+		most = max(most, r.width(r.faces().button, l))
+	}
+	return max(r.s(least), most+h/2+2*r.s(12))
+}
+
+// visuFootKeyFor is the key at the right end of the wide frame's foot, as tall as the text size lets it be, in
+// the foot's middle: Radar and Forecast, as Entwurf C has them. As wide as the longest of labels needs (the
+// least is visuFootKeyMin units), growing to the left from the foot's right end, up to half of the foot.
+func (r *renderer) visuFootKeyFor(labels ...string) image.Rectangle {
+	a := visuFrame(r.w, r.h, visuWide, true, r.textSize)
+	k := min(max(r.textSize, 100), 200)
+	kh := min(r.s(42)*(100+k)/200, a.Foot.Dy())
 	y := a.Foot.Min.Y + (a.Foot.Dy()-kh)/2
-	return image.Rect(a.Foot.Max.X-p.s(150), y, a.Foot.Max.X, y+kh)
+	w := min(r.visuKeyWidth(kh, visuFootKeyMin, labels...), a.Foot.Dx()/2)
+	return image.Rect(a.Foot.Max.X-w, y, a.Foot.Max.X, y+kh)
 }
 
 // visuInk is the colors a page draws in: the skin in force's five (the ground, the accent, the text, the dim
