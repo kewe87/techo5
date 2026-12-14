@@ -587,7 +587,7 @@ type renderer struct {
 	shapes   alertOverlay // the alert shapes drawn over the rain map, kept while they stay the same
 
 	// radarSmall holds the rain map's pictures reduced for the board of the layout "command", each made
-	// once; let go with the page (visu_radar.go).
+	// once; let go with the page (page_radar.go).
 	radarSmall radarSmallCache
 
 	dateAt   image.Rectangle // the date under the clock, the same way: a tap there opens the calendar
@@ -650,15 +650,15 @@ type renderer struct {
 	// the slideshow's.
 	show8Corner bool
 
-	// The small ring at rest in the layout "command" (visu_ring.go): its minute's picture, what the home
+	// The small ring at rest in the layout "command" (page_ring.go): its minute's picture, what the home
 	// screen's backdrop leaves for the end of the frame, and where this frame drew it.
 	restCache restTile
 	restPend  *restPlan
 	restNext  image.Rectangle
 	restUnder *restBack // what the ring at rest on a page covers, as the page had it
 	seen      restSeen
-	// visu is the pages' places for animations and the smaller faces they have made (visu_blocks.go).
-	visu visuKeep
+	// pagePlaces is the pages' places for animations and the smaller faces they have made (page_blocks.go).
+	pagePlaces pageKeep
 
 	// base keeps the settings screen's unchanging part.
 	base    *image.RGBA
@@ -782,10 +782,10 @@ func (r *renderer) draw(s scene) {
 	r.restUnder = nil
 	// (A frame that is not kept draws the page again, and the ring with it, or none.)
 	defer func() { r.restSeenSet(r.restNext) }()
-	// The places for animations are the finished frame's: a frame with no page of the frame's (visu_blocks.go)
+	// The places for animations are the finished frame's: a frame with no page of the frame's (page_blocks.go)
 	// leaves none.
-	r.visu.begin()
-	defer r.visu.end()
+	r.pagePlaces.begin()
+	defer r.pagePlaces.end()
 	r.marked, r.footAt, r.lcarsDrawn = false, 0, false
 	r.press = s.press
 	// The button offered by the frame before is not this frame's, whatever this one does: every return
@@ -1204,7 +1204,7 @@ func (r *renderer) draw(s scene) {
 		if s.strip && s.phase == "idle" && s.sunrise == 0 {
 			r.musicStrip(s)
 		}
-		r.restHome() // the small ring, in whichever of its two fields the page has left (visu_ring.go)
+		r.restHome() // the small ring, in whichever of its two fields the page has left (page_ring.go)
 	})
 	if s.showDrawer {
 		r.drawer(s)

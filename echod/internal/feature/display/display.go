@@ -306,7 +306,7 @@ type Display struct {
 	shotPlain bool
 	dev       *screen.Device
 	r         *renderer
-	anim      *animator // the animations over the Visu's places (visu_anim.go); nil without a screen
+	anim      *animator // the animations over the Page's places (page_anim.go); nil without a screen
 
 	// booting is the splash: from the first frame until Home Assistant is listening and at least
 	// splashMin has passed.
@@ -1897,7 +1897,7 @@ func (d *Display) gesture(g touch.Gesture) {
 
 	// The small ring (the layout "command"): a tap on it starts the listening, before any page has the
 	// tap: on the forecast and the rain map a tap anywhere else puts the page away, on the calendar it
-	// does nothing (visu_tap.go).
+	// does nothing (page_tap.go).
 	if g.Kind == touch.Tap && d.ringTapped(image.Pt(g.X, g.Y)) {
 		slog.Info("screen: listening by a tap on the ring")
 		d.wake()

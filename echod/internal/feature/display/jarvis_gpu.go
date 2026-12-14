@@ -350,7 +350,7 @@ type jarvisOverlayIn struct {
 	// tag is what the GPU counts the frames under (fxStatsTag).
 	tag uint32
 
-	// rest is how far the ring is on its way to the ring at rest, or from it (visu_ring.go): 0 for a ring
+	// rest is how far the ring is on its way to the ring at rest, or from it (page_ring.go): 0 for a ring
 	// that is not, 1 for the CPU's ring at its stand. cornerR, where it is not 0, is the scale of the
 	// ring in the corner, which the corner's size says otherwise.
 	rest    float64

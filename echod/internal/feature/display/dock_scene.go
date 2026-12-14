@@ -184,7 +184,7 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	before := dk.out
 	rest, restShown := commandOn(), false
 	if rest && d.r != nil {
-		// The ring at rest the last frame drew in its field: a talk begins from it (visu_ring.go).
+		// The ring at rest the last frame drew in its field: a talk begins from it (page_ring.go).
 		restShown = d.r.restSeenAt() == ringFieldFor(d.r.w, d.r.h)
 	}
 	d.mu.Unlock()

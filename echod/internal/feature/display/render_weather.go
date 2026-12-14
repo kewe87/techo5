@@ -53,7 +53,7 @@ type weatherCacheKey struct {
 	drifting     bool
 	tintColor    color.RGBA
 	tintStep     uint8
-	visu         uint64 // what the layout "command" shows beyond the above (visuWeatherSig), 0 for any other
+	pageSig      uint64 // what the layout "command" shows beyond the above (pageWeatherSig), 0 for any other
 }
 
 // weatherCloudKey identifies the cached big cloud alpha mask for a panel size and condition.
@@ -102,7 +102,7 @@ func (r *renderer) dropWeather() {
 // forecast drifts each frame using the kept background and transmittance with zero allocations.
 func (r *renderer) weatherPageKept(s scene) {
 	// A finger on the layout "command"'s key is drawn over the page, kept or not.
-	defer r.visuWeatherPress(s)
+	defer r.pageWeatherPress(s)
 	cond := weatherNow(s.weather, s.forecast, s.now)
 	// The drifting cloud is the other layouts' background; the layout "command" has none behind its rows.
 	command := commandOn()
@@ -115,15 +115,15 @@ func (r *renderer) weatherPageKept(s scene) {
 		walnut: walnut, cream: cream, amber: amber, dim: dim, ember: ember,
 		lang: screenLang(), font: r.font, fontGen: r.fontGen, textSize: r.textSize,
 		cond: cond, drifting: drifting, tintColor: tintCol, tintStep: tintStep,
-		visu: visuWeatherSig(s, command),
+		pageSig: pageWeatherSig(s, command),
 	}
 	ready := len(r.weatherKept) == len(r.dst.Pix) &&
 		(!drifting || (len(r.weatherBg) == len(r.dst.Pix) && len(r.weatherSky) == r.h &&
 			len(r.weatherTrans) == len(r.dst.Pix)/4 && r.weatherCloud != nil))
-	if key == r.weatherKey && forecastDaysEqual(r.weatherDays, s.forecast) && ready && r.visuWeatherSlotsKnown(s, cond, command) {
+	if key == r.weatherKey && forecastDaysEqual(r.weatherDays, s.forecast) && ready && r.pageWeatherSlotsKnown(s, cond, command) {
 		copy(r.dst.Pix, r.weatherKept)
 		if command {
-			r.visuSlotsHold() // the copy has the places of the page it copies
+			r.pageSlotsHold() // the copy has the places of the page it copies
 		}
 		if drifting {
 			r.drawDriftingCloud(s.now)
@@ -385,7 +385,7 @@ func (r *renderer) weatherLayout(colW int) weatherSpots {
 
 func (r *renderer) weatherPage(s scene) {
 	if commandOn() {
-		r.visuWeatherPage(s) // the layout "command" draws the page of visu_weather.go
+		r.pageWeatherDraw(s) // the layout "command" draws the page of page_weather.go
 		return
 	}
 	r.cornerClock(s)
@@ -491,11 +491,11 @@ const radarStep = 600 * time.Millisecond
 
 // weatherButton is the button at the foot of the weather page that turns between the forecast and
 // the rain map. In the layout "command" it is the key at the right end of the wide frame's foot
-// (visuFootKeyFor), where Entwurf C has Radar: as wide as the longest of its labels needs (Radar, Forecast and
+// (pageFootKeyFor), where Entwurf C has Radar: as wide as the longest of its labels needs (Radar, Forecast and
 // the alert page's Close), so it is one key on every page that has it, and the tap finds what is drawn.
 func (r *renderer) weatherButton() image.Rectangle {
 	if commandOn() {
-		return r.visuFootKeyFor(tr("ui_radar"), tr("ui_forecast"), tr("close"))
+		return r.pageFootKeyFor(tr("ui_radar"), tr("ui_forecast"), tr("close"))
 	}
 	return image.Rect(r.w-r.margin-r.s(150), r.h-r.s(100), r.w-r.margin, r.h-r.s(52))
 }
@@ -509,7 +509,7 @@ func (r *renderer) weatherSkyOver(s scene) {
 	if !commandOn() || s.sky == fxNone || len(r.weatherKept) != len(r.dst.Pix) {
 		return
 	}
-	a := visuFrame(r.w, r.h, visuWide, true, r.textSize)
+	a := pageFrame(r.w, r.h, pageWide, true, r.textSize)
 	for _, b := range []image.Rectangle{a.Head, a.Column, a.Board} {
 		b = b.Intersect(r.dst.Rect)
 		for y := b.Min.Y; y < b.Max.Y; y++ {
@@ -534,7 +534,7 @@ func (r *renderer) weatherToggle(label string) {
 // radarPage is the rain map filling the panel, the loop's time and the credits over it, and home
 // marked in the middle.
 func (r *renderer) radarPage(s scene) {
-	// In the layout "command" the rain map is drawn by visu_radar.go; what follows is the classic page.
+	// In the layout "command" the rain map is drawn by page_radar.go; what follows is the classic page.
 	if commandOn() {
 		r.radarCommand(s)
 		return

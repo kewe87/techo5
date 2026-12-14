@@ -336,10 +336,10 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 	}
 }
 
-// builtinAnimFile is whether path is one of the files that give the helper the Visu's built-in animations
-// (feature/display visu_anim*.go and the screen's surfaces), which are not an add-on's shaders.
+// builtinAnimFile is whether path is one of the files that give the helper the Page's built-in animations
+// (feature/display page_anim*.go and the screen's surfaces), which are not an add-on's shaders.
 func builtinAnimFile(path string) bool {
-	for _, own := range []string{"/internal/feature/display/visu_anim.go", "/internal/feature/display/visu_anim_look.go",
+	for _, own := range []string{"/internal/feature/display/page_anim.go", "/internal/feature/display/page_anim_look.go",
 		"/internal/hardware/screen/screen_surfaces.go", "/internal/hardware/screen/overlay_panel.go"} {
 		if strings.HasSuffix(filepath.ToSlash(path), own) {
 			return true
@@ -383,7 +383,7 @@ func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 			if guard && w == "gpu.CheckShader" {
 				continue
 			}
-			// The built-in animations of the Visu (feature/display visu_anim*.go, named by the skin pack) and
+			// The built-in animations of the Page (feature/display page_anim*.go, named by the skin pack) and
 			// the screen's surfaces are the step that gives the helper shaders, through the guard (Register, May,
 			// Drew, Unload). They are not an add-on's: the format stays closed to add-ons.
 			if (w == "gpu.AddonLook" || w == "gpu.FxAddon") && builtinAnimFile(path) {

@@ -83,7 +83,7 @@ func loadSkinPackFromFS(fsys fs.FS, id string, opt skinpack.Options) (*skinpack.
 }
 
 // loadBuiltinPackFromFS is loadSkinPackFromFS for a built-in pack, which may have the pages part
-// (visu_pack.go): it also says the pack's layout.
+// (page_pack.go): it also says the pack's layout.
 func loadBuiltinPackFromFS(fsys fs.FS, id string, opt skinpack.Options) (*skinpack.Pack, []string, string, error) {
 	data, err := fs.ReadFile(fsys, path.Join("skinpacks", id+".json"))
 	if err != nil {
@@ -111,7 +111,7 @@ var (
 	skins     = builtinSkins.choices
 	skinLooks = builtinSkins.looks
 	skinPacks = builtinSkins.packs
-	// skinLayouts is each built-in pack's layout (visu_pack.go); an add-on's skin has none, and is classic.
+	// skinLayouts is each built-in pack's layout (page_pack.go); an add-on's skin has none, and is classic.
 	skinLayouts = builtinSkins.layouts
 )
 

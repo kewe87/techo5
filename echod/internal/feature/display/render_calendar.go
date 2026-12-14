@@ -152,8 +152,8 @@ func (r *renderer) calendarPage(s scene) {
 	if !l.weather {
 		v.forecast = nil
 	}
-	if commandOn() { // in the layout "command" the new page draws (visu_calendar.go)
-		r.visuCalendar(v, l)
+	if commandOn() { // in the layout "command" the new page draws (page_calendar.go)
+		r.pageCalendar(v, l)
 		return
 	}
 	// Under an open window a finger is on the window, or beside it, where a tap only closes it: the

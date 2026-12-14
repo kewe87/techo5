@@ -68,7 +68,7 @@ const (
 	// stays at rest in the corner (dockIn.Rest). The GPU's ring in the corner is lit to 0.8 whatever it
 	// was in the middle, which is the ring at rest's gain over its brightness (jarvisRestGain,
 	// jarvisRestBright): f of that light is the CPU ring's own, whatever the night's gain is, and the
-	// frame that takes the page over from the GPU shows the same ring (visu_ring.go).
+	// frame that takes the page over from the GPU shows the same ring (page_ring.go).
 	dockRestF = jarvisRestBright
 )
 

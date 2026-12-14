@@ -182,9 +182,9 @@ func jarvisSettled(v *eqView, failed bool) bool {
 		math.Abs(l.mouth-target.mouth) < 0.01 && jarvisState.flash < 0.01 && jarvisState.beat < 0.01
 }
 
-// jarvisUnderstood is whether the turn has just been heard, as the header says it at now: for
+// jarvisHasHeard is whether the turn has just been heard, as the header says it at now: for
 // jarvisHeard after the beat.
-func jarvisUnderstood(now time.Time) bool {
+func jarvisHasHeard(now time.Time) bool {
 	at := jarvisState.heardAt
 	return !at.IsZero() && !now.Before(at) && now.Sub(at) < jarvisHeard
 }
@@ -199,7 +199,7 @@ func jarvisWord(phase string, failed bool, now time.Time) string {
 	switch {
 	case phase == "listening":
 		return upper(tr("ui_jarvis_listening"))
-	case phase == "thinking" && jarvisUnderstood(now):
+	case phase == "thinking" && jarvisHasHeard(now):
 		return upper(tr("ui_jarvis_understood"))
 	case phase == "thinking":
 		return upper(tr("ui_jarvis_processing"))
