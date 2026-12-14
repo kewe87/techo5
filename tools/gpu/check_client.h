@@ -6,11 +6,23 @@
 #define CHECK_CLIENT_H
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <time.h>
+
+// What the next check_raw does as echod does when its user may not open the render node itself (a test sets them
+// and puts them back): node_fd is a render node the caller has open, given to the helper as its descriptor 3
+// with TECHO5_CHECK_NODE_FD=3 (the helper has no other besides 0, 1 and 2: the rest are closed); drop_uid, when
+// not 0, is the user it runs as, with no group.
+static int check_node_fd = -1;
+static unsigned check_drop_uid;
+// check_leak_path, when set, is a file the child is started with open and without close-on-exec, as a daemon's
+// stray descriptor would be: the helper is to have closed it before the run is 40 ms old (r->leak_seen if not).
+static const char *check_leak_path;
 
 struct check_result {
 	int code;		// the exit status, or -1 when it did not exit
@@ -18,10 +30,13 @@ struct check_result {
 	int timed_out;		// the client killed it for taking longer than it was given
 	int card_seen;		// a /dev/dri/card* was open in the process at some time while it ran
 	int fds_seen;		// how many times its descriptors were looked at
+	int leak_seen;		// the file of check_leak_path was open in the process after it had run 40 ms
+	int leak_looks;		// how many times that was looked at
 	char line[1024];	// its standard output
 	char verdict[16];
 	char limit[16];
 	char renderer[96];
+	char node[16];		// how the helper came by its GPU: given, opened or none
 	char detail[160];
 	long typical, max, idle, draws;	// -1 when it did not say
 };
@@ -59,6 +74,7 @@ static void check_parse(struct check_result *r)
 	r->draws = (v = check_field(rest, "draws")) ? atol(v) : -1;
 	snprintf(r->limit, sizeof(r->limit), "%s", (v = check_field(rest, "limit")) ? v : "");
 	snprintf(r->renderer, sizeof(r->renderer), "%s", (v = check_field(rest, "renderer")) ? v : "");
+	snprintf(r->node, sizeof(r->node), "%s", (v = check_field(rest, "node")) ? v : "");
 	snprintf(r->detail, sizeof(r->detail), "%s", (v = check_field(rest, "detail")) ? v : "");
 }
 
@@ -78,6 +94,21 @@ static int check_raw(const char *helper, const char *slow, const void *req, size
 		dup2(in[0], 0);
 		dup2(out[1], 1);
 		close(in[0]), close(in[1]), close(out[0]), close(out[1]);
+		if (check_node_fd >= 0) {
+			if (dup2(check_node_fd, 3) != 3)
+				_exit(126);
+			setenv("TECHO5_CHECK_NODE_FD", "3", 1);
+		} else {
+			unsetenv("TECHO5_CHECK_NODE_FD");
+		}
+		if (check_node_fd >= 0 || check_drop_uid) {
+			for (int fd = 4; fd < 256; fd++)
+				close(fd);
+		}
+		if (check_leak_path && open(check_leak_path, O_RDONLY) < 0)
+			_exit(124);
+		if (check_drop_uid && (setgroups(0, NULL) || setgid(check_drop_uid) || setuid(check_drop_uid)))
+			_exit(125);
 		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
 		if (slow)
 			setenv("TECHO5_GPU_SLOW", slow, 1);
@@ -110,6 +141,8 @@ static int check_raw(const char *helper, const char *slow, const void *req, size
 		DIR *d = opendir(dir);
 		if (d) {
 			r->fds_seen++;
+			if (check_leak_path && ms >= 40)
+				r->leak_looks++;
 			for (struct dirent *e; (e = readdir(d));) {
 				char link[64], tgt[256];
 				snprintf(link, sizeof(link), "%s/%s", dir, e->d_name);
@@ -118,6 +151,8 @@ static int check_raw(const char *helper, const char *slow, const void *req, size
 					tgt[k] = 0;
 					if (strstr(tgt, "/dev/dri/card"))
 						r->card_seen = 1;
+					if (check_leak_path && ms >= 40 && !strcmp(tgt, check_leak_path))
+						r->leak_seen = 1;
 				}
 			}
 			closedir(d);

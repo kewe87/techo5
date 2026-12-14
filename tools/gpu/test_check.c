@@ -15,12 +15,17 @@
 //   - the number of draws, and the time a draw takes, are what they say: a program made slow by the test build
 //     is slow by the median limit when every draw is, by the max limit when only some are, by the total limit
 //     when it is the sum; each limit has a negative control a hair under it that passes;
-//   - the shipped build has no switch to make a draw slow (the string is not in it).
+//   - the shipped build has no switch to make a draw slow (the string is not in it);
+//   - as root, with TECHO5_TEST_NODE a render node that root alone may open: the check run as a user with no group is
+//     given that node open (echod's way), and draws on it (node=given); with no descriptor that user has no node
+//     (node=none); and a descriptor that is not a render node is not taken.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "check_client.h"
@@ -133,6 +138,78 @@ static void corpus(void)
 	closedir(d);
 	check(oks >= 10 && bads >= 30, "the corpus has %d ok and %d bad sources, which is less than it did", oks, bads);
 	fprintf(stderr, "  corpus: %d checked ok, %d refused\n", oks, bads);
+}
+
+// The render node as echod gives it: the daemon is root and opens it, the check runs as a user that owns nothing and
+// cannot (the Echo's node is root:root 0660). Needs root and TECHO5_TEST_NODE, a render node of that kind; else it
+// says it was not run. The check with no descriptor is the control: that user has no node of its own, and the line
+// says so (node=none), while the same check given the descriptor says node=given and draws on it.
+static void node_given(struct check_result *r)
+{
+	fprintf(stderr, "== a render node given as a descriptor, to a user that may not open it\n");
+	const char *node = getenv("TECHO5_TEST_NODE");
+	if (!node || geteuid()) {
+		fprintf(stderr, "  not run: it needs root and TECHO5_TEST_NODE, a render node that root alone may open\n");
+		return;
+	}
+	struct stat st;
+	check(!stat(node, &st) && S_ISCHR(st.st_mode) && !(st.st_mode & 0007) && (!st.st_gid || !(st.st_mode & 0060)), "%s is a render node root alone may open", node);
+	int fd = open(node, O_RDWR | O_CLOEXEC);
+	check(fd >= 0, "root opens %s: %s", node, strerror(errno));
+	check(access(node, R_OK | W_OK) == 0, "root can");
+	check_drop_uid = 65534;
+	check_node_fd = -1;
+	run(prod, NULL, RING, MEDIAN_US, MAX_US, TOTAL_MS, r);
+	show("user 65534, no descriptor", r);
+	check(r->code == 0 && !strcmp(r->node, "none"), "without the descriptor it has no node: %s exit %d node=%s", r->verdict, r->code, r->node);
+	check_node_fd = fd;
+	run(prod, NULL, RING, MEDIAN_US, MAX_US, TOTAL_MS, r);
+	show("user 65534, the descriptor", r);
+	check(r->code == 0 && !strcmp(r->verdict, "ok") && !strcmp(r->node, "given") && r->draws == 15 + 6 * 3 * 5 * 3 && r->renderer[0],
+	      "given the descriptor it draws on that node: %s exit %d node=%s draws %ld renderer \"%s\"", r->verdict, r->code, r->node, r->draws, r->renderer);
+	// What is not a render node is not taken, whatever the number: a character device that is no GPU, and a pipe.
+	int nul = open("/dev/null", O_RDWR | O_CLOEXEC), p[2];
+	check(nul >= 0 && !pipe2(p, O_CLOEXEC), "a device and a pipe to give");
+	check_node_fd = nul;
+	run(prod, NULL, RING, MEDIAN_US, MAX_US, TOTAL_MS, r);
+	check(r->code == 13 && !strcmp(r->verdict, "failed"), "/dev/null is not a render node: %s exit %d", r->verdict, r->code);
+	check_node_fd = p[0];
+	run(prod, NULL, RING, MEDIAN_US, MAX_US, TOTAL_MS, r);
+	check(r->code == 13 && !strcmp(r->verdict, "failed"), "a pipe is not a render node: %s exit %d", r->verdict, r->code);
+	// Nothing else the process was started with is kept: a file the daemon had open without close-on-exec is
+	// closed by the helper at the start (looked at while it runs, after 40 ms, as many times as it takes).
+	check_node_fd = fd;
+	char leak[64];
+	snprintf(leak, sizeof(leak), "/tmp/techo5-check-leak.%d", getpid());
+	close(open(leak, O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
+	check_leak_path = leak;
+	run(prod, NULL, RING, MEDIAN_US, MAX_US, TOTAL_MS, r);
+	unlink(leak);
+	check(r->code == 0 && !strcmp(r->node, "given") && r->leak_looks >= 3 && !r->leak_seen,
+	      "a stray descriptor is closed: exit %d node=%s, looked at %d times, seen %d", r->code, r->node, r->leak_looks, r->leak_seen);
+	check_leak_path = NULL;
+	check_node_fd = -1;
+	check_drop_uid = 0;
+	close(fd), close(nul), close(p[0]), close(p[1]);
+}
+
+// The control of the check that a stray descriptor is closed: a helper that does not close it (the one before this
+// was added, TECHO5_TEST_OLD_HELPER) is seen with it open the same way, so the check above can find what it is for.
+static void leak_control(struct check_result *r)
+{
+	const char *old = getenv("TECHO5_TEST_OLD_HELPER");
+	if (!old)
+		return;
+	fprintf(stderr, "== the control: a helper that keeps what it was started with\n");
+	char leak[64];
+	snprintf(leak, sizeof(leak), "/tmp/techo5-check-leak.%d", getpid());
+	close(open(leak, O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
+	check_leak_path = leak;
+	run(old, NULL, RING, MEDIAN_US, MAX_US, TOTAL_MS, r);
+	unlink(leak);
+	check_leak_path = NULL;
+	check(r->code == 0 && r->leak_looks >= 3 && r->leak_seen, "the old helper is seen with the stray descriptor: exit %d, looked at %d times, seen %d",
+	      r->code, r->leak_looks, r->leak_seen);
 }
 
 int main(int argc, char **argv)
@@ -253,6 +330,8 @@ int main(int argc, char **argv)
 		run(test_build, "2000", RING, MEDIAN_US, MAX_US, 5000, &r);
 		check(r.code == 0 && r.draws == 285, "and 5000 ms in all is enough for it: exit %d, draws %ld", r.code, r.draws);
 	}
+	node_given(&r);
+	leak_control(&r);
 	fprintf(stderr, "%d checks, %d failed\n", checks, failures);
 	return failures ? 1 : 0;
 }
