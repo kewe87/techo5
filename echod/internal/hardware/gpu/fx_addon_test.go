@@ -341,6 +341,16 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 // back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests, but
 // the guard's (feature/shaderguard, which runs the check). When a step gives one, this is where it is decided
 // on, in the same change.
+func builtinAnimFile(path string) bool {
+	for _, own := range []string{"/internal/feature/display/visu_anim.go", "/internal/feature/display/visu_anim_look.go",
+		"/internal/hardware/screen/screen_surfaces.go", "/internal/hardware/screen/overlay_panel.go"} {
+		if strings.HasSuffix(filepath.ToSlash(path), own) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 	root := filepath.Join("..", "..", "..") // echod/
 	self, err := filepath.Abs(".")
@@ -369,6 +379,12 @@ func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 		guard := strings.Contains(filepath.ToSlash(path), "/internal/feature/shaderguard/")
 		for _, w := range words {
 			if guard && w == "gpu.CheckShader" {
+				continue
+			}
+			// The built-in animations of the Visu (feature/display visu_anim*.go, named by the skin pack) and
+			// the screen's surfaces are the step that gives the helper shaders, through the guard (Register, May,
+			// Drew, Unload). They are not an add-on's: the format stays closed to add-ons.
+			if (w == "gpu.AddonLook" || w == "gpu.FxAddon") && builtinAnimFile(path) {
 				continue
 			}
 			if strings.Contains(string(b), w) {

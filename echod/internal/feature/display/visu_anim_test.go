@@ -306,31 +306,31 @@ func TestAnimRunsTwoPlacesAndTheRingAtRestTogetherWithoutOverlap(t *testing.T) {
 // A page's block is any of these: the animation goes, at once.
 func TestAnimBlocks(t *testing.T) {
 	blocks := map[string]func(s *scene, on, night *bool){
-		"call":            func(s *scene, _, _ *bool) { s.call.Phase = phone.Ringing },
-		"pin":             func(s *scene, _, _ *bool) { s.pin.open = true },
-		"settings":        func(s *scene, _, _ *bool) { s.showDrawer = true },
-		"camera":          func(s *scene, _, _ *bool) { s.showCamera = true },
-		"alert":           func(s *scene, _, _ *bool) { s.showAlert = true },
-		"wifi":            func(s *scene, _, _ *bool) { s.showWifi = true },
-		"alarm sheet":     func(s *scene, _, _ *bool) { s.showSheet = true },
-		"question":        func(s *scene, _, _ *bool) { s.setupAsking = true },
-		"recording":       func(s *scene, _, _ *bool) { s.announceRecording = true },
-		"volume":          func(s *scene, _, _ *bool) { s.showVolume = true },
-		"notification":    func(s *scene, _, _ *bool) { s.showNotification = true },
-		"reminder":        func(s *scene, _, _ *bool) { s.showReminder = true },
-		"announcement":    func(s *scene, _, _ *bool) { s.showAnnouncement = true },
-		"popup":           func(s *scene, _, _ *bool) { s.popup = &hass.Event{} },
-		"update":          func(s *scene, _, _ *bool) { s.updateActive = true },
-		"cast":            func(s *scene, _, _ *bool) { s.showCast = true },
-		"dash":            func(s *scene, _, _ *bool) { s.showDash = true },
-		"a turn":          func(s *scene, _, _ *bool) { s.phase = "listening" },
-		"ring docked":     func(s *scene, _, _ *bool) { s.dock.out.State = dockDocked },
-		"ring growing":    func(s *scene, _, _ *bool) { s.dock.out.State = dockDocking },
-		"ring shrinking":  func(s *scene, _, _ *bool) { s.dock.out.State = dockUndocking },
-		"ring full":       func(s *scene, _, _ *bool) { s.dock.out.State = dockFull },
-		"ring fading":     func(s *scene, _, _ *bool) { s.dock.out.State = dockFading },
-		"screen off":      func(_ *scene, on, _ *bool) { *on = false },
-		"night":           func(_ *scene, _, night *bool) { *night = true },
+		"call":           func(s *scene, _, _ *bool) { s.call.Phase = phone.Ringing },
+		"pin":            func(s *scene, _, _ *bool) { s.pin.open = true },
+		"settings":       func(s *scene, _, _ *bool) { s.showDrawer = true },
+		"camera":         func(s *scene, _, _ *bool) { s.showCamera = true },
+		"alert":          func(s *scene, _, _ *bool) { s.showAlert = true },
+		"wifi":           func(s *scene, _, _ *bool) { s.showWifi = true },
+		"alarm sheet":    func(s *scene, _, _ *bool) { s.showSheet = true },
+		"question":       func(s *scene, _, _ *bool) { s.setupAsking = true },
+		"recording":      func(s *scene, _, _ *bool) { s.announceRecording = true },
+		"volume":         func(s *scene, _, _ *bool) { s.showVolume = true },
+		"notification":   func(s *scene, _, _ *bool) { s.showNotification = true },
+		"reminder":       func(s *scene, _, _ *bool) { s.showReminder = true },
+		"announcement":   func(s *scene, _, _ *bool) { s.showAnnouncement = true },
+		"popup":          func(s *scene, _, _ *bool) { s.popup = &hass.Event{} },
+		"update":         func(s *scene, _, _ *bool) { s.updateActive = true },
+		"cast":           func(s *scene, _, _ *bool) { s.showCast = true },
+		"dash":           func(s *scene, _, _ *bool) { s.showDash = true },
+		"a turn":         func(s *scene, _, _ *bool) { s.phase = "listening" },
+		"ring docked":    func(s *scene, _, _ *bool) { s.dock.out.State = dockDocked },
+		"ring growing":   func(s *scene, _, _ *bool) { s.dock.out.State = dockDocking },
+		"ring shrinking": func(s *scene, _, _ *bool) { s.dock.out.State = dockUndocking },
+		"ring full":      func(s *scene, _, _ *bool) { s.dock.out.State = dockFull },
+		"ring fading":    func(s *scene, _, _ *bool) { s.dock.out.State = dockFading },
+		"screen off":     func(_ *scene, on, _ *bool) { *on = false },
+		"night":          func(_ *scene, _, night *bool) { *night = true },
 	}
 	base := func() (scene, bool, bool) {
 		s := scene{phase: "idle"}
@@ -399,8 +399,8 @@ func TestAnimFadeIdleAndRunCap(t *testing.T) {
 	rg.in.Idle = animIdleStop
 	rg.now = rg.now.Add(time.Second)
 	l = rg.step()
-	if len(l) == 0 || l[0].Fade > 0.01 && l[0].Fade < 0.99 == false && l[0].Fade != 1 {
-		t.Logf("the stop's first frame fades from %v", fadeOf(l))
+	if len(l) == 0 || l[0].Fade != 1 {
+		t.Errorf("the stop's first frame: %d surfaces, fade %v; it goes out from where it was", len(l), fadeOf(l))
 	}
 	rg.now = rg.now.Add(animFade / 2)
 	if f := fadeOf(rg.step()); f <= 0 || f >= 1 {
@@ -482,9 +482,12 @@ func TestAnimRequestRateAndNoPageRedraw(t *testing.T) {
 		t.Error("no renewals between the frames")
 	}
 	// A renewal only when a frame with surfaces was shown before it (the helper's canvas is the one to keep).
-	rg.dev.live = false
-	if rg.a.renew(); len(rg.dev.renews) != len(rg.dev.renews) {
-		t.Error("unreachable")
+	rg.dev.live = false // the last frame was not one with surfaces: the helper's canvas is not the page
+	n := len(rg.dev.renews)
+	rg.now = rg.now.Add(animRenewEvery)
+	rg.a.renew()
+	if len(rg.dev.renews) != n {
+		t.Error("a renewal went to the helper after a frame that had no surfaces")
 	}
 }
 
@@ -558,40 +561,41 @@ func TestAnimRegisterIsNotOnTheDrawPath(t *testing.T) {
 // Every way it cannot run leaves the still, with one entry in the log for the reason.
 func TestAnimFallbacksLeaveTheStillAndLogOnce(t *testing.T) {
 	cases := []struct {
-		name  string
-		setup func(rg *animRig)
-		log   string
+		name     string
+		setup    func(rg *animRig)
+		log      string
+		notReady bool // the shader never passed: nothing is ever given to the screen
 	}{
 		{"no GPU helper", func(rg *animRig) {
 			rg.a.seams.GPUName = func() (string, bool) { return "", false }
-		}, "the GPU does not draw the panel"},
+		}, "the GPU does not draw the panel", true},
 		{"the guard bans it", func(rg *animRig) {
 			rg.g.register = shaderguard.Decision{Banned: true, Reason: shaderguard.Slow}
-		}, "did not pass the check"},
+		}, "did not pass the check", true},
 		{"an old helper", func(rg *animRig) {
 			rg.g.register = shaderguard.Decision{Reason: shaderguard.HelperOld}
-		}, "did not pass the check"},
+		}, "did not pass the check", true},
 		{"the check says wait", func(rg *animRig) {
 			rg.g.register = shaderguard.Decision{Reason: shaderguard.Busy}
-		}, "not checked yet"},
+		}, "not checked yet", true},
 		{"the guard says no", func(rg *animRig) {
 			rg.g.may = shaderguard.Decision{Reason: shaderguard.Limit}
-		}, "the guard keeps an animation on the still"},
+		}, "the guard keeps an animation on the still", false},
 		{"the guard bans it later", func(rg *animRig) {
 			rg.g.may = shaderguard.Decision{Banned: true, Reason: shaderguard.Hard}
-		}, "the guard keeps an animation on the still"},
+		}, "the guard keeps an animation on the still", false},
 		{"the screen cannot", func(rg *animRig) {
 			rg.dev.gpuOK = false
-		}, "the screen cannot draw surfaces"},
+		}, "the screen cannot draw surfaces", false},
 		{"the helper is from before surfaces", func(rg *animRig) {
 			rg.dev.failNow = gpu.ErrNoSurfaces
-		}, "the surfaces were not shown"},
+		}, "the surfaces were not shown", false},
 		{"the helper refuses", func(rg *animRig) {
 			rg.dev.failNow = &gpu.StatusError{}
-		}, "the surfaces were not shown"},
+		}, "the surfaces were not shown", false},
 		{"the set is refused", func(rg *animRig) {
 			rg.dev.failNow = errors.Join(gpu.ErrSurfaceSet, gpu.ErrSurfaceOverlap)
-		}, "the surfaces were not shown"},
+		}, "the surfaces were not shown", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -607,7 +611,7 @@ func TestAnimFallbacksLeaveTheStillAndLogOnce(t *testing.T) {
 			if len(rg.dev.renews) > 1 {
 				t.Errorf("%d renewals after the failure", len(rg.dev.renews))
 			}
-			if c.name == "no GPU helper" || strings.HasPrefix(c.name, "the guard bans") && c.name == "the guard bans it" || c.name == "an old helper" || c.name == "the check says wait" {
+			if c.notReady {
 				if rg.dev.sets != 0 {
 					t.Errorf("the screen was given %d frames with surfaces for a shader that is not ready", rg.dev.sets)
 				}
@@ -640,7 +644,7 @@ func TestAnimWithoutAnimsIsNothing(t *testing.T) {
 		rg.now = rg.now.Add(time.Second)
 		rg.run(10 * time.Second)
 	}
-	if rg.dev.sets != 0 || len(rg.dev.renews) != 0 || rg.g.mays != 0 || rg.g.regs != 3 && rg.g.regs != 0 && false {
+	if rg.dev.sets != 0 || len(rg.dev.renews) != 0 || rg.g.mays != 0 {
 		t.Errorf("another skin: %d frames, %d renewals, %d guard asks", rg.dev.sets, len(rg.dev.renews), rg.g.mays)
 	}
 	if !bytes.Equal(pix, rg.r.dst.Pix) {
