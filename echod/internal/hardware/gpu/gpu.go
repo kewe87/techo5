@@ -454,6 +454,9 @@ type Display struct {
 
 	// fx is what the running helper has been given for FxPresent (fx.go).
 	fx fxState
+
+	// addon is what it has been given for FxAddonPresent beside that (fx_addon.go).
+	addon addonState
 }
 
 // NewDisplay makes a canvas of w x h in memory the helper can share, to be turned a quarter turn onto
@@ -509,6 +512,7 @@ func (d *Display) Release(reason error) {
 func (d *Display) Close() {
 	d.Release(errors.New("gpu: display closed"))
 	d.freeFx()
+	d.addon.free()
 	for _, b := range []*buffer{d.canvas, d.staging, d.frame, d.colorBuf} {
 		if b != nil {
 			b.close()

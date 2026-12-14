@@ -30,6 +30,7 @@ const (
 	envNoDev  = "TECHO5_FAKE_GPU_REFUSE_DEVELOP"
 	envLate   = "TECHO5_FAKE_GPU_LATE"
 	envNoFx   = "TECHO5_FAKE_GPU_REFUSE_FX"
+	envNoAd   = "TECHO5_FAKE_GPU_REFUSE_ADDON"
 )
 
 // Main runs the fake helper when the test binary was started as one, and does not return then. Call
@@ -64,6 +65,9 @@ type Config struct {
 	Late syscall.Errno
 	// RefuseFx, when not 0, has every effect program refused with that errno, with a compiler's complaint.
 	RefuseFx syscall.Errno
+	// RefuseAddon, when not 0, has every add-on look refused with that errno, with what the helper says
+	// of one that is not within its limits.
+	RefuseAddon syscall.Errno
 }
 
 // Log is what the helpers wrote.
@@ -88,6 +92,7 @@ func Use(t testing.TB, cfg Config) *Log {
 	t.Setenv(envNoDev, strconv.Itoa(int(cfg.RefuseDevelop)))
 	t.Setenv(envLate, strconv.Itoa(int(cfg.Late)))
 	t.Setenv(envNoFx, strconv.Itoa(int(cfg.RefuseFx)))
+	t.Setenv(envNoAd, strconv.Itoa(int(cfg.RefuseAddon)))
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +165,8 @@ func serve() {
 	refuseDevelop, _ := strconv.Atoi(os.Getenv(envNoDev))
 	late, _ := strconv.Atoi(os.Getenv(envLate))
 	refuseFx, _ := strconv.Atoi(os.Getenv(envNoFx))
+	refuseAddon, _ := strconv.Atoi(os.Getenv(envNoAd))
+	var addonNums []byte  // an add-on look's numbers' buffer, 44 floats
 	var fxParams []byte   // the effect numbers' buffer, mapped as the real helper maps it
 	var fxItems [4][]byte // each set of items' buffer
 	mapped := func(fd int, size int) []byte {
@@ -307,6 +314,35 @@ func serve() {
 				item0 = float0(fxItems[set])
 			}
 			say("fxitems program=%d count=%d reads=%d set=%d fd=%v item0=%g", req.a[0], count, req.a[3], set, len(fds) > 0 && req.a[5]&1 != 0, item0)
+		case 16: // an add-on's look, as the helper clamps what it clamps
+			if len(fds) > 0 {
+				if size, _ := unix.Seek(fds[0], 0, 2); size >= 44*4 {
+					addonNums = mapped(fds[0], 44*4)
+				}
+			}
+			every, dur := req.a[4], req.a[5]
+			if every != 0 {
+				every = max(every, 33)
+				dur = min(dur, 300)
+			} else {
+				dur = 0
+			}
+			rep.a[0], rep.a[1] = every, dur
+			f := func(i int) float32 {
+				if len(addonNums) < (i+1)*4 {
+					return -1
+				}
+				return *(*float32)(unsafe.Pointer(&addonNums[i*4]))
+			}
+			if refuseAddon != 0 {
+				rep.status = -int32(refuseAddon)
+				copy(rep.text[:], "an add-on's look outside the limits")
+				say("fxaddon refused")
+				break
+			}
+			say("fxaddon program=%d rect=%d,%d,%d,%d kept=%v every=%d for=%d reads=%d fd=%v time=%g level=%g phase=%g fade=%g beat=%g flash=%g b0=%g b17=%g p0=%g p15=%g",
+				req.a[1], req.a[2]&0xffff, req.a[2]>>16, req.a[3]&0xffff, req.a[3]>>16, req.a[0]&1 != 0, every, dur, req.a[6], len(fds) > 0,
+				f(0), f(1), f(2), f(3), f(4), f(5), f(8), f(25), f(28), f(43))
 		default:
 			rep.status = -int32(syscall.ENOSYS)
 		}
