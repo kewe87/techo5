@@ -8,6 +8,7 @@ package gputest
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
@@ -35,6 +36,10 @@ const (
 	envNoAd   = "TECHO5_FAKE_GPU_REFUSE_ADDON"
 	envCheck  = "TECHO5_FAKE_GPU_CHECK" // how it answers --check-shader (Config.Check)
 	envLetGo  = "TECHO5_FAKE_GPU_LETGO" // "<n>:<flags>:<quiet>" (Config.LetGoAt, LetGoFlags, LetGoQuiet)
+	envSurf   = "TECHO5_FAKE_GPU_SURFACES"
+	envSurfRf = "TECHO5_FAKE_GPU_SURFACE_REFUSE" // "<slot>:<errno>,..." (Config.SurfaceRefuse)
+	envSurfLG = "TECHO5_FAKE_GPU_SURFACE_LETGO"  // the surface slot whose program the meter has let go, + 1 (Config.SurfaceLetGo)
+	envSurfSt = "TECHO5_FAKE_GPU_SURFACE_STATE"  // "<slot>:<state>:<left>,..." (Config.SurfaceStates)
 )
 
 // AddonLastUS is the time, in microseconds, that the fake says every add-on draw took.
@@ -92,6 +97,18 @@ type Config struct {
 	// standard error, then exit 9), "garbage", "mismatch" (an answer that does not go with its exit status),
 	// "old" (exit 0 and nothing said), "hang", "huge" (more than it may), "busy" (ok after 400 ms).
 	Check string
+	// Surfaces has the fake take OP_FX_SURFACE and draw what was given with the next present, as the helper does
+	// (up to its own checks, which the real helper has and this does not: the package checks the set before it
+	// sends it); false is a helper from before surfaces, which answers ENOSYS.
+	Surfaces bool
+	// SurfaceRefuse has the surface in a slot (0 to 2) refused with that errno, as the helper refuses one.
+	SurfaceRefuse map[int]syscall.Errno
+	// SurfaceLetGo, when above 0, has the program of surface slot SurfaceLetGo-1 refused with ECANCELED and
+	// LetGoFlags in the meter's word, as for a program the meter has let go.
+	SurfaceLetGo int
+	// SurfaceStates is what the frame's reply says of a surface slot: its state (SurfaceSkipped is 1, SurfaceGone 2)
+	// and how many of its redraws by itself were left out. A slot not in it is drawn.
+	SurfaceStates map[int][2]uint32
 }
 
 // Log is what the helpers wrote.
@@ -119,6 +136,17 @@ func Use(t testing.TB, cfg Config) *Log {
 	t.Setenv(envNoAd, strconv.Itoa(int(cfg.RefuseAddon)))
 	t.Setenv(envCheck, cfg.Check)
 	t.Setenv(envLetGo, fmt.Sprintf("%d:%d:%v", cfg.LetGoAt, cfg.LetGoFlags, cfg.LetGoQuiet))
+	t.Setenv(envSurf, strconv.FormatBool(cfg.Surfaces))
+	var rf, st []string
+	for slot, e := range cfg.SurfaceRefuse {
+		rf = append(rf, fmt.Sprintf("%d:%d", slot, int(e)))
+	}
+	for slot, s := range cfg.SurfaceStates {
+		st = append(st, fmt.Sprintf("%d:%d:%d", slot, s[0], s[1]))
+	}
+	t.Setenv(envSurfRf, strings.Join(rf, ","))
+	t.Setenv(envSurfLG, strconv.Itoa(cfg.SurfaceLetGo))
+	t.Setenv(envSurfSt, strings.Join(st, ","))
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -202,8 +230,47 @@ func serve() {
 		letGoQuiet = q == "true"
 	}
 	addonLooks, gone := 0, false // looks of the program since it was loaded, and whether the meter let it go
-	var fxParams []byte          // the effect numbers' buffer, mapped as the real helper maps it
-	var fxItems [4][]byte        // each set of items' buffer
+	surfaces := os.Getenv(envSurf) == "true"
+	surfRefuse, surfState := map[int]int{}, map[int][2]uint32{}
+	for _, f := range strings.Split(os.Getenv(envSurfRf), ",") {
+		var slot, e int
+		if n, _ := fmt.Sscanf(f, "%d:%d", &slot, &e); n == 2 {
+			surfRefuse[slot] = e
+		}
+	}
+	for _, f := range strings.Split(os.Getenv(envSurfSt), ",") {
+		var slot int
+		var s [2]uint32
+		if n, _ := fmt.Sscanf(f, "%d:%d:%d", &slot, &s[0], &s[1]); n == 3 {
+			surfState[slot] = s
+		}
+	}
+	surfLetGo, _ := strconv.Atoi(os.Getenv(envSurfLG))
+	var surfPending [3]bool // the surface slots given for the next frame
+	var surfNums [3][]byte  // each one's numbers' buffer
+	// surfRecords has a frame's reply say what became of the surfaces given for it, as the helper does, and takes them
+	// as drawn.
+	surfRecords := func(rep *reply) {
+		any := false
+		for i := range surfPending {
+			any = any || surfPending[i]
+		}
+		if !any {
+			return
+		}
+		for i := range surfPending {
+			w0, w1 := uint32(0), uint32(3)
+			if surfPending[i] {
+				st := surfState[i]
+				w0, w1 = AddonLastUS<<8, st[0]|st[1]<<8
+			}
+			binary.LittleEndian.PutUint32(rep.text[i*8:], w0)
+			binary.LittleEndian.PutUint32(rep.text[i*8+4:], w1)
+		}
+		surfPending = [3]bool{}
+	}
+	var fxParams []byte   // the effect numbers' buffer, mapped as the real helper maps it
+	var fxItems [4][]byte // each set of items' buffer
 	mapped := func(fd int, size int) []byte {
 		mem, err := unix.Mmap(fd, 0, size, unix.PROT_READ, unix.MAP_SHARED)
 		if err != nil {
@@ -284,6 +351,7 @@ func serve() {
 			if req.a[0]&3 == 2 {
 				ahead, deferred = " ahead", late
 			}
+			surfRecords(&rep)
 			say("present first=%s%s", first, ahead)
 		case 4: // present a frame
 			say("frame %dx%d layout=%d", req.a[0], req.a[1], req.a[6])
@@ -341,6 +409,7 @@ func serve() {
 			if len(fds) > 0 && n > 0 {
 				fxParams = mapped(fds[0], n*16)
 			}
+			surfRecords(&rep)
 			say("fxpresent program=%d n=%d kept=%v every=%d for=%d fd=%v p0=%g reads=%d tag=%d", req.a[1], n, req.a[0]&1 != 0, req.a[4], req.a[5], len(fds) > 0, float0(fxParams), req.a[3], req.a[6])
 		case 15: // effect items
 			set, count := int(req.a[4]), int(req.a[1])
@@ -395,6 +464,44 @@ func serve() {
 			say("fxaddon program=%d rect=%d,%d,%d,%d kept=%v every=%d for=%d reads=%d fd=%v time=%g level=%g phase=%g fade=%g beat=%g flash=%g b0=%g b17=%g p0=%g p15=%g",
 				req.a[1], req.a[2]&0xffff, req.a[2]>>16, req.a[3]&0xffff, req.a[3]>>16, req.a[0]&1 != 0, every, dur, req.a[6], len(fds) > 0,
 				f(0), f(1), f(2), f(3), f(4), f(5), f(8), f(25), f(28), f(43))
+		case 17: // a surface for the next frame, or (a[0] 0x100) none of them
+			slot := int(req.a[0] & 0xff)
+			switch {
+			case !surfaces:
+				rep.status = -int32(syscall.ENOSYS)
+				say("surface unsupported")
+			case req.a[0] == 0x100:
+				surfPending = [3]bool{}
+				rep.a = [3]uint32{3, 360000, 8000}
+				say("surfaceclear")
+			case surfRefuse[slot] != 0:
+				rep.status = -int32(surfRefuse[slot])
+				say("surface slot=%d refused", slot)
+			case surfLetGo == slot+1:
+				rep.status = -int32(syscall.ECANCELED)
+				rep.a[2] = letGoFlags | AddonLastUS<<8
+				say("surface slot=%d let go", slot)
+			default:
+				if len(fds) > 0 {
+					if size, _ := unix.Seek(fds[0], 0, 2); size >= 44*4 {
+						surfNums[slot] = mapped(fds[0], 44*4)
+					}
+				}
+				every, dur := req.a[4], min(req.a[5], 300)
+				if every != 0 {
+					every = max(every, 33)
+				}
+				rep.a[0], rep.a[1], rep.a[2] = every, dur, AddonLastUS<<8
+				surfPending[slot] = true
+				f := func(i int) float32 {
+					if len(surfNums[slot]) < (i+1)*4 {
+						return -1
+					}
+					return *(*float32)(unsafe.Pointer(&surfNums[slot][i*4]))
+				}
+				say("surface slot=%d program=%d rect=%d,%d,%d,%d every=%d for=%d reads=%d fd=%v time=%g p0=%g",
+					slot, req.a[1], req.a[2]&0xffff, req.a[2]>>16, req.a[3]&0xffff, req.a[3]>>16, every, dur, req.a[6], len(fds) > 0, f(0), f(28))
+			}
 		default:
 			rep.status = -int32(syscall.ENOSYS)
 		}

@@ -94,6 +94,10 @@ type Overlay struct {
 	// Tag, when not 0, has the helper count the frames it shows from now on under that number, and say
 	// how they went on stderr (StatsOn). 0 counts nothing.
 	Tag uint32
+	// Surfaces are add-on looks drawn over the frame, after the ring and the items (fx_surfaces.go): FxPresent
+	// shows the frame with them, and says nothing of how each went, FxPresentSurfaces does. Their Every and For
+	// are their own; the frame's clock (Every, For above) is the ring's, and is never slowed for them.
+	Surfaces []*AddonLook
 }
 
 // fxState is what the running helper has been given.
@@ -127,6 +131,10 @@ func (d *Display) FxPresent(src *image.RGBA, o *Overlay) error {
 	if o == nil {
 		return errors.New("gpu: no overlay")
 	}
+	if len(o.Surfaces) > 0 {
+		_, err := d.FxPresentSurfaces(src, o)
+		return err
+	}
 	b, err := d.bufferOf(src)
 	if err != nil {
 		return err
@@ -144,7 +152,7 @@ func (d *Display) FxPresent(src *image.RGBA, o *Overlay) error {
 		d.freeFx()
 		d.fx = fxState{h: h, progs: map[int]string{}, texs: map[int]*fxTex{}, items: map[int]*fxItems{}}
 	}
-	err = d.fxSend(h, o)
+	_, err = d.fxSend(h, o)
 	if broken(err) {
 		drop(err)
 	} else if err == nil {
@@ -167,21 +175,22 @@ func (d *Display) freeFx() {
 	d.fx = fxState{}
 }
 
-// fxSend gives h what o needs that it does not have, and has it draw the frame (mu held).
-func (d *Display) fxSend(h *helper, o *Overlay) error {
+// fxSend gives h what o needs that it does not have, and has it draw the frame (mu held), returning the helper's
+// reply to the frame.
+func (d *Display) fxSend(h *helper, o *Overlay) (reply, error) {
 	for _, p := range append([]FxProgram{o.Frame}, o.Programs...) {
 		if err := d.fxProgram(h, p); err != nil {
-			return err
+			return reply{}, err
 		}
 	}
 	for _, t := range o.Textures {
 		if err := d.fxTexture(h, t); err != nil {
-			return err
+			return reply{}, err
 		}
 	}
 	for _, s := range o.Items {
 		if err := d.fxItemSet(h, s); err != nil {
-			return err
+			return reply{}, err
 		}
 	}
 	// A new helper's canvas is empty, whatever the caller kept: it is copied to it once.
@@ -196,7 +205,7 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 	}
 	n := len(o.Params)
 	if n > fxParams {
-		return fmt.Errorf("gpu: %d effect parameters, at most %d", n, fxParams)
+		return reply{}, fmt.Errorf("gpu: %d effect parameters, at most %d", n, fxParams)
 	}
 	var fds []int
 	if n > 0 {
@@ -207,7 +216,7 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 		if d.fx.params == nil {
 			b, err := newBuffer("techo5-fx-params", n*16)
 			if err != nil {
-				return err
+				return reply{}, err
 			}
 			d.fx.params, d.fx.nparam = b, n
 		}
@@ -218,13 +227,13 @@ func (d *Display) fxSend(h *helper, o *Overlay) error {
 		}
 		fds = d.fx.params.fdFor()
 	}
-	_, err := h.call(request{op: opFxPresent, a: [7]uint32{
+	rep, err := h.call(request{op: opFxPresent, a: [7]uint32{
 		flags, uint32(o.Frame.Slot), uint32(n), reads, uint32(o.Every / time.Millisecond), uint32(o.For / time.Millisecond), o.Tag,
 	}}, fds)
 	if err == nil && fds != nil {
 		d.fx.params.given()
 	}
-	return err
+	return rep, err
 }
 
 // fxProgramSource gives the helper src to compile in slot: it answers with what the compiler said when

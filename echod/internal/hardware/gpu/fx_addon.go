@@ -175,13 +175,20 @@ type AddonDrawn struct {
 // addonState is what the running helper has been given for add-on looks, beside d.fx's programs and
 // pictures, which it shares.
 type addonState struct {
-	h   *helper
-	buf *buffer // the numbers
+	h    *helper
+	buf  *buffer             // the numbers
+	sbuf [SurfaceMax]*buffer // each surface's numbers (fx_surfaces.go)
+	surf int                 // whether this helper draws surfaces: surfUnknown, surfYes or surfNo
 }
 
 func (a *addonState) free() {
 	if a.buf != nil {
 		a.buf.close()
+	}
+	for _, b := range a.sbuf {
+		if b != nil {
+			b.close()
+		}
 	}
 	*a = addonState{}
 }
