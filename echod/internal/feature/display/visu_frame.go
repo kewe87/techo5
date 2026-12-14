@@ -70,6 +70,17 @@ func visuFrame(w, h int, col visuCol, foot bool, textPct int) visuAreas {
 	return visuAreas{Head: head, Column: column, Scale: scale, Board: board, Inner: board.Inset(s(15)), Foot: footer, Ring: ring}
 }
 
+// visuFootKey is the key at the right end of the wide frame's foot, a key 150 units wide and as tall as the
+// text size lets it be, in the foot's middle: Radar and Forecast, as Entwurf C has them.
+func visuFootKey(w, h, textPct int) image.Rectangle {
+	a := visuFrame(w, h, visuWide, true, textPct)
+	p := &paint{sNum: w, sDen: drawnFor}
+	k := min(max(textPct, 100), 200)
+	kh := min(p.s(42)*(100+k)/200, a.Foot.Dy())
+	y := a.Foot.Min.Y + (a.Foot.Dy()-kh)/2
+	return image.Rect(a.Foot.Max.X-p.s(150), y, a.Foot.Max.X, y+kh)
+}
+
 // visuInk is the colors a page draws in: the skin in force's five (the ground, the accent, the text, the dim
 // and the rules) and what is made of them, so a skin's page is in the skin's colors and nothing else's. At
 // night each is taken to the night's own tone.
