@@ -510,12 +510,17 @@ func (r *renderer) weatherSkyOver(s scene) {
 		return
 	}
 	a := pageFrame(r.w, r.h, pageWide, true, r.textSize)
-	for _, b := range []image.Rectangle{a.Head, a.Column, a.Board} {
+	// The key is put back too, as the board is: no drop lies over "Radar". A finger on it is drawn again after.
+	key := r.weatherButton()
+	for _, b := range []image.Rectangle{a.Head, a.Column, a.Board, key} {
 		b = b.Intersect(r.dst.Rect)
 		for y := b.Min.Y; y < b.Max.Y; y++ {
 			from, to := r.dst.PixOffset(b.Min.X, y), r.dst.PixOffset(b.Max.X, y)
 			copy(r.dst.Pix[from:to], r.weatherKept[from:to])
 		}
+	}
+	if r.press.on && r.press.at.In(key) {
+		r.pageWeatherKeyDown(s)
 	}
 }
 

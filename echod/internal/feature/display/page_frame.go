@@ -348,17 +348,10 @@ func (r *renderer) pageChipRoom(w, more int) int {
 	return room
 }
 
-// pageChipFace is the face the labels of chips are set in, one for all: the smallest any of them needs to be
-// whole in room (the small face, down to 70%, then the smaller one); cut only past that.
-func (r *renderer) pageChipFace(room int, labels ...string) font.Face {
-	f := r.tiny
-	for _, l := range labels {
-		if g := r.pageFaceIn(pageSteps, l, room, 1, r.tiny, r.micro); g.Metrics().Height < f.Metrics().Height {
-			f = g
-		}
-	}
-	return f
-}
+// pageChipFace is the face the labels of chips are set in: the page's tiny one, on every page and at every text
+// size (it grows with the text size, it never shrinks), so a chip's words are as large in the forecast as on the
+// rain map. A label that does not fit is cut (pageChip), never set smaller.
+func (r *renderer) pageChipFace() font.Face { return r.tiny }
 
 // pageChipLook is the colors of a chip: its fill, the ink of its words, its edge (the fill's own by day, so none
 // shows), and the badge's fill, darker than the chip in every color, with the ink that reads on that fill.

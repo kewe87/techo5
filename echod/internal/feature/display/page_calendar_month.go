@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
@@ -22,10 +21,7 @@ import (
 func (c *pageCal) month() {
 	r, v, l, pg := c.r, c.v, c.l, c.pg
 	lang := screenLang()
-	titles := []string{locale.MonthYear(v.month, lang), locale.ShortMonthYear(v.month, lang)}
-	if m, _, ok := strings.Cut(locale.MonthYear(v.month, lang), " "); ok && v.month.Year() == v.now.Year() {
-		titles = append(titles, m)
-	}
+	titles := monthTitles(v.month, v.now, lang)
 	// Today's key stands before the tabs, so the tabs, the arrows and Done are where they are in the week.
 	var keys []pageCalKey
 	if !sameMonth(v.month, v.now) {

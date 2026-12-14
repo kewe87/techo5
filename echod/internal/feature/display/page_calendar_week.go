@@ -107,8 +107,7 @@ func weekTemp(d hass.Day, low bool) string {
 func (c *pageCal) week() {
 	r, v, l, pg := c.r, c.v, c.l, c.pg
 	first := weekStart(v.day)
-	titles := []string{weekTitle(first, false), weekTitle(first, true)}
-	c.head(titles, []pageCalKey{
+	c.head(weekTitles(first), []pageCalKey{
 		{label: tr("day"), kind: calViewDay, tab: true}, {label: tr("week"), kind: calViewWeek, tab: true, chosen: true},
 		{label: tr("month"), kind: calMonthView, tab: true},
 		{icon: "chevron-left", kind: calPrev}, {icon: "chevron-right", kind: calNext}, {label: tr("done"), kind: calDone},
@@ -321,9 +320,16 @@ func (c *pageCal) week() {
 func (c *pageCal) day() {
 	r, v, pg := c.r, c.v, c.pg
 	lang := screenLang()
-	c.head([]string{locale.LongDate(v.day, lang), locale.ShortDate(v.day, lang)}, []pageCalKey{
-		{icon: "chevron-left", kind: calPrev}, {icon: "chevron-right", kind: calNext}, {label: tr("done"), kind: calBack},
-	})
+	// The tabs are in the Day as in the Week and the Month, in the same places; the title is the short date
+	// (and shorter ones after it) where the long one has no room beside them.
+	keys := []pageCalKey{{label: tr("day"), kind: calViewDay, tab: true, chosen: true}}
+	if c.l.week {
+		keys = append(keys, pageCalKey{label: tr("week"), kind: calViewWeek, tab: true})
+	}
+	keys = append(keys, pageCalKey{label: tr("month"), kind: calMonthView, tab: true},
+		pageCalKey{icon: "chevron-left", kind: calPrev}, pageCalKey{icon: "chevron-right", kind: calNext},
+		pageCalKey{label: tr("done"), kind: calBack})
+	c.head(dayTitles(v.day, lang), keys)
 	c.column(true)
 
 	today := sameDay(v.day, v.now)

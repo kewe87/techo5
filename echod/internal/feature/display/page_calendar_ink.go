@@ -217,9 +217,19 @@ func (r *renderer) fitTitle(title string, tw, room int) (font.Face, []string) {
 			return f, []string{title}
 		}
 	}
+	// A line is never wider than the box: a word of its own that is wider than the box (calWrap cannot break
+	// it) is no fit in that face.
+	within := func(f font.Face, lines []string) bool {
+		for _, l := range lines {
+			if r.width(f, l) > tw {
+				return false
+			}
+		}
+		return true
+	}
 	if room >= 2 {
 		for _, f := range faces {
-			if lines := r.calWrap(f, title, tw); len(lines) <= room {
+			if lines := r.calWrap(f, title, tw); len(lines) <= room && within(f, lines) {
 				return f, lines
 			}
 		}
@@ -231,6 +241,11 @@ func (r *renderer) fitTitle(title string, tw, room int) (font.Face, []string) {
 		lines[room-1] = clipText(r, f, restOf(title, lines[:room-1]), tw)
 	} else if len(lines) == 0 {
 		lines = []string{clipText(r, f, title, tw)}
+	}
+	for i, l := range lines {
+		if r.width(f, l) > tw {
+			lines[i] = clipText(r, f, l, tw)
+		}
 	}
 	return f, lines
 }

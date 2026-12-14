@@ -35,24 +35,32 @@ type alertOverlay struct {
 // dst that shows the map (the Spot's circle): nothing is drawn outside it. cache keeps the overlay.
 func alertShapes(dst *image.RGBA, radar home.RadarView, alerts []home.Alert, off image.Point, scale float64,
 	inside func(x, y int) bool, cache *alertOverlay) {
+	alertShapesWith(dst, radar, alerts, off, scale, inside, cache, true)
+}
+
+// alertShapesWith is alertShapes where halo says whether the bold outlines have a dark edge under them. By
+// night the page draws them without it (the edge was black on a ground that is nearly black, and covered the
+// rain under it), in the colors of the alerts it is given.
+func alertShapesWith(dst *image.RGBA, radar home.RadarView, alerts []home.Alert, off image.Point, scale float64,
+	inside func(x, y int) bool, cache *alertOverlay, halo bool) {
 	if len(alerts) == 0 {
 		*cache = alertOverlay{} // nothing to keep it for: it is the page's size, 4 MB on a Show 8
 		return
 	}
 	var key strings.Builder
-	fmt.Fprintf(&key, "%v %v %v %.4f", dst.Rect, radar.Origin, off, scale)
+	fmt.Fprintf(&key, "%v %v %v %.4f %v", dst.Rect, radar.Origin, off, scale, halo)
 	for _, a := range alerts {
-		fmt.Fprintf(&key, "|%s %v %d", a.ID, a.Here, len(a.Rings))
+		fmt.Fprintf(&key, "|%s %v %d %v", a.ID, a.Here, len(a.Rings), a.Color)
 	}
 	if cache.img == nil || cache.key != key.String() {
-		cache.key, cache.img = key.String(), drawAlertShapes(dst.Rect, radar, alerts, off, scale, inside)
+		cache.key, cache.img = key.String(), drawAlertShapes(dst.Rect, radar, alerts, off, scale, inside, halo)
 	}
 	draw.Draw(dst, dst.Rect, cache.img, dst.Rect.Min, draw.Over)
 }
 
 // drawAlertShapes draws the shapes onto a clear picture of size r.
 func drawAlertShapes(r image.Rectangle, radar home.RadarView, alerts []home.Alert, off image.Point, scale float64,
-	inside func(x, y int) bool) *image.RGBA {
+	inside func(x, y int) bool, halo bool) *image.RGBA {
 	img := image.NewRGBA(r)
 	pen := pen{img, inside, true}
 	// Each alert projected once, for the three passes.
@@ -84,7 +92,9 @@ func drawAlertShapes(r image.Rectangle, radar home.RadarView, alerts []home.Aler
 					w = 3
 				}
 				for _, r := range rings[i] {
-					pen.stroke(r, color.RGBA{0, 0, 0, 170}, w+2)
+					if halo {
+						pen.stroke(r, color.RGBA{0, 0, 0, 170}, w+2)
+					}
 					pen.stroke(r, a.Color, w)
 				}
 			}

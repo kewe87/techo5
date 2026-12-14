@@ -268,7 +268,13 @@ func (r *renderer) radarCommand(s scene) {
 	board := fit.Dst
 	small := r.radarSmall.get(v.Frames, i, fit, night)
 	draw.Draw(r.dst, board, small, image.Point{}, draw.Src)
-	alertShapes(r.dst.SubImage(board).(*image.RGBA), v, s.alerts.Near, fit.off(), fit.factor(), nil, &r.shapes)
+	if night {
+		// By night the shapes are drawn in the night's brightest red, with no dark edge: the page takes what
+		// was laid over the map to the night's tone below, so the ink is the grey that toning makes that red.
+		r.radarNightShapes(board, v, s.alerts.Near, fit)
+	} else {
+		alertShapes(r.dst.SubImage(board).(*image.RGBA), v, s.alerts.Near, fit.off(), fit.factor(), nil, &r.shapes)
+	}
 
 	arm := r.s(51) / 2
 	keep := []image.Rectangle{
@@ -503,13 +509,7 @@ func radarWarningsBlock(here []home.Alert, most int, night bool, rects *[]image.
 		Draw: func(pg *pageBuilder, at image.Rectangle) {
 			r := pg.r
 			y := at.Min.Y
-			// One face for all the chips: the smallest any of them needs.
-			f := r.tiny
-			for i, k := range kinds {
-				if g := r.pageChipFace(r.pageChipRoom(at.Dx(), badge(i)), k.event); g.Metrics().Height < f.Metrics().Height {
-					f = g
-				}
-			}
+			f := r.pageChipFace() // one face for all the chips, as in the forecast
 			for i, k := range kinds {
 				b := image.Rect(at.Min.X, y, at.Max.X, y+r.pageChipH())
 				r.pageChip(b, f, k.event, badge(i), pageChipInks(k.color, pg.In, night))
@@ -786,6 +786,19 @@ func radarNightMap(img *image.RGBA) {
 		c := radarNightColor(color.RGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], 255})
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, 0, 255
 	}
+}
+
+// radarNightShapes lays the warnings' shapes over the night's map in the grey that radarNightOver takes to the
+// night's brightest red (the page's Hot), with no dark edge, so the outline is lighter than the ground and does
+// not cover the rain.
+func (r *renderer) radarNightShapes(board image.Rectangle, v home.RadarView, alerts []home.Alert, fit radarFit) {
+	l := uint8(pageLum(pageInks(false).Hot) / 1000)
+	ink := make([]home.Alert, len(alerts))
+	for i, a := range alerts {
+		a.Color = color.RGBA{l, l, l, a.Color.A}
+		ink[i] = a
+	}
+	alertShapesWith(r.dst.SubImage(board).(*image.RGBA), v, ink, fit.off(), fit.factor(), nil, &r.shapes, false)
 }
 
 // radarNightOver takes to the night's tone what was drawn over the night's map in b since it was laid there:
