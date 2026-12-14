@@ -26,15 +26,17 @@ func (c *visuCal) month() {
 	if m, _, ok := strings.Cut(locale.MonthYear(v.month, lang), " "); ok && v.month.Year() == v.now.Year() {
 		titles = append(titles, m)
 	}
-	keys := []visuCalKey{{label: tr("day"), kind: calViewDay, tab: true}}
-	if l.week {
-		keys = append(keys, visuCalKey{label: tr("week"), kind: calViewWeek, tab: true})
-	}
-	keys = append(keys, visuCalKey{label: tr("month"), kind: calMonthView, tab: true, chosen: true})
+	// Today's key stands before the tabs, so the tabs, the arrows and Done are where they are in the week.
+	var keys []visuCalKey
 	if !sameMonth(v.month, v.now) {
 		keys = append(keys, visuCalKey{label: tr("today"), kind: calToday})
 	}
-	keys = append(keys, visuCalKey{icon: "chevron-left", kind: calPrev}, visuCalKey{icon: "chevron-right", kind: calNext},
+	keys = append(keys, visuCalKey{label: tr("day"), kind: calViewDay, tab: true})
+	if l.week {
+		keys = append(keys, visuCalKey{label: tr("week"), kind: calViewWeek, tab: true})
+	}
+	keys = append(keys, visuCalKey{label: tr("month"), kind: calMonthView, tab: true, chosen: true},
+		visuCalKey{icon: "chevron-left", kind: calPrev}, visuCalKey{icon: "chevron-right", kind: calNext},
 		visuCalKey{label: tr("done"), kind: calDone})
 	c.head(titles, keys)
 	c.column(false)
@@ -119,9 +121,9 @@ func (c *visuCal) monthCell(day time.Time, cell image.Rectangle, inMonth, past, 
 			continue
 		}
 		seen = append(seen, e.Calendar)
-		col := v.color(e.Calendar)
+		col := c.col(e.Calendar)
 		if past {
-			col = calFade(col, 0.5)
+			col = c.fade(col, 0.5)
 		}
 		r.aaDisc(float64(x), float64(base-capHeight(num)/2), float64(dot), col)
 		x -= 2*dot + r.s(6)
@@ -148,16 +150,19 @@ func (c *visuCal) monthCell(day time.Time, cell image.Rectangle, inMonth, past, 
 	}
 	for i := range shown {
 		e := evs[i]
-		line := image.Rect(cell.Min.X+r.s(5), y0+i*lh, cell.Max.X-r.s(5), y0+(i+1)*lh-r.s(2))
-		col := v.color(e.Calendar)
+		// The name begins where the day's number does (pad from the cell's edge); the calendar's stripe stands
+		// before it, in the cell's margin.
+		line := image.Rect(cell.Min.X+r.s(4), y0+i*lh, cell.Max.X-r.s(4), y0+(i+1)*lh-r.s(2))
+		col := c.col(e.Calendar)
 		if past {
-			col = calFade(col, 0.5)
+			col = c.fade(col, 0.5)
 		}
 		if e.AllDay || multiDay(e) {
-			r.roundRect(line, r.s(4), evFill(col))
+			r.roundRect(line, r.s(4), c.boxFill(col))
 		}
-		r.visuFill(image.Rect(line.Min.X, line.Min.Y+r.s(2), line.Min.X+max(2, r.s(3)), line.Max.Y-r.s(2)), col, 1)
-		tx := line.Min.X + r.s(8)
+		sw := max(2, r.s(3))
+		r.visuFill(image.Rect(line.Min.X+r.s(1), line.Min.Y+r.s(2), line.Min.X+r.s(1)+sw, line.Max.Y-r.s(2)), col, 1)
+		tx := cell.Min.X + pad
 		r.text(r.micro, r.visuFit(r.micro, e.Summary, line.Max.X-tx-r.s(2)), tx, line.Max.Y-(line.Dy()-capHeight(r.micro))/2, c.nameInk(past))
 		r.calHitAdd(calHit{r: line, kind: calEvent, ev: e})
 	}

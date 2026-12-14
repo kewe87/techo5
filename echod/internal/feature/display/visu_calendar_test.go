@@ -410,7 +410,7 @@ func TestVisuCalendarTextsAndInks(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range []string{"visu_calendar.go", "visu_calendar_month.go", "visu_calendar_week.go", "visu_calendar_list.go", "visu_calendar_window.go"} {
+	for _, f := range []string{"visu_calendar.go", "visu_calendar_month.go", "visu_calendar_week.go", "visu_calendar_list.go", "visu_calendar_window.go", "visu_calendar_ink.go"} {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
