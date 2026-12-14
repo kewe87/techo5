@@ -185,7 +185,7 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	rest, restShown := commandOn(), false
 	if rest && d.r != nil {
 		// The ring at rest the last frame drew in its field: a talk begins from it (visu_ring.go).
-		restShown = restSeenAt() == ringFieldFor(d.r.w, d.r.h)
+		restShown = d.r.restSeenAt() == ringFieldFor(d.r.w, d.r.h)
 	}
 	d.mu.Unlock()
 
@@ -245,7 +245,8 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 		page, drewAt, ok := dockCanvasWas(dk.lastNow)
 		has := ok && page == out.Page
 		if !has && before.State == dockStanding && before.Page == out.Page {
-			// The page that stood alone is in the canvas as the cores drew it.
+			// The page that stood alone is in the canvas as the cores drew it. (With the ring at rest in it
+			// the renderer takes the ring out of the canvas in this frame: restUnderPut.)
 			has, drewAt = true, dk.lastNow
 		}
 		keep = has && (!pageWanted || out.Moving || (out.Reveal <= dockSwapAt && now.Sub(drewAt) < dockPageEvery))

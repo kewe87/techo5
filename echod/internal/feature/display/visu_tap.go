@@ -4,7 +4,9 @@ package display
 
 import (
 	"image"
+	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 )
 
@@ -20,11 +22,16 @@ func (d *Display) ringTapped(p image.Point) bool {
 	if !commandOn() || d.r == nil || !hasMicrophone() {
 		return false
 	}
-	if seen := restSeenAt(); !seen.Empty() && p.In(seen) {
+	// Nothing is the ring's while something is up that no ring goes over: what the last frame saw of that
+	// (the dock's list), and a call or a ring that began since.
+	d.mu.Lock()
+	out, blocked := d.dock.out, d.dock.blocked
+	d.mu.Unlock()
+	if blocked || phone.Get().State().Phase != phone.Idle || d.ringing(time.Now()).any() {
+		return false
+	}
+	if seen := d.r.restSeenAt(); !seen.Empty() && p.In(seen) {
 		return true
 	}
-	d.mu.Lock()
-	out := d.dock.out
-	d.mu.Unlock()
 	return out.Overlay && out.K > dockTapAt && p.In(ringFieldFor(d.r.w, d.r.h))
 }

@@ -201,12 +201,38 @@ func (r *renderer) restHome() {
 // layout "command", where nothing of the dock's is over it and no page of the kinds the turn's light stays
 // off is up.
 func (r *renderer) restPage(s scene) {
-	if !commandOn() || s.dock.layer || turnLightBlocked(s) || s.redClockFace() {
+	if !commandOn() || s.dock.layer || restBlocked(s) {
 		return
 	}
 	f := ringFieldFor(r.w, r.h)
+	// What the ring covers is kept as the page had it: a talk that begins over this page takes the ring over
+	// as the compositor's, and has the canvas as it was before the ring was laid on it (restUnderPut).
+	half := int(restScale(f)*jarvisReach) + 1
+	cx, cy := (f.Min.X+f.Max.X)/2, (f.Min.Y+f.Max.Y)/2
+	region := image.Rect(cx-half, cy-half, cx+half+1, cy+half+1).Intersect(r.dst.Rect)
+	under := &restBack{at: region, pix: r.grab(region)}
 	if r.restRing(f, s.now, nightNow(s.now)) {
 		r.restNext = f
+		r.restUnder = under
+	}
+}
+
+// restBack is the part of the screen the ring at rest was laid over, as it was before.
+type restBack struct {
+	at  image.Rectangle
+	pix *image.RGBA
+}
+
+// restUnderPut gives back to the screen what the ring covered, for the frame that does not draw the page
+// again (the canvas stays as the last frame left it) and has the compositor's ring over it: the canvas then
+// has no ring in it, and is the same page, not another or an empty one.
+func (r *renderer) restUnderPut(b *restBack) {
+	if b == nil {
+		return
+	}
+	for y := 0; y < b.at.Dy(); y++ {
+		o := r.dst.PixOffset(b.at.Min.X, b.at.Min.Y+y)
+		copy(r.dst.Pix[o:o+b.at.Dx()*4], b.pix.Pix[y*b.pix.Stride:y*b.pix.Stride+b.at.Dx()*4])
 	}
 }
 

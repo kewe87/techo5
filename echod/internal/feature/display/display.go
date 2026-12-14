@@ -1899,6 +1899,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// does nothing (visu_tap.go).
 	if g.Kind == touch.Tap && d.ringTapped(image.Pt(g.X, g.Y)) {
 		slog.Info("screen: listening by a tap on the ring")
+		d.wake()
 		ringStartListening()
 		return
 	}

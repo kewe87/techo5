@@ -27,7 +27,6 @@ func commandSeams(t *testing.T) {
 	t.Cleanup(func() {
 		show8Clock, skinPreview = was, wasPreview
 		applyTheme(current())
-		restSeenSet(image.Rectangle{})
 	})
 }
 
@@ -176,8 +175,8 @@ func TestVisuTheGPURingEndsAsTheCPUsRing(t *testing.T) {
 
 	// The next frame is the CPU's: the page alone with the ring drawn in its field, lit as the GPU's was.
 	h.compose(frameDt)
-	if h.state() != dockStanding || restSeenAt() != field {
-		t.Fatalf("standing: state %s, the ring seen in %v, want %v", h.state(), restSeenAt(), field)
+	if h.state() != dockStanding || h.d.r.restSeenAt() != field {
+		t.Fatalf("standing: state %s, the ring seen in %v, want %v", h.state(), h.d.r.restSeenAt(), field)
 	}
 	if n := lit(h.img, field); n < 100 {
 		t.Errorf("no CPU ring in its field: %d lit pixels", n)
@@ -194,8 +193,8 @@ func TestVisuANewTalkGrowsFromTheCPURing(t *testing.T) {
 	h.runCompose(150, frameDt)
 	h.compose(frameDt)
 	field := ringFieldFor(show8Wide, show8High)
-	if h.state() != dockStanding || restSeenAt() != field {
-		t.Fatalf("not at rest: %s, %v", h.state(), restSeenAt())
+	if h.state() != dockStanding || h.d.r.restSeenAt() != field {
+		t.Fatalf("not at rest: %s, %v", h.state(), h.d.r.restSeenAt())
 	}
 	n := len(h.reqs)
 	h.voice(voice.State{Phase: "listening"})
@@ -218,12 +217,69 @@ func TestVisuANewTalkGrowsFromTheCPURing(t *testing.T) {
 	if turnDiff(got.rotO, want.rotO) > 0.02 || turnDiff(got.rotI, want.rotI) > 0.02 {
 		t.Errorf("the ring begins turned %.3f/%.3f, the CPU's was %.3f/%.3f", got.rotO, got.rotI, want.rotO, want.rotI)
 	}
-	if first.changed || !first.o.Kept {
-		t.Errorf("the first frame of the new talk writes the canvas (%v) or is not kept (%v)", first.changed, first.o.Kept)
-	}
 	h.runCompose(80, frameDt)
 	if end := h.reqs[len(h.reqs)-1]; end.s.dock.out.K != 0 || end.s.dock.out.F != 1 || end.page != "" {
 		t.Errorf("the ring did not grow all the way: %+v, page %q", end.s.dock.out, end.page)
+	}
+}
+
+// The canvas under the compositor's ring has no ring in it: the page that stood with the CPU's ring at rest
+// is drawn into the canvas once more, without it, when a new talk or a page change takes the ring over, so
+// that the GPU's ring is not on top of one that is baked in (twice the light, and a ghost until the page goes).
+// Judged on the canvas's pixels, and by the page being there: no frame has the ground in its place.
+func TestVisuTheCanvasUnderTheGPURingHasNoRing(t *testing.T) {
+	field := ringFieldFor(show8Wide, show8High)
+	for _, k := range dockKinds {
+		t.Run(k.name, func(t *testing.T) {
+			h := newCommandFrames(t)
+			h.talkC(k)
+			h.voice(voice.State{Phase: "idle", Heard: h.heard, Reply: "Rain tonight."})
+			h.runCompose(150, frameDt)
+			h.compose(frameDt)
+			if h.state() != dockStanding || h.d.r.restSeenAt() != field {
+				t.Fatalf("not at rest: %s, %v", h.state(), h.d.r.restSeenAt())
+			}
+			withRing := image.NewRGBA(h.img.Rect)
+			copy(withRing.Pix, h.img.Pix)
+			// The same standing page drawn with the compositor's layer (so with no CPU ring): what the
+			// canvas is to hold from the new talk on.
+			bare := image.NewRGBA(h.img.Rect)
+			{
+				s := h.s
+				s.dock.layer, s.dock.keep = true, false
+				newRenderer(bare).draw(s)
+			}
+			whole := image.Rect(0, 0, show8Wide, show8High)
+			differ := func(a, b *image.RGBA, in image.Rectangle) int {
+				n := 0
+				for y := in.Min.Y; y < in.Max.Y; y++ {
+					for x := in.Min.X; x < in.Max.X; x++ {
+						if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+							n++
+						}
+					}
+				}
+				return n
+			}
+			if lit(withRing, field) < 100 || differ(withRing, bare, field) < 100 {
+				t.Fatalf("no CPU ring in the standing page: %d lit, %d pixels differ from the bare page", lit(withRing, field), differ(withRing, bare, field))
+			}
+			h.voice(voice.State{Phase: "listening"})
+			for i := range 10 { // until the page has faded out under the ring (frame 10) and the canvas is the ground's
+				s := h.compose(frameDt)
+				if s.dock.out.State == dockStanding || !s.dock.layer || s.dock.out.Page != k.want() {
+					t.Fatalf("frame %d: state %s, layer %v, page %q", i, s.dock.out.State, s.dock.layer, s.dock.out.Page)
+				}
+				// No ring in the canvas, and the page is the one that stood (all of it, not the ground): the
+				// canvas is the bare page, pixel for pixel.
+				if n := differ(h.img, bare, field); n != 0 {
+					t.Fatalf("frame %d (k %.2f): %d pixels of the ring's field are not the bare page's: the CPU ring is baked into the canvas", i, s.dock.out.K, n)
+				}
+				if n := differ(h.img, bare, whole); n != 0 {
+					t.Fatalf("frame %d: %d pixels of the canvas are not the page's that stood", i, n)
+				}
+			}
+		})
 	}
 }
 
@@ -239,8 +295,8 @@ func TestVisuStateSequences(t *testing.T) {
 			h.voice(voice.State{Phase: "idle", Heard: h.heard, Reply: "Rain tonight."})
 			h.runCompose(150, frameDt)
 			h.compose(frameDt)
-			if h.state() != dockStanding || restSeenAt() != field {
-				t.Fatalf("at rest: %s, %v", h.state(), restSeenAt())
+			if h.state() != dockStanding || h.d.r.restSeenAt() != field {
+				t.Fatalf("at rest: %s, %v", h.state(), h.d.r.restSeenAt())
 			}
 			if !k.shown(h.s) {
 				t.Fatal("the page went when the ring came to rest")
@@ -258,8 +314,8 @@ func TestVisuStateSequences(t *testing.T) {
 			h.voice(voice.State{Phase: "idle", Heard: h.heard, Reply: "Rain tonight."})
 			h.runCompose(150, frameDt)
 			h.compose(frameDt)
-			if h.state() != dockStanding || restSeenAt().Empty() {
-				t.Fatalf("at rest: %s, %v", h.state(), restSeenAt())
+			if h.state() != dockStanding || h.d.r.restSeenAt().Empty() {
+				t.Fatalf("at rest: %s, %v", h.state(), h.d.r.restSeenAt())
 			}
 			// Something comes that no ring goes over (an alert, a camera, the drawer): the ring is gone at once.
 			h.d.mu.Lock()
@@ -274,8 +330,8 @@ func TestVisuStateSequences(t *testing.T) {
 			blocked := h.s
 			blocked.showDrawer = true
 			h.d.r.draw(blocked)
-			if !restSeenAt().Empty() {
-				t.Errorf("a CPU ring over the drawer: %v", restSeenAt())
+			if !h.d.r.restSeenAt().Empty() {
+				t.Errorf("a CPU ring over the drawer: %v", h.d.r.restSeenAt())
 			}
 		})
 	}

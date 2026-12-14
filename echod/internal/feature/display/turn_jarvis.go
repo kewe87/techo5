@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 	"time"
 
 	"golang.org/x/image/font"
@@ -292,8 +293,13 @@ type jarvisGrid struct {
 // jarvisGrids keeps the grids for the sizes drawn lately: the turn screen's, and the Spot's.
 var jarvisGrids = map[int]*jarvisGrid{}
 
+// jarvisGridsMu guards jarvisGrids: the screen's frames and a preview's can ask for a grid together.
+var jarvisGridsMu sync.Mutex
+
 // jarvisGridFor is the grid for a ring of scale R pixels, worked out the first time it is asked for.
 func jarvisGridFor(R int) *jarvisGrid {
+	jarvisGridsMu.Lock()
+	defer jarvisGridsMu.Unlock()
 	if g := jarvisGrids[R]; g != nil {
 		return g
 	}
