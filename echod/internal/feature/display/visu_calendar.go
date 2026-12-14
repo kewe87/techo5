@@ -1,0 +1,500 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"image"
+	"strconv"
+	"time"
+
+	"golang.org/x/image/font"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
+)
+
+// The calendar page in the layout "command" (jarvis-visus-design.md, "Aufbau einer Visu"). The Month and the
+// Week have the narrow column and a broad board, the Day and the Coming up the wide column; every view is
+// drawn in the frame of visu_frame.go, in its areas and nowhere else, with no foot (the board has the whole
+// height). calendarPage (render_calendar.go) branches here, and the old drawing stays as it was for every
+// other skin.
+//
+// What the finger can do is what it could: every tap area goes through calHitAdd, so calendarGesture
+// (calendar.go) takes it as before, and the drawing of the Day and of the Coming up say, as the old ones did,
+// how far they scroll. What is new in the Day is only that it is always on its hours: the list the "Day
+// timeline" switch turned on is not drawn in this layout.
+//
+// The views are in visu_calendar_month.go (Month), visu_calendar_week.go (Week and Day on their hours),
+// visu_calendar_list.go (Coming up), the windows over the board (an event, the calendars) in
+// visu_calendar_window.go.
+
+// visuCal is the calendar page in the making: the frame, what it shows, and the switches it is drawn by.
+type visuCal struct {
+	r  *renderer
+	pg *visuPage
+	v  calendarView
+	l  calLook
+	// doneKey is a window's own Done, which a press shows; the rest of the page round the window does not.
+	doneKey image.Rectangle
+}
+
+// visuCalendar draws the calendar page in the layout "command": the head, the column, the board, and over
+// the board a window when an event or the list of calendars is open. At night the whole page is taken to the
+// night's tone (nightToneOnto), so every ink, the calendars' too, is the night's.
+func (r *renderer) visuCalendar(v calendarView, l calLook) {
+	press := r.press.on
+	chips := v.chipsOpen && len(v.order) > 1
+	// Under a window a finger is on the window, or beside it, where a tap only closes it.
+	r.press.on = press && !chips && v.detail == nil
+	week := !v.day.IsZero() && v.week && l.week
+	day := !v.day.IsZero() && !week
+	agenda := v.day.IsZero() && v.agenda
+	col := visuNarrow
+	if day || agenda {
+		col = visuWide
+	}
+	c := &visuCal{r: r, pg: newVisuPage(r, col, false, false), v: v, l: l}
+	c.pg.Frame()
+	switch {
+	case week:
+		c.week()
+	case day:
+		c.day()
+	case agenda:
+		c.agenda()
+	default:
+		c.month()
+	}
+	switch {
+	case chips:
+		r.press.on = press && v.detail == nil
+		c.calendarsWindow()
+	case v.detail != nil:
+		r.press.on = press
+		c.eventWindow(*v.detail)
+	}
+	c.pg.Done()
+	r.press.on = press
+	// A tap beside a window only closes it and shows no press, as the old page showed none.
+	if h, ok := r.calendarHit(r.press.at); !(ok && h.cal == visuOutside) {
+		r.pressCalendar()
+	}
+	if nightNow(v.now) {
+		nightToneOnto(r.dst, r.dst, r.dst.Rect)
+	}
+}
+
+// visuOutside marks the tap areas round a window (they are of the kind that closes it), which show no press.
+const visuOutside = "outside"
+
+// visuCalKey is something in the head a finger can use: a key, a tab of the Day, Week and Month switch, an
+// arrow.
+type visuCalKey struct {
+	label  string
+	icon   string // an arrow, drawn instead of the label
+	kind   calHitKind
+	tab    bool // a word of the switch, not a key
+	chosen bool // the tab of the view shown: no key, and a tap on it does nothing
+}
+
+// head writes the title in the head's left, in the accent (the first of titles that fits), and the keys
+// along its right, from the last of them: the title gives way to the keys, which take smaller words where
+// the head is not wide enough for both. Every key's tap area is the key.
+func (c *visuCal) head(titles []string, keys []visuCalKey) {
+	r, in := c.r, c.pg.In
+	h := c.pg.F.Head
+	kh := min(r.s(42)*(100+min(max(r.textSize, 100), 200))/200, h.Dy())
+	top := h.Min.Y + (h.Dy()-kh)/2
+	btn := r.faces().button
+	gap := r.s(14)
+
+	type item struct {
+		key visuCalKey
+		w   int
+	}
+	layout := func(tab font.Face) (items []item, total int) {
+		for i, k := range keys {
+			w := 0
+			switch {
+			case k.icon != "":
+				w = max(kh, r.s(52))
+			case k.tab:
+				w = r.width(tab, k.label) + r.s(16)
+			default:
+				w = max(r.s(96), r.width(btn, k.label)+r.s(36))
+			}
+			items = append(items, item{k, w})
+			total += w
+			if i > 0 {
+				total += gap
+				if keys[i-1].tab && !k.tab {
+					total += r.s(10)
+				}
+			}
+		}
+		return items, total
+	}
+	want := min(r.width(r.small, titles[0]), h.Dx()*2/5) + r.s(24)
+	faces := []font.Face{r.tiny, r.micro, r.textFace(false, 13)}
+	tab := faces[len(faces)-1]
+	var items []item
+	for _, f := range faces {
+		its, total := layout(f)
+		tab, items = f, its
+		if h.Dx()-total >= want {
+			break
+		}
+	}
+	x := h.Max.X
+	left := h.Max.X
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		b := image.Rect(x-it.w, top, x, top+kh)
+		switch {
+		case it.key.icon != "":
+			r.mdiAt(it.key.icon, (b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2, 26, in.Hot)
+		case it.key.tab:
+			tb := top + (kh+capHeight(tab))/2
+			ink := in.Dim
+			if it.key.chosen {
+				ink = in.Accent
+				r.visuFill(image.Rect(b.Min.X+r.s(8), tb+r.s(9), b.Max.X-r.s(8), tb+r.s(9)+max(2, r.s(3)/2)), in.Accent, 1)
+			}
+			r.text(tab, it.key.label, b.Min.X+(b.Dx()-r.width(tab, it.key.label))/2, tb, ink)
+		default:
+			r.visuKey(b, it.key.label, visuKeyNormal, in)
+		}
+		if !(it.key.tab && it.key.chosen) {
+			r.calHitAdd(calHit{r: b, kind: it.key.kind})
+		}
+		left = b.Min.X
+		x -= it.w + gap
+		if i > 0 && items[i-1].key.tab && !it.key.tab {
+			x -= r.s(10)
+		}
+	}
+	// The title in the largest face in which one of its forms fits, else cut in the smallest.
+	room := left - gap - h.Min.X
+	tf, title, found := r.tiny, titles[len(titles)-1], false
+	for _, f := range []font.Face{r.small, r.tiny} {
+		for _, t := range titles {
+			if !found && r.width(f, t) <= room {
+				tf, title, found = f, t, true
+			}
+		}
+	}
+	if !found {
+		title = r.visuFit(tf, title, room)
+	}
+	r.text(tf, title, h.Min.X, h.Min.Y+(h.Dy()+capHeight(tf))/2, in.Accent)
+}
+
+// outside makes the tap areas round a window: everything but the ring's field, in the kind that closes the
+// window, so no finger is the page's where the ring is.
+func (c *visuCal) outside(kind calHitKind) {
+	r, f := c.r, c.pg.F.Ring
+	for _, b := range []image.Rectangle{
+		image.Rect(0, 0, r.w, f.Min.Y),
+		image.Rect(f.Max.X, f.Min.Y, r.w, r.h),
+		image.Rect(0, f.Min.Y, f.Min.X, r.h),
+		image.Rect(f.Min.X, f.Max.Y, f.Max.X, r.h),
+	} {
+		if !b.Empty() {
+			r.calHitAdd(calHit{r: b, kind: kind, cal: visuOutside})
+		}
+	}
+}
+
+// visuPick is the first of texts that fits w wide in one of faces (the first text in each face, from the
+// largest down, before the next text: the whole word in a smaller face before a short one in a larger), and
+// the face; where none fits, the last text in the last face, cut.
+func (r *renderer) visuPick(faces []font.Face, texts []string, w int) (font.Face, string) {
+	for _, t := range texts {
+		for _, f := range faces {
+			if r.width(f, t) <= w {
+				return f, t
+			}
+		}
+	}
+	f, t := faces[len(faces)-1], texts[len(texts)-1]
+	return f, r.visuFit(f, t, w)
+}
+
+// visuWord is visuPick for a word that is never to be cut: the first of texts that fits w wide in one of
+// faces, and the face; none (false) where no text fits, and the caller draws nothing.
+func (r *renderer) visuWord(faces []font.Face, texts []string, w int) (font.Face, string, bool) {
+	for _, t := range texts {
+		for _, f := range faces {
+			if t != "" && r.width(f, t) <= w {
+				return f, t, true
+			}
+		}
+	}
+	return nil, "", false
+}
+
+// visuSmall are the faces of the words under a figure and of a line of a list, from the page's tiny one down
+// to 70% of its micro: a text is made smaller before it is cut.
+func (r *renderer) visuSmall() []font.Face {
+	return []font.Face{r.tiny, r.micro, r.textFace(false, 13)}
+}
+
+// visuBold are bold faces at the sizes given (the Show 5's units), as the headlines have them: past 125%
+// text size they stop growing.
+func (r *renderer) visuBold(units ...int) []font.Face {
+	out := make([]font.Face, len(units))
+	for i, n := range units {
+		if r.textSize > headlineMost {
+			n = n * headlineMost / r.textSize
+		}
+		out[i] = r.textFace(true, n)
+	}
+	return out
+}
+
+// focus is the day the column is about and its events, and whether the page has them: the Day's day, else
+// today, whose events are there when the month, the week or the agenda shown holds today.
+func (c *visuCal) focus() (day time.Time, evs []hass.Event, have bool) {
+	v := c.v
+	switch {
+	case !v.day.IsZero() && !(v.week && c.l.week):
+		day, have = v.day, v.loaded
+	case !v.day.IsZero():
+		day = v.now
+		have = v.loaded && daysBetween(weekStart(v.day), v.now) >= 0 && daysBetween(weekStart(v.day), v.now) < 7
+	case v.agenda:
+		day, have = v.now, v.loaded
+	default:
+		day, have = v.now, v.loaded && sameMonth(v.month, v.now)
+	}
+	if have {
+		evs = eventsOn(v.events, day)
+	}
+	return day, evs, have
+}
+
+// nextOf is the event the column's "next" says: on today, the first timed one that is not over, else
+// (another day) the first timed one of the day.
+func (c *visuCal) nextOf(day time.Time, evs []hass.Event) (hass.Event, bool) {
+	for _, e := range evs {
+		if e.AllDay {
+			continue
+		}
+		if sameDay(day, c.v.now) && !e.End.After(c.v.now) && e.End.After(e.Start) {
+			continue
+		}
+		return e, true
+	}
+	return hass.Event{}, false
+}
+
+// visuUp is one line of the column's "upcoming": an event and the day it is on.
+type visuUp struct {
+	ev  hass.Event
+	day time.Time
+}
+
+// upcoming are the events the wide column lists: the Day's, from now on where it is today, and the
+// agenda's first.
+func (c *visuCal) upcoming(day time.Time, evs []hass.Event) []visuUp {
+	var out []visuUp
+	if c.v.agenda && c.v.day.IsZero() {
+		for _, row := range agendaRows(c.v.events, c.v.now) {
+			if row.ev != nil {
+				out = append(out, visuUp{*row.ev, row.day})
+			}
+		}
+		return out
+	}
+	var allDay []visuUp
+	for _, e := range evs {
+		switch {
+		case e.AllDay:
+			allDay = append(allDay, visuUp{e, day})
+		case sameDay(day, c.v.now) && !e.End.After(c.v.now) && e.End.After(e.Start):
+		default:
+			out = append(out, visuUp{e, day})
+		}
+	}
+	return append(out, allDay...) // the ones with a time first
+}
+
+// column deals the column's blocks (visuPageBlocks "calendar"): the day, how many events it has, the next
+// one, and in the wide column the ones coming. The narrow column has the first three.
+func (c *visuCal) column(wide bool) {
+	r, pg, in := c.r, c.pg, c.pg.In
+	day, evs, have := c.focus()
+	lang := screenLang()
+	numFaces := r.visuBold(72, 60, 48)
+	if wide {
+		numFaces = r.visuBold(84, 72, 60, 48)
+	}
+
+	dayBlock := visuBlock{Name: "day", Weight: 9}
+	dayLayout := func(w int) (num font.Face, wd font.Face, name string) {
+		n := strconv.Itoa(day.Day())
+		for _, f := range numFaces {
+			if num = f; r.width(f, n) <= w {
+				break
+			}
+		}
+		// The whole weekday where it fits in the page's small faces; else its two letters, never a cut word.
+		wd, name, ok := r.visuWord([]font.Face{r.tiny, r.micro}, []string{locale.Weekday(day, lang)}, w)
+		if !ok {
+			wd, name = r.visuPick(r.visuSmall(), []string{locale.ShortWeekday(day, lang)}, w)
+		}
+		return num, wd, name
+	}
+	dayBlock.Height = func(r *renderer, w int) int {
+		num, wd, _ := dayLayout(w)
+		return capHeight(num) + r.s(14) + capHeight(wd) + r.s(6)
+	}
+	dayBlock.Draw = func(pg *visuPage, at image.Rectangle) {
+		num, wd, name := dayLayout(at.Dx())
+		y := at.Min.Y + capHeight(num)
+		r.text(num, strconv.Itoa(day.Day()), at.Min.X, y, in.Hot)
+		r.text(wd, name, at.Min.X, y+r.s(14)+capHeight(wd), in.Accent)
+	}
+
+	// A figure and under it, in the dim, what it counts: the day's events, the next one's time.
+	figure := func(name string, weight int, faces []font.Face, texts func() []string, label func() string, draw func(at image.Rectangle)) visuBlock {
+		// The word under it is whole or not there: in the narrow column at a large text size it is left out.
+		lay := func(w int) (f font.Face, text string, lf font.Face, lab string) {
+			f, text = r.visuPick(faces, texts(), w)
+			lf, lab, _ = r.visuWord(r.visuSmall(), []string{label()}, w)
+			return
+		}
+		return visuBlock{Name: name, Weight: weight,
+			Height: func(r *renderer, w int) int {
+				f, _, lf, lab := lay(w)
+				if lab == "" {
+					return capHeight(f) + r.s(6)
+				}
+				return capHeight(f) + r.s(10) + capHeight(lf) + r.s(6)
+			},
+			Draw: func(pg *visuPage, at image.Rectangle) {
+				f, text, lf, lab := lay(at.Dx())
+				y := at.Min.Y + capHeight(f)
+				r.text(f, text, at.Min.X, y, in.Hot)
+				if lab != "" {
+					r.text(lf, lab, at.Min.X, y+r.s(10)+capHeight(lf), in.Dim)
+				}
+				if draw != nil {
+					draw(at)
+				}
+			}}
+	}
+
+	var blocks []visuBlock
+	blocks = append(blocks, dayBlock)
+	if have {
+		count := figure("count", 6, r.visuBold(48, 40, 32), func() []string { return []string{strconv.Itoa(len(evs))} },
+			func() string { return tr("ui_cal_events") }, nil)
+		blocks = append(blocks, count)
+		if e, ok := c.nextOf(day, evs); ok {
+			at := []string{clockText(e.Start), shortClock(e.Start)}
+			if !sameDay(day, c.v.now) {
+				at = []string{locale.ShortWeekday(day, lang) + " " + clockText(e.Start), clockText(e.Start), shortClock(e.Start)}
+			}
+			next := figure("next", 5, r.visuBold(34, 28, 24), func() []string { return at },
+				func() string { return tr("ui_cal_next_one") },
+				func(rect image.Rectangle) { pg.Slot("calendar.next", rect) })
+			blocks = append(blocks, next)
+		}
+	}
+	if wide {
+		if up := c.upcoming(day, evs); len(up) > 0 && have {
+			blocks = append(blocks, c.upcomingBlock(up, blocks))
+		}
+	}
+	pg.Column("calendar", blocks)
+}
+
+// upcomingBlock is the wide column's list of the coming events: as many rows as the column has room for
+// under the blocks before it (at most four), each its start and its title beside a bar of the calendar's
+// color. A tap on a row opens the event.
+func (c *visuCal) upcomingBlock(up []visuUp, before []visuBlock) visuBlock {
+	r, in := c.r, c.pg.In
+	rowH := func() int { return r.tiny.Metrics().Height.Ceil() + r.small.Metrics().Height.Ceil() + r.s(14) }
+	return visuBlock{Name: "upcoming", Weight: 8,
+		Height: func(r *renderer, w int) int {
+			used := 0
+			for _, b := range before {
+				used += b.Height(r, w) + r.s(14)
+			}
+			n := min(len(up), 4, max((c.pg.F.Column.Dy()-used+r.s(14))/rowH(), 1))
+			return n*rowH() - r.s(14)
+		},
+		Draw: func(pg *visuPage, at image.Rectangle) {
+			for i, u := range up {
+				row := image.Rect(at.Min.X, at.Min.Y+i*rowH(), at.Max.X, at.Min.Y+(i+1)*rowH()-r.s(14))
+				if row.Max.Y > at.Max.Y {
+					break
+				}
+				col := c.v.color(u.ev.Calendar)
+				r.visuFill(image.Rect(row.Min.X, row.Min.Y+r.s(3), row.Min.X+max(2, r.s(4)), row.Max.Y-r.s(3)), col, 1)
+				tx := row.Min.X + r.s(14)
+				whens := []string{tr("all_day")}
+				if !u.ev.AllDay {
+					whens = []string{clockText(u.ev.Start), shortClock(u.ev.Start)}
+				}
+				if !sameDay(u.day, c.v.now) {
+					wd := locale.ShortWeekday(u.day, screenLang()) + " "
+					whens = append([]string{wd + whens[0]}, whens...)
+				}
+				// Whole or not there: a time cut short says nothing.
+				if wf, when, ok := r.visuWord(r.visuSmall(), whens, row.Max.X-tx); ok {
+					r.text(wf, when, tx, row.Min.Y+capHeight(r.tiny)+r.s(2), in.Dim)
+				}
+				f, name := r.visuPick(append([]font.Face{r.small}, r.visuSmall()...), []string{u.ev.Summary}, row.Max.X-tx)
+				r.text(f, name, tx, row.Min.Y+r.tiny.Metrics().Height.Ceil()+capHeight(f)+r.s(4), in.Hot)
+				r.calHitAdd(calHit{r: row, kind: calEvent, ev: u.ev})
+			}
+		},
+	}
+}
+
+// filters draws the calendars' chips in a row across the top of in (a "+N" key at the end for those that
+// do not fit, which opens the list of them all), and says where under it the board's content begins. It
+// draws nothing with a single calendar.
+func (c *visuCal) filters(in image.Rectangle) int {
+	r, v := c.r, c.v
+	if len(v.order) < 2 {
+		return in.Min.Y
+	}
+	_, ch := r.chipFace(true)
+	cy := in.Min.Y + ch/2
+	most := r.s(chipNameMost)
+	moreW := max(r.s(70), r.width(r.faces().button, "+"+strconv.Itoa(len(v.order)))+r.s(36))
+	x, shown := in.Min.X, 0
+	for i, cal := range v.order {
+		w := r.chipWidth(v, cal, true, most)
+		end := in.Max.X
+		if i < len(v.order)-1 {
+			end -= r.chipGap(true) + moreW
+		}
+		if x+w > end {
+			break
+		}
+		x += w + r.chipGap(true)
+		shown++
+	}
+	r.calChips(v, v.order[:shown], in.Min.X, cy, true, most)
+	if shown < len(v.order) {
+		b := image.Rect(x, in.Min.Y, x+moreW, in.Min.Y+ch)
+		r.visuKey(b, "+"+strconv.Itoa(len(v.order)-shown), visuKeyNormal, c.pg.In)
+		r.calHitAdd(calHit{r: b, kind: calChipsMore})
+	}
+	return in.Min.Y + ch + r.s(10)
+}
+
+// reading says, where the events have not come yet, that they are coming; or, where they will not, why: the
+// box of the old page, in the middle of the board. It is whether it said the why.
+func (c *visuCal) reading(area image.Rectangle) {
+	r, v := c.r, c.v
+	if r.calTrouble(v, area) || v.loaded {
+		return
+	}
+	msg := tr("reading_the_calendar")
+	r.text(r.tiny, r.visuFit(r.tiny, msg, area.Dx()), area.Min.X+(area.Dx()-min(r.width(r.tiny, msg), area.Dx()))/2, area.Min.Y+area.Dy()/2, c.pg.In.Dim)
+}

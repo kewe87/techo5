@@ -152,6 +152,10 @@ func (r *renderer) calendarPage(s scene) {
 	if !l.weather {
 		v.forecast = nil
 	}
+	if commandOn() { // in the layout "command" the new page draws (visu_calendar.go)
+		r.visuCalendar(v, l)
+		return
+	}
 	// Under an open window a finger is on the window, or beside it, where a tap only closes it: the
 	// page under it shows no press (pressCalendar).
 	chips := v.chipsOpen && len(v.order) > 1
