@@ -124,7 +124,11 @@ func TestVisuWeatherShots(t *testing.T) {
 	setLang("de")
 	was := clock24.Load()
 	clock24.Store(true)
-	t.Cleanup(func() { clock24.Store(was); _ = config.Set().Screen().Language(""); _ = config.Set().Screen().Night("") })
+	t.Cleanup(func() {
+		clock24.Store(was)
+		_ = config.Set().Screen().Language("")
+		_ = config.Set().Screen().Night("")
+	})
 	if err := config.Set().Screen().Night("22-6"); err != nil {
 		t.Fatal(err)
 	}

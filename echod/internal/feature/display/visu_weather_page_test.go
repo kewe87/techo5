@@ -36,7 +36,11 @@ func wxSetup(t *testing.T, lang string, pct int, h24 bool) {
 	_ = config.Set().Screen().TextSize(pct)
 	was := clock24.Load()
 	clock24.Store(h24)
-	t.Cleanup(func() { clock24.Store(was); _ = config.Set().Screen().Language(""); _ = config.Set().Screen().Night("") })
+	t.Cleanup(func() {
+		clock24.Store(was)
+		_ = config.Set().Screen().Language("")
+		_ = config.Set().Screen().Night("")
+	})
 }
 
 // wxDay and wxScene are in visu_weather_test.go. wxNights makes the hours of the night "22-6".
