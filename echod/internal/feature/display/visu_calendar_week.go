@@ -7,6 +7,7 @@ import (
 	"image"
 	"math"
 	"strconv"
+	"time"
 
 	"golang.org/x/image/font"
 
@@ -27,6 +28,76 @@ func (r *renderer) hoursWidth() int {
 // least, wide enough for the hours and, up to 96 units, for the label.
 func (r *renderer) hoursColumn(least, extra int) int {
 	return min(max(least, r.hoursWidth()+extra, r.width(r.micro, tr("all_day"))+r.s(12)), max(r.s(104), r.hoursWidth()+extra))
+}
+
+// weekHead is how the seven heads of the week are written, one way for all of them.
+type weekHead struct {
+	name, num, bold font.Face // the day's name, its number, and today's number: one stage for every column
+	names           bool      // the names are there; where even the smallest stage has no room for them, none is
+	icon, low       bool      // the weather's icon is there, and the low beside the high
+}
+
+// weekHeadLayout is the one size of letters for all seven heads: the largest stage in which the widest of them
+// (the name and the number, today's number bold) fits its column of colW; where none does with the names, the
+// names are left out of every head. The weather is the same for all: icon and both temperatures where they
+// fit every day that has a forecast, else no icon, else the high alone.
+func (r *renderer) weekHeadLayout(first, now time.Time, forecast []hass.Day, colW int) weekHead {
+	stages := []weekHead{{name: r.tiny, num: r.tiny, bold: r.textFace(true, 26)}, {name: r.micro, num: r.micro, bold: r.textFace(true, 18)}}
+	headW := func(st weekHead, names bool) int {
+		w := 0
+		for i := range 7 {
+			day := first.AddDate(0, 0, i)
+			nf := st.num
+			if sameDay(day, now) {
+				nf = st.bold
+			}
+			n := r.width(nf, day.Format("2"))
+			if names {
+				n += r.width(st.name, locale.ShortWeekday(day, screenLang())) + r.s(10)
+			}
+			w = max(w, n)
+		}
+		return w
+	}
+	out := stages[len(stages)-1]
+	for _, st := range stages {
+		if headW(st, true) <= colW-r.s(8) {
+			out.name, out.num, out.bold, out.names = st.name, st.num, st.bold, true
+			break
+		}
+	}
+	if !out.names {
+		for _, st := range stages {
+			if headW(st, false) <= colW-r.s(8) {
+				out = st
+				break
+			}
+		}
+	}
+	for _, m := range []struct{ icon, low bool }{{true, true}, {false, true}, {false, false}} {
+		fits := true
+		for i := range 7 {
+			if d, ok := dayForecast(forecast, first.AddDate(0, 0, i)); ok {
+				w := r.width(r.micro, weekTemp(d, m.low))
+				if m.icon {
+					w += r.s(24)
+				}
+				fits = fits && w <= colW-r.s(6)
+			}
+		}
+		if out.icon, out.low = m.icon, m.low; fits {
+			break
+		}
+	}
+	return out
+}
+
+// weekTemp is a day's temperature in the week's head: the high and the low, or the high alone.
+func weekTemp(d hass.Day, low bool) string {
+	if low {
+		return highLow(d)
+	}
+	return fmt.Sprintf("%.0f°", d.High)
 }
 
 // week is the Week: the narrow column, and on the board a column a day, under its name, its number and its
@@ -90,7 +161,8 @@ func (c *visuCal) week() {
 	hourH := float64(hoursBottom-hoursTop) / float64(endH-startH)
 	ytime := func(h float64) int { return hoursTop + int(math.Round((h-float64(startH))*hourH)) }
 
-	bold := r.textFace(true, 26)
+	head := r.weekHeadLayout(first, v.now, v.forecast, colW)
+	stage, showNames, wmode := head, head.names, head
 	for i := range 7 {
 		day := first.AddDate(0, 0, i)
 		cx0 := gx + i*colW
@@ -100,21 +172,15 @@ func (c *visuCal) week() {
 			r.roundRect(image.Rect(cx0+r.s(2), hy, cx0+colW-r.s(2), bottom), r.s(6), lerp(pg.In.Ground, pg.In.Accent, 0.09))
 		}
 		wd, num := locale.ShortWeekday(day, screenLang()), day.Format("2")
-		nf := r.tiny
+		nf, bold, wf := stage.num, stage.bold, stage.name
 		if today {
 			nf = bold
 		}
-		// The day's name in the next face down where the two are wider than the column, and left out where
-		// even that is.
-		wf := r.tiny
-		w1 := r.width(wf, wd) + r.s(10) + r.width(nf, num)
-		if w1 > colW-r.s(8) {
-			wf = r.micro
-			w1 = r.width(wf, wd) + r.s(10) + r.width(nf, num)
-		}
-		if w1 > colW-r.s(8) {
+		w1 := r.width(nf, num)
+		if showNames {
+			w1 += r.width(wf, wd) + r.s(10)
+		} else {
 			wd = ""
-			w1 = r.width(nf, num)
 		}
 		lx := mid - w1/2
 		ink := pg.In.Dim
@@ -129,25 +195,20 @@ func (c *visuCal) week() {
 		if today {
 			nw := r.width(bold, num)
 			r.roundRect(image.Rect(nx-r.s(6), hy+r.s(4), nx+nw+r.s(6), hy+r.s(34)), r.s(15), pg.In.Accent)
-			r.text(bold, num, nx, hy+r.s(28), onAccent())
+			r.text(bold, num, nx, hy+r.s(28), pg.In.Ground)
 		} else {
-			r.text(r.tiny, num, nx, hy+r.s(26), pg.In.Hot)
+			r.text(nf, num, nx, hy+r.s(26), pg.In.Hot)
 		}
 		if d, ok := dayForecast(v.forecast, day); ok {
-			// The icon gives way where the column is too narrow for both, then the low.
-			t := highLow(d)
-			icon := r.s(24)+r.width(r.micro, t) <= colW-r.s(6)
-			if r.width(r.micro, t) > colW-r.s(6) {
-				t = fmt.Sprintf("%.0f°", d.High)
-			}
+			t := weekTemp(d, wmode.low)
 			w2 := r.width(r.micro, t)
-			if icon {
+			if wmode.icon {
 				w2 += r.s(24)
 			}
 			lx := mid - w2/2
-			if icon {
+			if wmode.icon {
 				name, col := weatherGlyph(d.Condition)
-				r.mdiAt(name, lx+r.s(9), hy+r.s(46), 20, col)
+				r.mdiAt(name, lx+r.s(9), hy+r.s(46), 20, c.tone(col))
 				lx += r.s(24)
 			}
 			r.text(r.micro, t, lx, hy+r.s(52), pg.In.Dim)
@@ -185,10 +246,10 @@ func (c *visuCal) week() {
 			hiddenLanes++
 			continue
 		}
-		col := v.color(sp.ev.Calendar)
+		col := c.col(sp.ev.Calendar)
 		y := allTop + sp.lane*allH
 		b := image.Rect(gx+sp.from*colW+r.s(4), y, gx+(sp.to+1)*colW-r.s(4), y+allH-r.s(2))
-		r.roundRect(b, r.s(6), evFill(col))
+		r.roundRect(b, r.s(6), c.boxFill(col))
 		r.roundRect(image.Rect(b.Min.X+r.s(4), b.Min.Y+r.s(5), b.Min.X+r.s(8), b.Max.Y-r.s(5)), r.s(2), col)
 		tx := b.Min.X + r.s(13)
 		if icon := keywordIcon(sp.ev.Summary); icon != "" && l.icons && b.Dx() > r.s(90) {
@@ -227,17 +288,25 @@ func (c *visuCal) week() {
 			if p.cols > 1 && p.col < p.cols-1 {
 				b.Max.X -= r.s(2)
 			}
-			r.timeBlock(v, l, p.ev, minBlockRect(b, r.minBlock(), hoursTop, hoursBottom), true)
+			// Where the board's edge cuts the box (it began above the hours), its words stand where they
+			// would, and only a whole line is drawn.
+			nt := ytime(s0) + r.s(1)
+			cut := nt < hoursTop
+			b = minBlockRect(b, r.minBlock(), hoursTop, hoursBottom)
+			if !cut {
+				nt = b.Min.Y
+			}
+			c.timeBlock(p.ev, b, nt, true)
 		}
-		r.weekMarker(earlier, day, image.Rect(cx0+r.s(4), top+r.s(1), cx0+colW-r.s(4), top+r.s(1)+r.minBlock()), "▲")
-		r.weekMarker(later, day, image.Rect(cx0+r.s(4), bottom-r.s(1)-r.minBlock(), cx0+colW-r.s(4), bottom-r.s(1)), "▼")
+		c.weekMarker(earlier, day, image.Rect(cx0+r.s(4), top+r.s(1), cx0+colW-r.s(4), top+r.s(1)+r.minBlock()), "▲")
+		c.weekMarker(later, day, image.Rect(cx0+r.s(4), bottom-r.s(1)-r.minBlock(), cx0+colW-r.s(4), bottom-r.s(1)), "▼")
 	}
 
 	// The now line: faint across the week, strong across today.
 	if ti := daysBetween(first, v.now); ti >= 0 && ti < 7 {
 		if nh := hoursOf(v.now); nh >= float64(startH) && nh <= float64(endH) {
 			ny := ytime(nh)
-			r.fxLine(float64(gx), float64(ny), float64(right), float64(ny), r.sf(1), calFade(pg.In.Accent, 0.6), 1)
+			r.fxLine(float64(gx), float64(ny), float64(right), float64(ny), r.sf(1), c.fade(pg.In.Accent, 0.6), 1)
 			r.fxLine(float64(gx+ti*colW), float64(ny), float64(gx+(ti+1)*colW), float64(ny), r.sf(5)/2, pg.In.Accent, 1)
 			r.aaDisc(float64(gx+ti*colW+r.s(2)), float64(ny), r.sf(6), pg.In.Accent)
 		}
@@ -250,7 +319,7 @@ func (c *visuCal) week() {
 // side. Today has the now line and its hours gone by shaded. A swipe up or down moves the hours (calTimeline,
 // as the old day left it), and the "Later" pill is there for what is below them.
 func (c *visuCal) day() {
-	r, v, l, pg := c.r, c.v, c.l, c.pg
+	r, v, pg := c.r, c.v, c.pg
 	lang := screenLang()
 	c.head([]string{locale.LongDate(v.day, lang), locale.ShortDate(v.day, lang)}, []visuCalKey{
 		{icon: "chevron-left", kind: calPrev}, {icon: "chevron-right", kind: calNext}, {label: tr("done"), kind: calBack},
@@ -268,7 +337,7 @@ func (c *visuCal) day() {
 	if f, t, ok := r.visuWord([]font.Face{r.micro, r.textFace(false, 13)}, []string{tr("all_day")}, gx-board.Min.X-r.s(8)); ok {
 		r.text(f, t, board.Min.X, sy0+r.s(23), pg.In.Dim)
 	}
-	wx := r.dayWeather(v.forecast, v.day, right, sy0+r.s(25), r.tiny, 28, true)
+	wx := c.dayWeather(v.forecast, v.day, right, sy0+r.s(25), r.tiny, 28, true)
 	ax := gx + r.s(6)
 	var allDay []hass.Event
 	for _, e := range evs {
@@ -277,10 +346,10 @@ func (c *visuCal) day() {
 		}
 	}
 	if len(allDay) == 0 {
-		r.text(r.micro, "—", ax, sy0+r.s(23), calFade(pg.In.Dim, 0.4))
+		r.text(r.micro, "—", ax, sy0+r.s(23), c.fade(pg.In.Dim, 0.4))
 	}
 	for i, e := range allDay {
-		col := v.color(e.Calendar)
+		col := c.col(e.Calendar)
 		label := e.Summary
 		w := r.width(r.tiny, label) + r.s(28)
 		room := wx - r.s(16) - ax
@@ -297,7 +366,7 @@ func (c *visuCal) day() {
 			w, label = room, r.visuFit(r.tiny, label, room-r.s(28))
 		}
 		b := image.Rect(ax, sy0, ax+w, sy1)
-		r.cardRect(b, r.s(8), evFill(col))
+		r.roundRect(b, r.s(8), c.boxFill(col))
 		r.roundRect(image.Rect(b.Min.X, b.Min.Y+r.s(5), b.Min.X+r.s(5), b.Max.Y-r.s(5)), r.s(2), col)
 		r.text(r.tiny, label, b.Min.X+r.s(16), b.Max.Y-r.s(9), pg.In.Hot)
 		r.calHitAdd(calHit{r: b, kind: calEvent, ev: e})
@@ -316,7 +385,7 @@ func (c *visuCal) day() {
 	nowH := hoursOf(v.now)
 	nowY := ytime(nowH)
 	if today && nowY > top {
-		r.fillRect(image.Rect(gx, top, right, min(nowY, bottom)), calWash(5))
+		r.fillRect(image.Rect(gx, top, right, min(nowY, bottom)), c.wash(5))
 	}
 	half := lerp(pg.In.Ground, pg.In.Faint, 0.45)
 	for h := int(math.Ceil(start)); float64(h) <= end && h <= 24; h++ {
@@ -350,7 +419,15 @@ func (c *visuCal) day() {
 		if p.cols > 1 && p.col < p.cols-1 {
 			b.Max.X -= r.s(4)
 		}
-		r.timeBlock(v, l, p.ev, minBlockRect(b, r.minBlock(), top, bottom), false)
+		// A box the top of the hours cuts keeps its fill; its words stand where they would and only a whole
+		// line is drawn.
+		nt := ytime(s0) + r.s(1)
+		cut := nt < top
+		b = minBlockRect(b, r.minBlock(), top, bottom)
+		if !cut {
+			nt = b.Min.Y
+		}
+		c.timeBlock(p.ev, b, nt, false)
 	}
 
 	if today && nowH >= start && nowH <= end {
@@ -365,7 +442,7 @@ func (c *visuCal) day() {
 		t := r.visuFit(r.micro, "▼  "+tr("ui_cal_later")+" "+e.Summary+" · "+clockText(e.Start), right-gx-r.s(60))
 		w := r.width(r.micro, t) + r.s(28)
 		b := image.Rect(right-r.s(14)-w, bottom-r.s(36), right-r.s(14), bottom-r.s(6))
-		r.calMicroButton(b, t)
+		c.pill(b, t)
 		r.calHitAdd(calHit{r: b.Inset(-r.s(6)), kind: calLater, ev: e})
 	}
 	c.reading(image.Rect(gx, top, right, bottom))
@@ -376,7 +453,7 @@ func (c *visuCal) day() {
 func (c *visuCal) scrollBar(top, bottom int, from, long float64) {
 	r := c.r
 	x := c.pg.F.Inner.Max.X - r.s(6)
-	r.roundRect(image.Rect(x, top, x+r.s(4), bottom), r.s(2), calWash(14))
+	r.roundRect(image.Rect(x, top, x+r.s(4), bottom), r.s(2), c.wash(14))
 	y0 := top + int(float64(bottom-top)*from)
 	y1 := top + int(float64(bottom-top)*min(from+long, 1))
 	if y1-y0 < r.s(12) {

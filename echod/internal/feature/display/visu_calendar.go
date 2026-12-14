@@ -36,11 +36,15 @@ type visuCal struct {
 	l  calLook
 	// doneKey is a window's own Done, which a press shows; the rest of the page round the window does not.
 	doneKey image.Rectangle
+	// night is whether the page is drawn in the night's inks (visuInks(true)): by the clock, not by a tone laid
+	// over the finished frame.
+	night bool
 }
 
 // visuCalendar draws the calendar page in the layout "command": the head, the column, the board, and over
-// the board a window when an event or the list of calendars is open. At night the whole page is taken to the
-// night's tone (nightToneOnto), so every ink, the calendars' too, is the night's.
+// the board a window when an event or the list of calendars is open. At night the page is drawn in the
+// night's inks (visuInks(true)) and the calendars' colors are taken to the night's tone where they are used
+// (visuCal.col), so no frame is toned afterwards.
 func (r *renderer) visuCalendar(v calendarView, l calLook) {
 	press := r.press.on
 	chips := v.chipsOpen && len(v.order) > 1
@@ -53,7 +57,12 @@ func (r *renderer) visuCalendar(v calendarView, l calLook) {
 	if day || agenda {
 		col = visuWide
 	}
-	c := &visuCal{r: r, pg: newVisuPage(r, col, false, false), v: v, l: l}
+	night := nightNow(v.now)
+	c := &visuCal{r: r, pg: newVisuPage(r, col, false, night), v: v, l: l, night: night}
+	if night {
+		// The canvas under the page is the day's ground: at night it is the night's.
+		r.visuFill(r.dst.Rect, c.pg.In.Ground, 1)
+	}
 	c.pg.Frame()
 	switch {
 	case week:
@@ -76,12 +85,7 @@ func (r *renderer) visuCalendar(v calendarView, l calLook) {
 	c.pg.Done()
 	r.press.on = press
 	// A tap beside a window only closes it and shows no press, as the old page showed none.
-	if h, ok := r.calendarHit(r.press.at); !(ok && h.cal == visuOutside) {
-		r.pressCalendar()
-	}
-	if nightNow(v.now) {
-		nightToneOnto(r.dst, r.dst, r.dst.Rect)
-	}
+	c.press()
 }
 
 // visuOutside marks the tap areas round a window (they are of the kind that closes it), which show no press.
@@ -105,45 +109,29 @@ func (c *visuCal) head(titles []string, keys []visuCalKey) {
 	h := c.pg.F.Head
 	kh := min(r.s(42)*(100+min(max(r.textSize, 100), 200))/200, h.Dy())
 	top := h.Min.Y + (h.Dy()-kh)/2
-	btn := r.faces().button
 	gap := r.s(14)
 
+	// The keys and the tabs are the same size and stand in the same places in every view: the tabs' face is
+	// the page's tiny one at every text size (it grows with it, never shrinks), the keys' widths are their
+	// labels' and the least a key has. What gives way where the head is short is the title, which takes a
+	// shorter form (below), never the tabs.
 	type item struct {
 		key visuCalKey
 		w   int
 	}
-	layout := func(tab font.Face) (items []item, total int) {
-		for i, k := range keys {
-			w := 0
-			switch {
-			case k.icon != "":
-				w = max(kh, r.s(52))
-			case k.tab:
-				w = r.width(tab, k.label) + r.s(16)
-			default:
-				w = max(r.s(96), r.width(btn, k.label)+r.s(36))
-			}
-			items = append(items, item{k, w})
-			total += w
-			if i > 0 {
-				total += gap
-				if keys[i-1].tab && !k.tab {
-					total += r.s(10)
-				}
-			}
-		}
-		return items, total
-	}
-	want := min(r.width(r.small, titles[0]), h.Dx()*2/5) + r.s(24)
-	faces := []font.Face{r.tiny, r.micro, r.textFace(false, 13)}
-	tab := faces[len(faces)-1]
+	tab := r.tiny
 	var items []item
-	for _, f := range faces {
-		its, total := layout(f)
-		tab, items = f, its
-		if h.Dx()-total >= want {
-			break
+	for _, k := range keys {
+		w := 0
+		switch {
+		case k.icon != "":
+			w = max(kh, r.s(52))
+		case k.tab:
+			w = r.width(tab, k.label) + r.s(16)
+		default:
+			w = r.visuKeyWidth(k.label)
 		}
+		items = append(items, item{k, w})
 	}
 	x := h.Max.X
 	left := h.Max.X
@@ -233,10 +221,21 @@ func (r *renderer) visuWord(faces []font.Face, texts []string, w int) (font.Face
 	return nil, "", false
 }
 
-// visuSmall are the faces of the words under a figure and of a line of a list, from the page's tiny one down
-// to 70% of its micro: a text is made smaller before it is cut.
+// visuSmall are the faces of the words under a figure and of a line of a list: the page's tiny one, then its
+// micro, never smaller. A word that does not fit in the micro face is not shown in a smaller one but left
+// out (visuWord), or said by a shorter word.
 func (r *renderer) visuSmall() []font.Face {
-	return []font.Face{r.tiny, r.micro, r.textFace(false, 13)}
+	return []font.Face{r.tiny, r.micro}
+}
+
+// weekdayWord is the weekday's name for the column under its number, w wide: the whole name in the page's tiny
+// or micro face where it fits, else its two letters; never in a face smaller than micro and never cut (where
+// not even the two letters fit, the face is the micro and the text is empty).
+func (r *renderer) weekdayWord(day time.Time, lang string, w int) (font.Face, string) {
+	if f, t, ok := r.visuWord(r.visuSmall(), []string{locale.Weekday(day, lang), locale.ShortWeekday(day, lang)}, w); ok {
+		return f, t
+	}
+	return r.micro, ""
 }
 
 // visuBold are bold faces at the sizes given (the Show 5's units), as the headlines have them: past 125%
@@ -338,11 +337,7 @@ func (c *visuCal) column(wide bool) {
 				break
 			}
 		}
-		// The whole weekday where it fits in the page's small faces; else its two letters, never a cut word.
-		wd, name, ok := r.visuWord([]font.Face{r.tiny, r.micro}, []string{locale.Weekday(day, lang)}, w)
-		if !ok {
-			wd, name = r.visuPick(r.visuSmall(), []string{locale.ShortWeekday(day, lang)}, w)
-		}
+		wd, name = r.weekdayWord(day, lang, w)
 		return num, wd, name
 	}
 	dayBlock.Height = func(r *renderer, w int) int {
@@ -431,7 +426,7 @@ func (c *visuCal) upcomingBlock(up []visuUp, before []visuBlock) visuBlock {
 				if row.Max.Y > at.Max.Y {
 					break
 				}
-				col := c.v.color(u.ev.Calendar)
+				col := c.col(u.ev.Calendar)
 				r.visuFill(image.Rect(row.Min.X, row.Min.Y+r.s(3), row.Min.X+max(2, r.s(4)), row.Max.Y-r.s(3)), col, 1)
 				tx := row.Min.X + r.s(14)
 				whens := []string{tr("all_day")}
@@ -479,7 +474,7 @@ func (c *visuCal) filters(in image.Rectangle) int {
 		x += w + r.chipGap(true)
 		shown++
 	}
-	r.calChips(v, v.order[:shown], in.Min.X, cy, true, most)
+	c.chips(v.order[:shown], in.Min.X, cy, true, most)
 	if shown < len(v.order) {
 		b := image.Rect(x, in.Min.Y, x+moreW, in.Min.Y+ch)
 		r.visuKey(b, "+"+strconv.Itoa(len(v.order)-shown), visuKeyNormal, c.pg.In)
@@ -492,7 +487,7 @@ func (c *visuCal) filters(in image.Rectangle) int {
 // box of the old page, in the middle of the board. It is whether it said the why.
 func (c *visuCal) reading(area image.Rectangle) {
 	r, v := c.r, c.v
-	if r.calTrouble(v, area) || v.loaded {
+	if c.trouble(area) || v.loaded {
 		return
 	}
 	msg := tr("reading_the_calendar")

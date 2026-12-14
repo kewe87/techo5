@@ -38,7 +38,7 @@ func (c *visuCal) agenda() {
 	r.calAgendaMax = most
 	r.calMu.Unlock()
 	if len(rows) == 0 {
-		if !r.calTrouble(v, board) {
+		if !c.trouble(board) {
 			msg := tr("nothing_in_the_next_two_weeks")
 			if !v.loaded {
 				msg = tr("reading_the_calendar")
@@ -83,7 +83,7 @@ func (c *visuCal) agenda() {
 			}
 			wx := right
 			if l.weather {
-				wx = r.dayWeather(v.forecast, row.day, right, hb, r.micro, 22, false)
+				wx = c.dayWeather(v.forecast, row.day, right, hb, r.micro, 22, false)
 			}
 			ex := board.Min.X + r.width(r.tiny, name) + r.s(12)
 			if room := wx - r.s(12) - ex; room > r.s(30) {
@@ -95,9 +95,9 @@ func (c *visuCal) agenda() {
 			continue
 		}
 		e := *row.ev
-		col := v.color(e.Calendar)
+		col := c.col(e.Calendar)
 		box := image.Rect(board.Min.X, y+r.s(2), right, y+h-r.s(1))
-		r.cardRect(box, r.s(8), calWash(10))
+		r.roundRect(box, r.s(8), c.wash(10))
 		cy := (box.Min.Y + box.Max.Y) / 2
 		r.roundRect(image.Rect(box.Min.X+r.s(8), cy-r.s(9), box.Min.X+r.s(13), cy+r.s(9)), r.s(2), col)
 		base := cy + capHeight(r.tiny)/2
@@ -114,7 +114,7 @@ func (c *visuCal) agenda() {
 		chipAt := right - r.s(8)
 		if l.countdowns && !e.AllDay && sameDay(row.day, v.now) {
 			if t := countdownText(v.now, e.Start, e.End); t != "" {
-				chipAt = r.countChip(t, chipAt, cy, filled, r.micro) - r.s(10)
+				chipAt = c.countChip(t, chipAt, cy, filled, r.micro) - r.s(10)
 				filled = false
 			}
 		}

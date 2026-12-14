@@ -58,7 +58,7 @@ func (r *renderer) visuCard(b image.Rectangle, cut int, fill, edge color.RGBA, l
 func (c *visuCal) windowKey(card image.Rectangle, label string, top bool) image.Rectangle {
 	r := c.r
 	kh := r.s(42) * (100 + min(max(r.textSize, 100), 200)) / 200
-	kw := max(r.s(130), r.width(r.faces().button, label)+r.s(36))
+	kw := r.visuKeyWidth(label) // as wide as the same key in the head
 	b := image.Rect(card.Max.X-r.s(24)-kw, card.Max.Y-r.s(24)-kh, card.Max.X-r.s(24), card.Max.Y-r.s(24))
 	if top {
 		b = image.Rect(card.Max.X-r.s(24)-kw, card.Min.Y+r.s(22), card.Max.X-r.s(24), card.Min.Y+r.s(22)+kh)
@@ -73,7 +73,7 @@ func (c *visuCal) windowKey(card image.Rectangle, label string, top bool) image.
 func (c *visuCal) eventWindow(e hass.Event) {
 	r, v, in := c.r, c.v, c.pg.In
 	card := c.window(calOutside, r.s(640), r.s(520))
-	col := v.color(e.Calendar)
+	col := c.col(e.Calendar)
 	r.visuFill(image.Rect(card.Min.X+r.s(18), card.Min.Y+r.s(24), card.Min.X+r.s(24), card.Min.Y+r.s(76)), col, 1)
 	x, textW := card.Min.X+r.s(40), card.Dx()-r.s(64)
 	closeB := c.windowKey(card, tr("close"), false)
@@ -138,7 +138,7 @@ func (c *visuCal) calendarsWindow() {
 		most = max(colW-gap-r.chipPad(false), r.s(40))
 	}
 	title := tr("ui_calendars")
-	wide := max(cols*colW-gap+r.s(56), r.width(r.small, title)+r.s(100)+max(r.s(130), r.width(r.faces().button, tr("done"))+r.s(36)))
+	wide := max(cols*colW-gap+r.s(56), r.width(r.small, title)+r.s(100)+r.visuKeyWidth(tr("done")))
 	card := c.window(calChipsDone, wide, headH+min(len(v.order), perCol)*rowH+r.s(24))
 	r.text(r.small, r.visuFit(r.small, title, card.Dx()/2), card.Min.X+r.s(28), card.Min.Y+r.s(22)+capHeight(r.small), in.Accent)
 	done := c.windowKey(card, tr("done"), true)
@@ -146,6 +146,6 @@ func (c *visuCal) calendarsWindow() {
 	for i, cal := range v.order {
 		x := card.Min.X + r.s(28) + (i/perCol)*colW
 		cy := card.Min.Y + headH + (i%perCol)*rowH + rowH/2
-		r.calChips(v, []string{cal}, x, cy, false, most)
+		c.chips([]string{cal}, x, cy, false, most)
 	}
 }
