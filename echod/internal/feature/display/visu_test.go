@@ -354,9 +354,7 @@ func TestVisuTheRingFieldIsFreeOnTheForecastAndTheRainMap(t *testing.T) {
 			img, r := visuDraw(s)
 			field := ringFieldFor(show8Wide, show8High)
 			want := walnut
-			if name == "rain map" {
-				want = color.RGBA{0x40, 0x40, 0x40, 255}
-			}
+			// (The rain map of this layout has the ground there too: visu_radar.go.)
 			if at, ok := onlyColor(img, field, want); !ok {
 				t.Errorf("%s at %d%%: the page has drawn in the ring's field, at %v: %v", name, size, at, img.RGBAAt(at.X, at.Y))
 			}
@@ -436,7 +434,16 @@ func TestVisuTheStripsBeginRightOfTheField(t *testing.T) {
 		}
 	}
 	// It is there, along the foot.
-	if plain.RGBAAt(show8Wide/2, show8High-30) == loud.RGBAAt(show8Wide/2, show8High-30) {
+	// (Not at one pixel: what the page has behind the bar is its own, and the forecast's has nothing there.)
+	along := 0
+	for y := show8High - 150; y < show8High; y++ {
+		for x := field.Max.X; x < show8Wide; x++ {
+			if plain.RGBAAt(x, y) != loud.RGBAAt(x, y) {
+				along++
+			}
+		}
+	}
+	if along == 0 {
 		t.Error("no volume bar")
 	}
 

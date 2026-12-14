@@ -583,8 +583,13 @@ type renderer struct {
 	badgeAt  image.Rectangle
 	pillsAt  []image.Rectangle
 	pillsIdx []int
-	alertMax int             // how far the alert page could scroll in the frame last drawn
-	shapes   alertOverlay    // the alert shapes drawn over the rain map, kept while they stay the same
+	alertMax int          // how far the alert page could scroll in the frame last drawn
+	shapes   alertOverlay // the alert shapes drawn over the rain map, kept while they stay the same
+
+	// radarSmall holds the rain map's pictures reduced for the board of the layout "command", each made
+	// once; let go with the page (visu_radar.go).
+	radarSmall radarSmallCache
+
 	dateAt   image.Rectangle // the date under the clock, the same way: a tap there opens the calendar
 	timersAt image.Rectangle // the running timers on the clock, the same way: a tap there opens Alarms & Timers
 	nextAt   image.Rectangle // the Dashboard's next events, the same way: a tap there opens the agenda
@@ -813,6 +818,7 @@ func (r *renderer) draw(s scene) {
 	}
 	if !s.showRadar {
 		r.shapes = alertOverlay{} // the alert shapes' picture is the page's size: kept only while the rain map is up
+		r.radarSmall.release()    // so are the pictures reduced for the board
 	}
 	if !s.showWeather {
 		r.dropWeather()
@@ -1052,8 +1058,7 @@ func (r *renderer) draw(s scene) {
 	}
 	if s.showWeather {
 		r.weatherPageKept(s)
-		// The bolt strikes in the gap between today's reading and the five days.
-		r.sky(s.sky, s.now, r.dst.Rect, image.Rect(r.w/2-r.s(80), r.s(70), r.w/2-r.s(10), r.s(400)))
+		r.weatherSkyOver(s) // the bolt strikes in the gap between today's reading and the five days
 		r.footerFrom(s, r.footStart())
 		r.restPage(s)
 		if s.showVolume {

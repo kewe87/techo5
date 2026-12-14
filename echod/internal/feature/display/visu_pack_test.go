@@ -18,7 +18,7 @@ func TestVisuPagesPartBlocks(t *testing.T) {
 		{"none", `{"pages":{"layout":"command"}}`, ""},
 		{"choice and order", `{"pages":{"layout":"command","blocks":{"weather":["rain","now"],"calendar":["next"]}}}`, ""},
 		{"classic with blocks", `{"pages":{"blocks":{"radar":["legend"]}}}`, ""},
-		{"unknown block", `{"pages":{"blocks":{"weather":["now","sunshine"]}}}`, `weather: there is no block "sunshine" (the blocks are "now", "condition"`},
+		{"unknown block", `{"pages":{"blocks":{"weather":["now","sunshine"]}}}`, `weather: there is no block "sunshine" (the blocks are "now", "temp", "condition"`},
 		{"unknown page", `{"pages":{"blocks":{"tides":["now"]}}}`, `"tides" is not a page with blocks ("calendar", "radar", "weather")`},
 		{"twice", `{"pages":{"blocks":{"radar":["time","time"]}}}`, `block "time" is listed twice`},
 		{"empty list", `{"pages":{"blocks":{"radar":[]}}}`, `radar: the list has no block`},
