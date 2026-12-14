@@ -336,16 +336,17 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 	}
 }
 
-// Nothing in the daemon loads an add-on's source into the helper: until the parts that measure a program
-// and guard against a slow one are there (the next steps), FxAddonPresent has no caller outside this
-// package's tests. When a step gives it one, this is where it is decided on, in the same change.
+// Nothing in the daemon loads an add-on's source into the helper or into a check of it: until the parts that
+// guard against a slow program (the lock file, the marker for a helper that died, the heat brake, the fall
+// back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests.
+// When a step gives one, this is where it is decided on, in the same change.
 func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 	root := filepath.Join("..", "..", "..") // echod/
 	self, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	words := []string{"FxAddonPresent", "gpu.FxAddon", "gpu.AddonLook", "opFxAddon"}
+	words := []string{"FxAddonPresent", "gpu.FxAddon", "gpu.AddonLook", "opFxAddon", "gpu.CheckShader"}
 	var seen int
 	err = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {

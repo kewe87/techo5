@@ -7,7 +7,9 @@ package gputest
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -31,7 +33,12 @@ const (
 	envLate   = "TECHO5_FAKE_GPU_LATE"
 	envNoFx   = "TECHO5_FAKE_GPU_REFUSE_FX"
 	envNoAd   = "TECHO5_FAKE_GPU_REFUSE_ADDON"
+	envCheck  = "TECHO5_FAKE_GPU_CHECK" // how it answers --check-shader (Config.Check)
+	envLetGo  = "TECHO5_FAKE_GPU_LETGO" // "<n>:<flags>:<quiet>" (Config.LetGoAt, LetGoFlags, LetGoQuiet)
 )
+
+// AddonLastUS is the time, in microseconds, that the fake says every add-on draw took.
+const AddonLastUS = 1500
 
 // Main runs the fake helper when the test binary was started as one, and does not return then. Call
 // it first in a TestMain.
@@ -44,6 +51,10 @@ func Main() {
 			fmt.Fprintf(f, "%d reset\n", os.Getpid())
 			f.Close()
 		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--check-shader" {
+		check()
 		os.Exit(0)
 	}
 	serve()
@@ -68,6 +79,19 @@ type Config struct {
 	// RefuseAddon, when not 0, has every add-on look refused with that errno, with what the helper says
 	// of one that is not within its limits.
 	RefuseAddon syscall.Errno
+	// LetGoAt, when above 0, has the fake helper's meter let the add-on program go at that look of it (counted
+	// from when it was loaded), saying LetGoFlags in that look's reply (status 0, as the real one does); the
+	// looks of it after that are refused with ECANCELED and the same flags, until a program is loaded again.
+	LetGoAt    int
+	LetGoFlags uint32
+	// LetGoQuiet has it do so without saying: that look is answered as any other, as for a program the meter
+	// let go in one of its own redraws between two requests, and the next look is the one refused.
+	LetGoQuiet bool
+	// Check is how it answers --check-shader, one of: "" or "ok", "rules", "compiler", "slow-median",
+	// "slow-max", "slow-total", "nogpu", "input", "crash" (ended by SIGKILL), "exit9", "stderr" (a lot on
+	// standard error, then exit 9), "garbage", "mismatch" (an answer that does not go with its exit status),
+	// "old" (exit 0 and nothing said), "hang", "huge" (more than it may), "busy" (ok after 400 ms).
+	Check string
 }
 
 // Log is what the helpers wrote.
@@ -93,14 +117,18 @@ func Use(t testing.TB, cfg Config) *Log {
 	t.Setenv(envLate, strconv.Itoa(int(cfg.Late)))
 	t.Setenv(envNoFx, strconv.Itoa(int(cfg.RefuseFx)))
 	t.Setenv(envNoAd, strconv.Itoa(int(cfg.RefuseAddon)))
+	t.Setenv(envCheck, cfg.Check)
+	t.Setenv(envLetGo, fmt.Sprintf("%d:%d:%v", cfg.LetGoAt, cfg.LetGoFlags, cfg.LetGoQuiet))
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	gpu.SetHelperPath(exe)
+	gpu.SetCheckEnv(os.Environ()) // the check process is given nothing of this one's, but what makes it the fake
 	t.Cleanup(func() {
 		gpu.Stop(fmt.Errorf("gputest: test over"))
 		gpu.SetHelperPath("/nonexistent/techo5-gpu")
+		gpu.SetCheckEnv(nil)
 	})
 	return l
 }
@@ -166,9 +194,16 @@ func serve() {
 	late, _ := strconv.Atoi(os.Getenv(envLate))
 	refuseFx, _ := strconv.Atoi(os.Getenv(envNoFx))
 	refuseAddon, _ := strconv.Atoi(os.Getenv(envNoAd))
-	var addonNums []byte  // an add-on look's numbers' buffer, 44 floats
-	var fxParams []byte   // the effect numbers' buffer, mapped as the real helper maps it
-	var fxItems [4][]byte // each set of items' buffer
+	var addonNums []byte // an add-on look's numbers' buffer, 44 floats
+	letGoAt, letGoFlags, letGoQuiet := 0, uint32(0), false
+	{
+		var q string
+		fmt.Sscanf(os.Getenv(envLetGo), "%d:%d:%s", &letGoAt, &letGoFlags, &q)
+		letGoQuiet = q == "true"
+	}
+	addonLooks, gone := 0, false // looks of the program since it was loaded, and whether the meter let it go
+	var fxParams []byte          // the effect numbers' buffer, mapped as the real helper maps it
+	var fxItems [4][]byte        // each set of items' buffer
 	mapped := func(fd int, size int) []byte {
 		mem, err := unix.Mmap(fd, 0, size, unix.PROT_READ, unix.MAP_SHARED)
 		if err != nil {
@@ -284,6 +319,9 @@ func serve() {
 		case 10: // sync
 			say("sync")
 		case 11: // an effect program, its source in the fd
+			if req.a[1] == 3 {
+				addonLooks, gone = 0, false // the meter begins again with a program
+			}
 			size := 0
 			if len(fds) > 0 {
 				n, _ := unix.Seek(fds[0], 0, 2)
@@ -315,6 +353,13 @@ func serve() {
 			}
 			say("fxitems program=%d count=%d reads=%d set=%d fd=%v item0=%g", req.a[0], count, req.a[3], set, len(fds) > 0 && req.a[5]&1 != 0, item0)
 		case 16: // an add-on's look, as the helper clamps what it clamps
+			addonLooks++
+			if gone {
+				rep.status = -int32(syscall.ECANCELED)
+				rep.a[2] = letGoFlags | AddonLastUS<<8
+				say("fxaddon let go")
+				break
+			}
 			if len(fds) > 0 {
 				if size, _ := unix.Seek(fds[0], 0, 2); size >= 44*4 {
 					addonNums = mapped(fds[0], 44*4)
@@ -328,6 +373,13 @@ func serve() {
 				dur = 0
 			}
 			rep.a[0], rep.a[1] = every, dur
+			rep.a[2] = AddonLastUS << 8
+			if letGoAt > 0 && addonLooks == letGoAt {
+				if !letGoQuiet {
+					rep.a[2] |= letGoFlags
+				}
+				gone = true
+			}
 			f := func(i int) float32 {
 				if len(addonNums) < (i+1)*4 {
 					return -1
@@ -379,4 +431,69 @@ func makeTarget(w, h int) (int, error) {
 		return -1, err
 	}
 	return fd, nil
+}
+
+// check is the fake helper as `techo5-gpu --check-shader`: it reads the request on its standard input, writes
+// what it was asked to the log (the request's own fields, so a test sees what the other side sent), and
+// answers as Config.Check says.
+func check() {
+	in, _ := io.ReadAll(os.Stdin)
+	head, rest, _ := strings.Cut(string(in), "source ")
+	var w, h, a, b, c, n int
+	fmt.Sscanf(head, "techo5-check-shader 1\nside %d %d\nlimit %d %d %d\n", &w, &h, &a, &b, &c)
+	nstr, src, _ := strings.Cut(rest, "\n")
+	n, _ = strconv.Atoi(nstr)
+	first, _, _ := strings.Cut(src, "\n")
+	if f, err := os.OpenFile(os.Getenv(envLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		_, cacheOff := os.LookupEnv("MESA_SHADER_CACHE_DISABLE")
+		cwd, _ := os.Getwd()
+		fmt.Fprintf(f, "%d check side=%dx%d limit=%d,%d,%d source=%d got=%d first=%q cwd=%s cache_disabled=%v\n",
+			os.Getpid(), w, h, a, b, c, n, len(src), first, cwd, cacheOff)
+		f.Close()
+	}
+	line := func(code int, format string, args ...any) {
+		fmt.Printf(format+"\n", args...)
+		os.Exit(code)
+	}
+	switch os.Getenv(envCheck) {
+	case "", "ok":
+		line(0, "ok\ttypical_us=1200\tmax_us=3400\tidle_us=150\tdraws=285\trenderer=Fake GPU")
+	case "busy":
+		time.Sleep(400 * time.Millisecond)
+		line(0, "ok\ttypical_us=1200\tmax_us=3400\tidle_us=150\tdraws=285\trenderer=Fake GPU")
+	case "rules":
+		line(10, "refused\tdetail=line 3: \"while\" is not allowed\trenderer=")
+	case "compiler":
+		line(11, "refused\tdetail=0:2(15): error: `x' undeclared\trenderer=Fake GPU")
+	case "slow-median":
+		line(12, "slow\ttypical_us=9100\tmax_us=9800\tidle_us=150\tdraws=285\tlimit=median\tdetail=a typical draw takes 9100 us, over 8000\trenderer=Fake GPU")
+	case "slow-max":
+		line(12, "slow\ttypical_us=1200\tmax_us=21000\tidle_us=150\tdraws=285\tlimit=max\tdetail=the slowest point takes 21000 us, over 16000\trenderer=Fake GPU")
+	case "slow-total":
+		line(12, "slow\ttypical_us=2000\tmax_us=2200\tidle_us=150\tdraws=40\tlimit=total\tdetail=the draws took over 3000 ms together\trenderer=Fake GPU")
+	case "nogpu":
+		line(13, "failed\tdetail=no GL ES 2 context to draw with\trenderer=")
+	case "input":
+		line(2, "failed\tdetail=the request does not begin as one\trenderer=")
+	case "crash":
+		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		select {}
+	case "exit9":
+		os.Exit(9)
+	case "stderr":
+		os.Stderr.Write(bytes.Repeat([]byte("e"), 100<<10))
+		os.Exit(9)
+	case "garbage":
+		line(0, "hello, this is not an answer")
+	case "mismatch":
+		line(0, "refused\tdetail=but it exits with 0\trenderer=Fake GPU")
+	case "old":
+		os.Exit(0)
+	case "hang":
+		time.Sleep(time.Hour)
+	case "huge":
+		os.Stdout.Write(bytes.Repeat([]byte("a"), 1<<20))
+		os.Exit(0)
+	}
+	os.Exit(1)
 }

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -60,6 +62,68 @@ const (
 	AddonParam = 1000
 )
 
+// What the helper's meter holds a program's draws to, once it is on the screen (the helper's own constants, in
+// tools/gpu/techo5-gpu.c, which a test holds these to; the helper acts on them, this side only reads what it
+// said). Proposals, none measured on a device yet.
+const (
+	// AddonBudget is the time a draw may take: a program that takes longer than this is slow, the
+	// check's median limit (CheckMedian) is the same figure.
+	AddonBudget = 8 * time.Millisecond
+	// AddonSlowCount slow draws among the program's last AddonSlowWindow is the soft threshold, one draw over
+	// AddonHardLimit the hard one. Either has the helper unload the program.
+	AddonSlowCount  = 5
+	AddonSlowWindow = 30
+	AddonHardLimit  = 100 * time.Millisecond
+)
+
+// AddonFlags are what the helper's meter has seen of a program: it unloads the program that reaches either.
+type AddonFlags uint32
+
+const (
+	// AddonFlagSlow: the soft threshold was reached.
+	AddonFlagSlow AddonFlags = 1
+	// AddonFlagHard: one draw took over AddonHardLimit, and the GPU answered the probe the helper then made (one
+	// that did not has the helper end itself, which is a lost helper to this side).
+	AddonFlagHard AddonFlags = 2
+
+	addonFlagMask  = 0xff
+	addonLastShift = 8
+)
+
+// Unloaded is whether the program was let go: the helper does not have it any more, and is given it again when
+// it is next wanted (which resets what the meter has seen).
+func (f AddonFlags) Unloaded() bool { return f&(AddonFlagSlow|AddonFlagHard) != 0 }
+
+func (f AddonFlags) String() string {
+	var s []string
+	if f&AddonFlagSlow != 0 {
+		s = append(s, "slow")
+	}
+	if f&AddonFlagHard != 0 {
+		s = append(s, "hard")
+	}
+	if len(s) == 0 {
+		return "none"
+	}
+	return strings.Join(s, "+")
+}
+
+// AddonLetGoError is the helper's answer to a look of a program it let go: it refused with ECANCELED (the
+// StatusError it wraps), with what its meter saw. The helper is fine and stays; the next look of the program
+// loads it again.
+type AddonLetGoError struct {
+	Slot   int
+	Flags  AddonFlags
+	Last   time.Duration
+	Status *StatusError
+}
+
+func (e *AddonLetGoError) Error() string {
+	return fmt.Sprintf("gpu: the helper let add-on program %d go (%v, its last draw took %v)", e.Slot, e.Flags, e.Last)
+}
+
+func (e *AddonLetGoError) Unwrap() error { return e.Status }
+
 // The numbers' buffer, in floats: time, level, phase, fade; sinceBeat, sinceFlash and two that are 0; the
 // bands and two that are 0; the params. The helper's struct addon_in.
 const (
@@ -98,8 +162,15 @@ type AddonLook struct {
 	Kept bool
 }
 
-// AddonDrawn is what the helper drew a look with: Every and For as it clamped them.
-type AddonDrawn struct{ Every, For time.Duration }
+// AddonDrawn is what the helper drew a look with and found: Every and For as it clamped them, Last how long
+// its latest draw of the program took (glFinish to glFinish, not the page flip; 0 when it did not say), and
+// Flags what its meter has seen, which are not 0 once it has let the program go: the look was drawn, and the
+// program is no longer in the helper.
+type AddonDrawn struct {
+	Every, For time.Duration
+	Last       time.Duration
+	Flags      AddonFlags
+}
 
 // addonState is what the running helper has been given for add-on looks, beside d.fx's programs and
 // pictures, which it shares.
@@ -274,11 +345,25 @@ func (d *Display) addonSend(h *helper, a *AddonLook) (AddonDrawn, error) {
 		uint32(r.Min.X) | uint32(r.Min.Y)<<16, uint32(r.Max.X) | uint32(r.Max.Y)<<16,
 		uint32(a.Every / time.Millisecond), uint32(a.For / time.Millisecond), reads,
 	}}, fds)
+	meter := func() (AddonFlags, time.Duration) {
+		return AddonFlags(rep.wire.a[2] & addonFlagMask), time.Duration(rep.wire.a[2]>>addonLastShift) * time.Microsecond
+	}
 	if err != nil {
+		var st *StatusError
+		if errors.As(err, &st) && errors.Is(st.Errno, syscall.ECANCELED) {
+			// Let go: the helper no longer has the source, so it is sent again if the program comes back.
+			delete(d.fx.progs, a.Program.Slot)
+			f, last := meter()
+			return AddonDrawn{}, &AddonLetGoError{Slot: a.Program.Slot, Flags: f, Last: last, Status: st}
+		}
 		return AddonDrawn{}, err
 	}
 	if fds != nil {
 		d.addon.buf.given()
 	}
-	return AddonDrawn{Every: time.Duration(rep.wire.a[0]) * time.Millisecond, For: time.Duration(rep.wire.a[1]) * time.Millisecond}, nil
+	f, last := meter()
+	if f.Unloaded() {
+		delete(d.fx.progs, a.Program.Slot) // let go by this very draw
+	}
+	return AddonDrawn{Every: time.Duration(rep.wire.a[0]) * time.Millisecond, For: time.Duration(rep.wire.a[1]) * time.Millisecond, Last: last, Flags: f}, nil
 }
