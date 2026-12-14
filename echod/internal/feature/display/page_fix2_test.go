@@ -111,25 +111,24 @@ func TestFixWarningChipWordsAreTiny(t *testing.T) {
 		wxSetup(t, "de", pct, true)
 		s := wxScenes()["storm-warning"]
 		img, r, a := wxPage(s)
-		// The label of the forecast ("Severe Thunderstorm Warning") is whole in no size down to 90%: it is cut, in
-		// the tiny face.
+		// The label of the forecast ("Severe Thunderstorm Warning") is whole in no size down to the least: it is
+		// cut, in the tiny face.
 		room := r.pageChipRoom(a.Column.Dx(), 1)
-		if f := r.pageChipFace(room, s.alerts.Here[0].Event); !sameFace(f, r.tiny) || r.width(r.pageScaled(r.tiny, 90), s.alerts.Here[0].Event) <= room {
+		if f := r.pageChipFace(room, s.alerts.Here[0].Event); !sameFace(f, r.tiny) || r.width(r.pageScaled(r.tiny, pageChipLeast), s.alerts.Here[0].Event) <= room {
 			t.Fatalf("%d%%: the chips' face for a label that does not fit is not the tiny one", pct)
 		}
-		// A label that is whole at 90% and not at 100% ("Sturmwarnung" on the rain map) is set in the 90%, for
-		// all the chips; one pixel less room and it is cut in the tiny face.
-		small := r.pageScaled(r.tiny, 90)
+		// A label that is whole at the least and not at 100% is set in a smaller face, for all the chips; one
+		// pixel less room and it is cut in the tiny face.
 		word := "Sturmwarnung"
-		fit := r.width(small, word)
+		fit := r.width(r.pageScaled(r.tiny, pageChipLeast), word)
 		if r.width(r.tiny, word) <= fit {
-			t.Fatalf("%d%%: the tiny face is not wider than its 90%%: %d, %d", pct, r.width(r.tiny, word), fit)
+			t.Fatalf("%d%%: the tiny face is not wider than its least: %d, %d", pct, r.width(r.tiny, word), fit)
 		}
-		if f := r.pageChipFace(fit, word, "Frost"); !sameFace(f, small) {
-			t.Errorf("%d%%: a label that is whole at 90%% is not set in it", pct)
+		if f := r.pageChipFace(fit, word, "Frost"); sameFace(f, r.tiny) || r.width(f, word) > fit {
+			t.Errorf("%d%%: a label that is whole at the least is not set in a smaller face", pct)
 		}
 		if f := r.pageChipFace(fit-1, word, "Frost"); !sameFace(f, r.tiny) {
-			t.Errorf("%d%%: a label that is whole at no size down to 90%% is not set in the tiny face", pct)
+			t.Errorf("%d%%: a label that is whole at no size down to the least is not set in the tiny face", pct)
 		}
 		c0 := s.alerts.Here[0].Color
 		box := boxOf(img, a.Column, c0, 4)
@@ -148,6 +147,42 @@ func TestFixWarningChipWordsAreTiny(t *testing.T) {
 			t.Errorf("%d%%: the chip's words are %d high, at 100%% %d", pct, got.Dy(), h100)
 		}
 	}
+}
+
+// The real case of the rain map: at 100% in German the column's first chip is "Sturmwarnung", whole, in the
+// largest whole percent of the tiny face in which it is (not under the least), and the other chips are in it too.
+func TestFixRadarChipShowsSturmwarnungWhole(t *testing.T) {
+	radarCase{100, "de", false, true}.use(t)
+	_, r := radarDraw(radarScene(radarFrames(2, show8Wide, show8High, nil), false, radarWarnings()))
+	r.alertMu.Lock()
+	rects := append([]image.Rectangle(nil), r.pillsAt...)
+	r.alertMu.Unlock()
+	if len(rects) != 3 {
+		t.Fatalf("%d chips on the rain map, want 3", len(rects))
+	}
+	room := r.pageChipRoom(rects[0].Dx(), 0)
+	word := radarWarnings().Here[0].Event
+	if r.width(r.tiny, word) <= room {
+		t.Fatalf("the word fits in the tiny face (%d in %d): the case is not the real one", r.width(r.tiny, word), room)
+	}
+	best := 0
+	for pct := 99; pct >= pageChipLeast; pct-- {
+		if r.width(r.pageScaled(r.tiny, pct), word) <= room {
+			best = pct
+			break
+		}
+	}
+	if best == 0 {
+		t.Fatalf("%q does not fit in %d at %d%% either", word, room, pageChipLeast)
+	}
+	f := r.pageChipFace(room, word, "Starkregen", "Frost")
+	if w := r.width(f, word); w > room {
+		t.Errorf("%q is %d wide in the chip's face, the room %d: it is cut", word, w, room)
+	}
+	if want := r.width(r.pageScaled(r.tiny, best), word); r.width(f, word) != want {
+		t.Errorf("the chip's face is not the largest in which the word is whole (%d%%)", best)
+	}
+	t.Logf("%q is whole at %d%% of the tiny face (room %d)", word, best, room)
 }
 
 // Point 5: a word of the column that cannot be broken ("Thunderstorm") is made smaller down to 60% before it is
