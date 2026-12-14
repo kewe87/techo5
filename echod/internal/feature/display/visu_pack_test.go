@@ -34,6 +34,60 @@ func TestVisuPagesPartBlocks(t *testing.T) {
 	}
 }
 
+// The pages part's anims: a pack gives a place for an animation one of the animations the device has; a place or
+// an animation it has not is an error when the pack is loaded, and says which, and what there is.
+func TestVisuPagesPartAnims(t *testing.T) {
+	for _, tc := range []struct {
+		name, json string
+		want       string // "" is ok, else what the error says
+	}{
+		{"none", `{"pages":{"layout":"command"}}`, ""},
+		{"empty", `{"pages":{"anims":{}}}`, ""},
+		{"one", `{"pages":{"layout":"command","anims":{"weather.now":"sky"}}}`, ""},
+		{"all", `{"pages":{"anims":{"weather.day.5":"sky","radar.home":"pulse","calendar.next":"glow"}}}`, ""},
+		{"with blocks", `{"pages":{"blocks":{"radar":["time"]},"anims":{"radar.home":"pulse"}}}`, ""},
+		{"unknown place", `{"pages":{"anims":{"weather.tomorrow":"sky"}}}`, `"weather.tomorrow" is not a place for an animation (the places are "weather.now", "weather.day.1"`},
+		{"unknown animation", `{"pages":{"anims":{"weather.now":"snowglobe"}}}`, `weather.now: there is no animation "snowglobe" (the animations are "glow", "pulse", "sky")`},
+		{"not a map", `{"pages":{"anims":["sky"]}}`, `pages:`},
+		{"not a name", `{"pages":{"anims":{"weather.now":3}}}`, `pages:`},
+		{"a field of its own", `{"pages":{"anims":{"weather.now":"sky"},"speed":2}}`, `pages:`},
+	} {
+		_, _, err := splitSkinPages([]byte(`{"skin":1,` + strings.TrimPrefix(tc.json, "{")))
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: error %v, want one saying %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// The Jarvis pack gives the places their animations, and the others give none: the code asks the pack, not the
+// skin's name.
+func TestVisuTheBuiltInPacksAnims(t *testing.T) {
+	was := skinPreview
+	t.Cleanup(func() { skinPreview = was })
+	skinPreview = skinJarvis
+	got := skinAnims()
+	for _, slot := range visuAnimSlots {
+		if got[slot] == "" {
+			t.Errorf("jarvis gives %s no animation", slot)
+		}
+	}
+	if got["weather.now"] != "sky" || got["radar.home"] != "pulse" || got["calendar.next"] != "glow" {
+		t.Errorf("jarvis's animations are %v", got)
+	}
+	for _, id := range builtinSkinOrder {
+		if id == skinJarvis {
+			continue
+		}
+		skinPreview = id
+		if a := skinAnims(); len(a) != 0 {
+			t.Errorf("skin %s has animations %v", id, a)
+		}
+	}
+}
+
 // Every name a page has is a name the pack may use, and the pages' lists are not empty.
 func TestVisuPageBlocksAreListed(t *testing.T) {
 	if got := sortedKeys(visuPageBlocks); !slices.Equal(got, []string{"calendar", "radar", "weather"}) {

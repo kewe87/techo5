@@ -42,12 +42,27 @@ var visuPageBlocks = map[string][]string{
 	"calendar": {"day", "count", "next", "upcoming"},
 }
 
+// visuAnimSlots are the places for animations the pages name (pg.Slot, visu_blocks.go), which a pack's
+// pages part may give an animation: {"pages": {"anims": {"weather.now": "sky"}}}. visuAnimNames are the
+// animations the device has (visu_anim.go, one shader each). A name that is not here is an error when the
+// pack is loaded. The places are what the pages call; a page that names one more adds it here.
+var (
+	visuAnimSlots = []string{
+		"weather.now", "weather.day.1", "weather.day.2", "weather.day.3", "weather.day.4", "weather.day.5",
+		"radar.home", "calendar.next",
+	}
+	visuAnimNames = []string{"glow", "pulse", "sky"}
+)
+
 // skinPages is the pages part.
 type skinPages struct {
 	Layout string `json:"layout"`
 	// Blocks is, for a page, the blocks its column has and the order they come in: the names of
 	// visuPageBlocks. A page not here keeps the blocks and the order it has by itself.
 	Blocks map[string][]string `json:"blocks"`
+	// Anims is, for a place for an animation (visuAnimSlots), the animation that runs there (visuAnimNames).
+	// A place not here stays a still picture.
+	Anims map[string]string `json:"anims"`
 }
 
 // decodeSkinPages reads the pages part, checks it, and says the layout it names (layoutClassic where it
@@ -89,6 +104,14 @@ func decodeSkinPages(raw []byte) (skinPages, string, error) {
 			if slices.Contains(names[:i], name) {
 				return p, "", fmt.Errorf("pages: blocks: %s: block %q is listed twice", page, name)
 			}
+		}
+	}
+	for _, slot := range sortedKeys(p.Anims) {
+		if !slices.Contains(visuAnimSlots, slot) {
+			return p, "", fmt.Errorf("pages: anims: %q is not a place for an animation (the places are %s)", slot, quoted(visuAnimSlots))
+		}
+		if name := p.Anims[slot]; !slices.Contains(visuAnimNames, name) {
+			return p, "", fmt.Errorf("pages: anims: %s: there is no animation %q (the animations are %s)", slot, name, quoted(visuAnimNames))
 		}
 	}
 	return p, layout, nil
@@ -136,28 +159,40 @@ func splitSkinPages(data []byte) (rest []byte, layout string, err error) {
 	return rest, layout, nil
 }
 
-// packBlocks is the blocks each built-in pack names, by pack id, read from the embedded pack the first
+// packPages is the pages part each built-in pack has, by pack id, read from the embedded pack the first
 // time it is asked for (the loader keeps only the layout).
-var packBlocks sync.Map // string -> map[string][]string
+var packPages sync.Map // string -> skinPages
 
-// skinPageBlocks is the blocks the skin in force names for page, in its order, or nil where the pack names
-// none (the page keeps its own). It is the one way a pack reaches the pages' blocks.
-func skinPageBlocks(page string) []string {
+// skinPagesPart is the pages part of the skin in force, empty where the pack has none (or is no built-in one).
+func skinPagesPart() skinPages {
 	id := skin()
-	if v, ok := packBlocks.Load(id); ok {
-		return v.(map[string][]string)[page]
+	if v, ok := packPages.Load(id); ok {
+		return v.(skinPages)
 	}
-	var blocks map[string][]string
+	var part skinPages
 	if data, err := fs.ReadFile(embeddedSkinPacks, path.Join("skinpacks", id+".json")); err == nil {
 		var top map[string]json.RawMessage
 		if json.Unmarshal(data, &top) == nil {
 			if raw, ok := top["pages"]; ok {
 				if p, _, err := decodeSkinPages(raw); err == nil {
-					blocks = p.Blocks
+					part = p
 				}
 			}
 		}
 	}
-	packBlocks.Store(id, blocks)
-	return blocks[page]
+	packPages.Store(id, part)
+	return part
+}
+
+// skinPageBlocks is the blocks the skin in force names for page, in its order, or nil where the pack names
+// none (the page keeps its own). It is the one way a pack reaches the pages' blocks.
+func skinPageBlocks(page string) []string {
+	return skinPagesPart().Blocks[page]
+}
+
+// skinAnims is the animation the skin in force gives each place (visuAnimSlots), or nil where the pack gives
+// none: for every pack but a built-in one with the part, no place is animated. There is no look at the
+// skin's name: the pack says.
+func skinAnims() map[string]string {
+	return skinPagesPart().Anims
 }

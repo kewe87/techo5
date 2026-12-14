@@ -24,6 +24,16 @@
     "style": "glow"
   },
   "pages": {
-    "layout": "command"
+    "layout": "command",
+    "anims": {
+      "weather.now": "sky",
+      "weather.day.1": "sky",
+      "weather.day.2": "sky",
+      "weather.day.3": "sky",
+      "weather.day.4": "sky",
+      "weather.day.5": "sky",
+      "radar.home": "pulse",
+      "calendar.next": "glow"
+    }
   }
 }
