@@ -129,7 +129,8 @@ func (c *visuCal) head(titles []string, keys []visuCalKey) {
 		case k.tab:
 			w = r.width(tab, k.label) + r.s(16)
 		default:
-			w = r.visuKeyWidth(k.label)
+			// The same height as the window's key is, not the head's cut one: Done is as wide in both.
+			w = r.visuKeyWidth(r.s(42)*(100+min(max(r.textSize, 100), 200))/200, visuHeadKeyMin, k.label)
 		}
 		items = append(items, item{k, w})
 	}

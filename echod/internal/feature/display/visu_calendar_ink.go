@@ -195,12 +195,6 @@ func (c *visuCal) press() {
 	r.pressOver(h.r, r.sf(10), c.pg.In.Hot)
 }
 
-// visuKeyWidth is how wide a key of the page is: its label and room round it, at least 100 units, the same
-// in the head and in a window.
-func (r *renderer) visuKeyWidth(label string) int {
-	return max(r.s(100), r.width(r.faces().button, label)+r.s(36))
-}
-
 // fitsIn is whether a line of f with its baseline at base is wholly inside b: a box cut by the board's edge
 // keeps its fill and has words only where its line is whole.
 func fitsIn(b image.Rectangle, base int, f font.Face) bool {

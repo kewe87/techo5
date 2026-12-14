@@ -58,7 +58,7 @@ func (r *renderer) visuCard(b image.Rectangle, cut int, fill, edge color.RGBA, l
 func (c *visuCal) windowKey(card image.Rectangle, label string, top bool) image.Rectangle {
 	r := c.r
 	kh := r.s(42) * (100 + min(max(r.textSize, 100), 200)) / 200
-	kw := r.visuKeyWidth(label) // as wide as the same key in the head
+	kw := r.visuKeyWidth(kh, visuWindowKeyMin, label) // as wide as the same key in the head
 	b := image.Rect(card.Max.X-r.s(24)-kw, card.Max.Y-r.s(24)-kh, card.Max.X-r.s(24), card.Max.Y-r.s(24))
 	if top {
 		b = image.Rect(card.Max.X-r.s(24)-kw, card.Min.Y+r.s(22), card.Max.X-r.s(24), card.Min.Y+r.s(22)+kh)
@@ -138,7 +138,7 @@ func (c *visuCal) calendarsWindow() {
 		most = max(colW-gap-r.chipPad(false), r.s(40))
 	}
 	title := tr("ui_calendars")
-	wide := max(cols*colW-gap+r.s(56), r.width(r.small, title)+r.s(100)+r.visuKeyWidth(tr("done")))
+	wide := max(cols*colW-gap+r.s(56), r.width(r.small, title)+r.s(100)+r.visuKeyWidth(r.s(42)*(100+min(max(r.textSize, 100), 200))/200, visuWindowKeyMin, tr("done")))
 	card := c.window(calChipsDone, wide, headH+min(len(v.order), perCol)*rowH+r.s(24))
 	r.text(r.small, r.visuFit(r.small, title, card.Dx()/2), card.Min.X+r.s(28), card.Min.Y+r.s(22)+capHeight(r.small), in.Accent)
 	done := c.windowKey(card, tr("done"), true)
