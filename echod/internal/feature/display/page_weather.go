@@ -294,11 +294,15 @@ func (r *renderer) pageBigFace(text string, w int) font.Face {
 	return f
 }
 
-// pageWordsFace is the face of a text of units size that is shrunk, to 70% of it at the most, until the text
+// pageWordSteps are the sizes a text of the column (a word like "Thunderstorm" that cannot be broken) is tried
+// at before it is cut: down to 60%.
+var pageWordSteps = [...]int{100, 90, 80, 70, 60}
+
+// pageWordsFace is the face of a text of units size that is shrunk, to 60% of it at the most, until the text
 // fits in w in at most lines lines with no word cut; at the last step it is the face the text is then cut in.
 func (r *renderer) pageWordsFace(bold bool, units int, text string, w, lines int) font.Face {
 	var f font.Face
-	for _, pct := range pageShrinkSteps {
+	for _, pct := range pageWordSteps {
 		f = r.pageFaceAt(bold, units, pct)
 		got := r.wrap(f, text, w)
 		whole := len(got) <= lines
@@ -367,8 +371,7 @@ func pageWeatherBlocks(t pageToday, alerts []home.Alert, night bool) []pageBlock
 			Height: func(r *renderer, w int) int { return r.pageChipH() },
 			Draw: func(pg *pageBuilder, at image.Rectangle) {
 				r := pg.r
-				f := r.pageChipFace(r.pageChipRoom(at.Dx(), more), a.Event)
-				r.pageChip(at, f, a.Event, more, pageChipInks(a.Color, pg.In, night))
+				r.pageChip(at, r.pageChipFace(r.pageChipRoom(at.Dx(), more), a.Event), a.Event, more, pageChipInks(a.Color, pg.In, night))
 			},
 		})
 	}
@@ -516,11 +519,16 @@ func (r *renderer) pageWeatherPress(s scene) {
 	if !r.press.on || r.press.shown || !commandOn() || !r.press.at.In(r.weatherButton()) {
 		return
 	}
+	r.pageWeatherKeyDown(s)
+	r.press.shown = true
+}
+
+// pageWeatherKeyDown draws the key pressed, over the ground it stands on.
+func (r *renderer) pageWeatherKeyDown(s scene) {
 	in := pageInks(nightNow(s.now))
 	b := r.weatherButton()
 	r.pageFill(b.Inset(-1), in.Ground, 1)
 	r.pageButton(b, tr("ui_radar"), pageKeyDown, in)
-	r.press.shown = true
 }
 
 // pageWeatherSlotsKnown is whether the kept copy of the page may be shown as it is: the renderer still has the

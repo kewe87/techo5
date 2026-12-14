@@ -348,13 +348,16 @@ func (r *renderer) pageChipRoom(w, more int) int {
 	return room
 }
 
-// pageChipFace is the face the labels of chips are set in, one for all: the smallest any of them needs to be
-// whole in room (the small face, down to 70%, then the smaller one); cut only past that.
+// pageChipFace is the face the labels of chips are set in, one for all of them: the page's tiny one at every
+// text size (it grows with the text size), so a chip's words are as large in the forecast as on the rain map.
+// A label that is too wide in it is set in 90% of it where it is whole then ("Sturmwarnung" on the rain map),
+// and for all the chips; where it is not whole at 90% either, the face stays the tiny one and the label is cut
+// (pageChip), never set smaller.
 func (r *renderer) pageChipFace(room int, labels ...string) font.Face {
-	f := r.tiny
+	f, small := r.tiny, r.pageScaled(r.tiny, 90)
 	for _, l := range labels {
-		if g := r.pageFaceIn(pageSteps, l, room, 1, r.tiny, r.micro); g.Metrics().Height < f.Metrics().Height {
-			f = g
+		if r.width(f, l) > room && r.width(small, l) <= room {
+			f = small
 		}
 	}
 	return f

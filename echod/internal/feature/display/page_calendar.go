@@ -3,8 +3,10 @@
 package display
 
 import (
+	"fmt"
 	"image"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/image/font"
@@ -162,20 +164,52 @@ func (c *pageCal) head(titles []string, keys []pageCalKey) {
 			x -= r.s(10)
 		}
 	}
-	// The title in the largest face in which one of its forms fits, else cut in the smallest.
-	room := left - gap - h.Min.X
-	tf, title, found := r.tiny, titles[len(titles)-1], false
-	for _, f := range []font.Face{r.small, r.tiny} {
+	tf, title := r.headTitle(titles, left-gap-h.Min.X)
+	r.text(tf, title, h.Min.X, h.Min.Y+(h.Dy()+capHeight(tf))/2, in.Accent)
+}
+
+// monthTitles are the ways the Month's title is said, the longest first: month and year, the short month and
+// year, this year's month alone, the short month alone ("Dec", "Dez."). Where the keys leave little room the
+// title says less; it is not cut (headTitle).
+func monthTitles(month, now time.Time, lang string) []string {
+	titles := []string{locale.MonthYear(month, lang), locale.ShortMonthYear(month, lang)}
+	if m, _, ok := strings.Cut(locale.MonthYear(month, lang), " "); ok && month.Year() == now.Year() {
+		titles = append(titles, m)
+	}
+	if m, _, ok := strings.Cut(locale.ShortMonthYear(month, lang), " "); ok {
+		titles = append(titles, m)
+	}
+	return titles
+}
+
+// weekTitles are the ways the Week's title is said, the longest first, the days' numbers last: "14.–20.".
+func weekTitles(first time.Time) []string {
+	last := first.AddDate(0, 0, 6)
+	days := fmt.Sprintf("%d–%d", first.Day(), last.Day())
+	if screenLang() == "de" {
+		days = fmt.Sprintf("%d.–%d.", first.Day(), last.Day())
+	}
+	return []string{weekTitle(first, false), weekTitle(first, true), days}
+}
+
+// dayTitles are the ways the Day's title is said, the longest first: the long date, the short one with the
+// weekday's two letters, the date alone, the day's number.
+func dayTitles(day time.Time, lang string) []string {
+	return []string{locale.LongDate(day, lang), locale.ShortDate(day, lang), locale.ShortMonthDay(day, lang), day.Format("2")}
+}
+
+// headTitle is the title for a head that has room for it: the first of titles (the longest first, the last a
+// short one) that fits in the page's small face, else in its tiny one, else in its micro one; and where not
+// even the last does, that one cut. Where the keys leave little room the title says less, it is not cut.
+func (r *renderer) headTitle(titles []string, room int) (font.Face, string) {
+	for _, f := range []font.Face{r.small, r.tiny, r.micro} {
 		for _, t := range titles {
-			if !found && r.width(f, t) <= room {
-				tf, title, found = f, t, true
+			if r.width(f, t) <= room {
+				return f, t
 			}
 		}
 	}
-	if !found {
-		title = r.pageFit(tf, title, room)
-	}
-	r.text(tf, title, h.Min.X, h.Min.Y+(h.Dy()+capHeight(tf))/2, in.Accent)
+	return r.micro, r.pageFit(r.micro, titles[len(titles)-1], room)
 }
 
 // outside makes the tap areas round a window: everything but the ring's field, in the kind that closes the

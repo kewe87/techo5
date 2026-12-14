@@ -315,8 +315,8 @@ func (d *Display) calendarGesture(g touch.Gesture) {
 	case calMonthView:
 		// Today's month when today is in the week shown (or from the agenda or day), else that week's.
 		anchor := now
-		if week && (daysBetween(d.calDay, now) < 0 || daysBetween(d.calDay, now) >= 7) {
-			anchor = d.calDay
+		if day || week && (daysBetween(d.calDay, now) < 0 || daysBetween(d.calDay, now) >= 7) {
+			anchor = d.calDay // a day's own month (the tab of the layout "command"), a week's where it is not this one
 		}
 		d.calMonth = firstOfMonth(anchor)
 		d.calAgenda, d.calWeek, d.calFromWeek, d.calDay, d.calScroll = false, false, false, time.Time{}, 0
@@ -326,7 +326,10 @@ func (d *Display) calendarGesture(g touch.Gesture) {
 		if sameMonth(d.calMonth, now) {
 			anchor = now
 		}
-		d.calWeek, d.calDay, d.calScroll = true, weekStart(anchor), 0
+		if day {
+			anchor = d.calDay // from a day (the tab of the layout "command"): the week that day is in
+		}
+		d.calWeek, d.calFromWeek, d.calDay, d.calScroll = true, false, weekStart(anchor), 0
 	case calViewDay:
 		// Today when it is in the week or the month shown, else that week's or month's first day.
 		anchor, in := d.calMonth, sameMonth(d.calMonth, now)

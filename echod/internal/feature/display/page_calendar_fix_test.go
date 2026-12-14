@@ -115,42 +115,54 @@ func TestPageCalendarWeekHeadIsOneSizeForAllDays(t *testing.T) {
 // 2. Day, Week and Month: the tabs and the keys are the same size and stand in the same places in every view
 // and at every text size, and are never smaller at 150% than at 100%.
 func TestPageCalendarTabsAndKeysStandStill(t *testing.T) {
-	kinds := []calHitKind{calViewDay, calPrev, calNext, calDone}
+	// The Done of the Day is calBack (it goes back to the Month, the Week or the agenda), the others' calDone.
+	type view struct {
+		name string
+		done calHitKind
+		tabs []calHitKind // the tabs that are taps in it: not the one of the view shown
+	}
 	var dayTab100 int
 	for _, pct := range []int{0, 125, 150} {
 		pageCalSetup(t, "de", pct, true)
 		views := calViews()
 		elsewhere := views["month"]
 		elsewhere.month = vcAt(2026, time.November, 1, 0, 0) // not this month: the Today key is there
-		rects := func(v calendarView) (map[calHitKind]image.Rectangle, *renderer) {
-			_, r := calBare(v)
-			out := map[calHitKind]image.Rectangle{}
-			for _, k := range kinds {
-				h, ok := calFirstHit(calHitList(r), k, func(h calHit) bool { return h.r.Max.Y <= calAreasOf("month", pct).Head.Max.Y })
+		head := calAreasOf("month", pct).Head
+		seen := map[calHitKind]image.Rectangle{}
+		var r *renderer
+		for _, vw := range []struct {
+			view
+			v calendarView
+		}{
+			{view{"week", calDone, []calHitKind{calViewDay, calMonthView}}, views["week"]},
+			{view{"month", calDone, []calHitKind{calViewDay, calViewWeek}}, views["month"]},
+			{view{"month elsewhere", calDone, []calHitKind{calViewDay, calViewWeek}}, elsewhere},
+			{view{"day", calBack, []calHitKind{calViewWeek, calMonthView}}, views["day"]},
+		} {
+			_, r = calBare(vw.v)
+			for _, k := range append([]calHitKind{calPrev, calNext, vw.done}, vw.tabs...) {
+				h, ok := calFirstHit(calHitList(r), k, func(h calHit) bool { return h.r.Max.Y <= head.Max.Y })
 				if !ok {
-					t.Fatalf("%d%%: no tap area %d in the head", pct, k)
+					t.Errorf("%d%% %s: no tap area %d in the head", pct, vw.name, k)
+					continue
 				}
-				out[k] = h.r
-			}
-			return out, r
-		}
-		ref, r := rects(views["week"])
-		for name, v := range map[string]calendarView{"month": views["month"], "month elsewhere": elsewhere} {
-			got, _ := rects(v)
-			for _, k := range kinds {
-				if got[k] != ref[k] {
-					t.Errorf("%d%% %s: the tap area %d is %v, in the week %v", pct, name, k, got[k], ref[k])
+				if k == calBack {
+					k = calDone
 				}
+				if was, ok := seen[k]; ok && was != h.r {
+					t.Errorf("%d%% %s: the tap area %d is %v, in another view %v", pct, vw.name, k, h.r, was)
+				}
+				seen[k] = h.r
 			}
 		}
 		// The tab's size is the page's tiny face's, whatever the title wants.
-		if want := r.width(r.tiny, tr("day")) + r.s(16); ref[calViewDay].Dx() != want {
-			t.Errorf("%d%%: the Day tab is %d wide, want %d (its word in the tiny face)", pct, ref[calViewDay].Dx(), want)
+		if want := r.width(r.tiny, tr("day")) + r.s(16); seen[calViewDay].Dx() != want {
+			t.Errorf("%d%%: the Day tab is %d wide, want %d (its word in the tiny face)", pct, seen[calViewDay].Dx(), want)
 		}
 		if pct == 0 {
-			dayTab100 = ref[calViewDay].Dx()
-		} else if ref[calViewDay].Dx() < dayTab100 {
-			t.Errorf("%d%%: the Day tab is %d wide, at 100%% it was %d", pct, ref[calViewDay].Dx(), dayTab100)
+			dayTab100 = seen[calViewDay].Dx()
+		} else if seen[calViewDay].Dx() < dayTab100 {
+			t.Errorf("%d%%: the Day tab is %d wide, at 100%% it was %d", pct, seen[calViewDay].Dx(), dayTab100)
 		}
 	}
 }
