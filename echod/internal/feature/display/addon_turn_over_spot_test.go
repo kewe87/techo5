@@ -156,3 +156,48 @@ func TestAddonPageOpenedMidTurnFaceSpot(t *testing.T) {
 		t.Errorf("packOverEvery under Face mid-turn Spot = (%v, %v), want (%v, true)", every, ok, waveFrame)
 	}
 }
+
+// The Jarvis turn screen over an add-on page opened during the turn on the Spot draws its ring, as the
+// other picture turn screens draw theirs (turnOverCue), and is drawn as often as the ring turns.
+func TestAddonPageOpenedMidTurnJarvisSpot(t *testing.T) {
+	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	firstrun.Finish()
+	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
+	if err := config.Set().Screen().TurnStyle("jarvis"); err != nil {
+		t.Fatal(err)
+	}
+
+	h := sampleHost(t, cookingPage())
+	useHost(t, h)
+
+	img := image.NewRGBA(image.Rect(0, 0, side, side))
+	d := &Display{poke: make(chan struct{}, 1), on: true, r: newRoundRenderer(img)}
+	d.changed(voice.State{Phase: "listening"})
+	d.openAddon("meals", "Meals")
+	d.mu.Lock()
+	d.addon.opened = d.turnBegan.Add(time.Second)
+	d.mu.Unlock()
+
+	now := time.Now()
+	cue, page, heard, reply, turnOver := d.turnScene("thinking", "find pasta", "", "")
+	if cue != "thinking" || page != "idle" || !turnOver {
+		t.Fatalf("jarvis mid-turn Spot: turnScene = cue %q page %q turnOver %v", cue, page, turnOver)
+	}
+	s := roundScene{now: now, phase: page, cue: cue, turnOver: turnOver, heard: heard, reply: reply}
+	d.addonSceneSpot(&s)
+	if s.addonPage == nil {
+		t.Fatal("mid-turn page missing under the Jarvis turn on the Spot")
+	}
+	d.r.draw(s)
+	with := append([]byte(nil), img.Pix...)
+	if every, ok := d.r.packOverEvery(s); !ok || every != jarvisFrame {
+		t.Errorf("packOverEvery under Jarvis mid-turn Spot = (%v, %v), want (%v, true)", every, ok, jarvisFrame)
+	}
+
+	// The same page with no turn over it: the ring is what differs.
+	s.cue, s.turnOver = "", false
+	d.r.draw(s)
+	if string(with) == string(img.Pix) {
+		t.Error("the Jarvis ring was not drawn over the page opened mid-turn on the Spot")
+	}
+}
