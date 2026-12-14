@@ -344,21 +344,21 @@ func TestVisuCalendarTwelveAndTwentyFourHours(t *testing.T) {
 // block's area, in the column; there is none without a next event.
 func TestVisuCalendarNextHasItsPlace(t *testing.T) {
 	visuCalSetup(t, "de", 0, true)
-	_, _ = calBare(calViews()["month"])
+	_, r := calBare(calViews()["month"])
 	a := calAreasOf("month", 0)
 	var got []visuSlot
-	for _, s := range visuSlotsAt() {
+	for _, s := range r.visuSlotsAt() {
 		if s.Name == "calendar.next" {
 			got = append(got, s)
 		}
 	}
 	if len(got) != 1 || got[0].At.Empty() || !got[0].At.In(a.Column) {
-		t.Fatalf("the places: %v, want one calendar.next in the column %v", visuSlotsAt(), a.Column)
+		t.Fatalf("the places: %v, want one calendar.next in the column %v", r.visuSlotsAt(), a.Column)
 	}
 	// Past the day's last event there is none.
 	late := calViewOf(time.December, vcAt(2026, time.December, 14, 22, 0), decemberEvents())
-	_, _ = calBare(late)
-	for _, s := range visuSlotsAt() {
+	_, r = calBare(late)
+	for _, s := range r.visuSlotsAt() {
 		if s.Name == "calendar.next" {
 			t.Errorf("a place for the next event with none: %v", s)
 		}
