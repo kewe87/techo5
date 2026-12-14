@@ -2,6 +2,7 @@ package addonapi
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -32,6 +33,30 @@ func TestValidSkinPack(t *testing.T) {
 	}
 	if _, err := ValidSkinPack([]byte(pack), map[string][]byte{"Water.png": b.Bytes()}); err == nil {
 		t.Error("a file named with a capital was taken")
+	}
+}
+
+// The "pages" part, the layout of the device's pages, is the built-in skins' own: an add-on's pack with it is
+// refused, before it goes to the device, with a reason that names the part.
+func TestSkinPackPagesPartIsRefused(t *testing.T) {
+	pack := `{"skin": 1, "id": "harbor", "name": "Harbor",
+		"colors": {"ground": "#0f1c26", "accent": "#e0b45c", "text": "#eef3f6", "dim": "#a9b8c4", "rules": "#2c4152"},
+		"pages": {"layout": "command"}}`
+	_, err := ValidSkinPack([]byte(pack), nil)
+	if err == nil || !strings.Contains(err.Error(), `"pages"`) || !strings.Contains(err.Error(), "not open to add-ons") {
+		t.Errorf("ValidSkinPack with a pages part: %v", err)
+	}
+	var c Client
+	if _, err := c.SetSkinPack(context.Background(), []byte(pack)); err == nil || !strings.Contains(err.Error(), `"pages"`) {
+		t.Errorf("SetSkinPack with a pages part: %v", err)
+	}
+	// Without it the same pack is taken, and a word that only has "pages" in it is not the part.
+	plain := strings.Replace(pack, `"pages": {"layout": "command"}`, `"name_note": "pages"`, 1)
+	if err := skinPackPagesRefused([]byte(plain)); err != nil {
+		t.Errorf("a pack without the part: %v", err)
+	}
+	if err := skinPackPagesRefused([]byte(`not json`)); err != nil {
+		t.Errorf("not JSON is Parse's to say: %v", err)
 	}
 }
 

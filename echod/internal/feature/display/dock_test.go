@@ -132,8 +132,20 @@ func dockInvariants(prev, out dockOut, in dockIn) string {
 		return "a machine that is out holds a page or a spring"
 	}
 	// The microphones are open: the ring is on the screen, all there, whatever the dock is doing.
-	if out.Active && in.Enabled && !in.Blocked && (!out.Overlay || out.F < 0.99) {
+	// (In the layout "command" a ring that comes from rest is lit from its rest's light up: it is on the
+	// screen all the time, and nowhere dimmer than the ring at rest.)
+	lit := 0.99
+	if in.Rest {
+		lit = dockRestF - 1e-9
+	}
+	if out.Active && in.Enabled && !in.Blocked && (!out.Overlay || out.F < lit) {
 		return fmt.Sprintf("a talk is on and the ring is not all there: overlay %v, f %.3f", out.Overlay, out.F)
+	}
+	if out.Rest < 0 || out.Rest > 1 || (out.Rest > 0 && !in.Rest) {
+		return fmt.Sprintf("the ring is %.3f of the way to rest, in a layout %v", out.Rest, in.Rest)
+	}
+	if out.State == dockStanding && !(out.F <= dockGone && out.Rest == 0) && !(out.F == dockRestF && out.Rest == 1) {
+		return fmt.Sprintf("it stands with a ring that is neither out nor at rest: f %.3f, rest %.3f", out.F, out.Rest)
 	}
 	if !out.Overlay {
 		return ""
@@ -147,7 +159,7 @@ func dockInvariants(prev, out dockOut, in dockIn) string {
 	if out.Page != prev.Page && out.Reveal > dockSwapAt+1e-12 {
 		return fmt.Sprintf("the page went from %q to %q with %.3f of it showing", prev.Page, out.Page, out.Reveal)
 	}
-	if !prev.Overlay && out.Reveal > dockSwapAt+1e-12 && prev.State != dockStanding {
+	if !prev.Overlay && out.Reveal > dockSwapAt+1e-12 && prev.State != dockStanding && out.Page != "" {
 		return fmt.Sprintf("the machine came in with %.3f of a page showing and no page standing", out.Reveal)
 	}
 	if prev.State == "" || prev.State == dockNone || out.At.Before(prev.At) {
@@ -750,7 +762,12 @@ func TestDockTimeNeverGoesBack(t *testing.T) {
 // A2a, with A4, A5 and the others in dockInvariants: 10^4 talks of random events, on a clock the test
 // moves by jumps of a few milliseconds to seconds. In none of them the canvas is changed while a page
 // shows, a talk's ring is ever less than all there, or a spring jumps.
-func TestDockNeverChangesThePageWhileItShows(t *testing.T) {
+func TestDockNeverChangesThePageWhileItShows(t *testing.T) { dockRandomTalks(t, false) }
+
+// The same in the layout "command", with the ring that stays at rest and talks that begin from it.
+func TestDockRestNeverChangesThePageWhileItShows(t *testing.T) { dockRandomTalks(t, true) }
+
+func dockRandomTalks(t *testing.T, rest bool) {
 	rng := rand.New(rand.NewSource(20261212))
 	pages := []string{"", "weather", "radar", "calendar", "custom:garden"}
 	seen := map[string]int{}
@@ -760,9 +777,12 @@ func TestDockNeverChangesThePageWhileItShows(t *testing.T) {
 	for seq := range 10000 {
 		var m dockMachine
 		now, viewAt := t0, t0.Add(-time.Hour)
-		in := dockIn{Enabled: true, GPU: true, Phase: "idle"}
+		in := dockIn{Enabled: true, GPU: true, Phase: "idle", Rest: rest}
 		var prev dockOut
 		for ev := range 150 {
+			if rest && rng.Intn(100) < 10 {
+				in.RestShown = !in.RestShown
+			}
 			// The clock.
 			switch p := rng.Intn(100); {
 			case p < 50:
