@@ -2738,6 +2738,14 @@ static int check_shader(void)
 {
 	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
 	setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
+	/* If memory runs short while a shader is compiled, this process is the one the kernel takes: it
+	 * can be run again, the screen's helper and the daemon cannot (raising it needs no privilege). */
+	int oom = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+	if (oom >= 0) {
+		ssize_t ignored = write(oom, "1000", 4);
+		(void)ignored;
+		close(oom);
+	}
 	alarm(CHECK_ALARM_S);
 	uint32_t w, h, lim[3];
 	size_t n;
