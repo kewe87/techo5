@@ -8,7 +8,8 @@
 
 <p align="center">
   <b>This is a fork</b> of <a href="https://github.com/HuskerMinion/techo5">HuskerMinion/techo5</a>, with a Jarvis look
-  for the Echo Show 8 2nd gen, its ring drawn and animated by the GPU. What is different, and what has been tried:
+  for the Echo Show 8 2nd gen, its ring drawn and animated by the GPU, and weather, rain map and calendar pages laid
+  out anew for it (skin Jarvis, Show 8 only). Built on TECHO5 v1.6.76. What is different, and what has been tried:
   <a href="docs/fork-kw87.md">docs/fork-kw87.md</a>.
 </p>
 
@@ -19,7 +20,7 @@ This edition stands on the work of the TECHO5 project. A big thank you to Husker
 > **Disclaimer.** This is an independent, non-commercial fan project. It is not affiliated with, endorsed by or sponsored by Marvel, The Walt Disney Company or their affiliates. "J.A.R.V.I.S." is used only to describe the style of the look; all trademarks belong to their owners. No artwork, logos, audio or footage from any film or franchise is included: every graphic is drawn by code.
 
 <p align="center">
-  <a href="https://github.com/HuskerMinion/techo5/releases/latest"><img src="https://img.shields.io/github/v/release/HuskerMinion/techo5?label=release&color=e9a23b" alt="Latest release"></a>
+  <a href="https://github.com/kewe87/techo5/releases/latest"><img src="https://img.shields.io/github/v/release/kewe87/techo5?label=release&color=e9a23b" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Linux-Alpine-0D597F?logo=alpinelinux&logoColor=white" alt="Alpine Linux">
   <img src="https://img.shields.io/badge/Android-none-3a2c22" alt="No Android">
   <img src="https://img.shields.io/badge/Alexa-none-3a2c22" alt="No Alexa">

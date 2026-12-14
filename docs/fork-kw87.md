@@ -40,6 +40,48 @@ add-ons, see [techo5-jarvis](#as-an-add-on) below).
 - **The skin "Jarvis"** (Settings, Screen skin). A near-black ground with cyan and amber, the Saira font, glowing
   cards, and behind the home clock a faint grid, brackets in the corners and the ring at rest.
 
+### The pages of the skin Jarvis
+
+**Only with the skin Jarvis, on the Show 8.** The weather page, the rain map (the page the weather page's
+"Radar" key opens) and the calendar are laid out anew for that skin, in one frame: the name of the page and the
+time at the top, a column on the left, a board with corner brackets, and the small ring at the bottom left. The
+skin's pack names the layout (`"pages": {"layout": "command"}`, `skinpacks/jarvis.json`); every other skin, and
+every other device, has these pages as they were. The pictures below are rendered from example data (the screen
+language is German).
+
+- **Weather.** Today fills the column: the picture of the sky, the reading, the words, the day's high and low and
+  the chance of rain. The next five days are rows on the board, each with a bar for its range of temperature,
+  all five on one scale. The foot holds the key to the rain map. Nothing new is fetched: it is the same forecast
+  the old page showed.
+- **Rain map.** The column holds the time of the picture, the legend in the rain map's own colors and the
+  warnings. The board holds the whole map, reduced once per picture, with home, the towns and the warnings'
+  shapes on it; under it the credit, a note, the loop of pictures and the key back to the forecast. While the map
+  is not there, the column says why and the board stays empty.
+- **Calendar.** Month, Week, Day, Coming up and the event window are drawn in the same frame. Month and Week have
+  the narrow column and the broad board, Day and Coming up the wide column. What a finger can do is what it could
+  before. The Day is always on its hours here: the list the "Day timeline" switch turns on is not drawn in this
+  layout.
+
+![The weather page of the skin Jarvis](images/pages/jarvis-weather.png)
+![The rain map of the skin Jarvis; a plain ground stands in for the map](images/pages/jarvis-radar.png)
+![The calendar of the skin Jarvis, Month](images/pages/jarvis-calendar.png)
+
+**The ring stays.** In this layout the ring is small, at the bottom left, on the home screen and on every page
+that is up. After a talk it does not go: it comes into the corner and stays there. (In the other layouts it is in
+the top right corner and gone after a talk.) Its way into the corner is a critically damped spring: 98 % of the
+way in 416 ms, worked out by the GPU from the numbers the daemon gives it, so that a new target in the middle of
+the way carries on without a corner in the path. Nothing is drawn into the ring's field and no finger is the
+page's there.
+
+**Small animations, drawn by the GPU.** Three built-in shaders lay a little movement over one place of a page:
+`sky` over the weather's pictures (today's and the five rows': streaks, flakes, rays, veils and fog for the
+state of the sky), `pulse` at home on the rain map, `glow` at the "next" reading in the calendar's column. The page keeps
+drawing its still picture; the animation only goes over it, so that where one cannot run (no GPU helper, an old
+helper, the shader guard says no, the helper is lost) the still stays whole and the reason is logged once. At most
+two places run at once, a run lasts at most 115 s and rests 2.5 s, and the animations stop softly after two
+minutes in which nobody used the device or spoke to it. They are the device's own: add-ons cannot use them. How
+much they cost has not been measured here, and nothing is claimed about it.
+
 ### The ring drawn by the GPU
 
 Where the GPU draws the panel and its helper takes effects (the 2nd gen Show 8's Mali-G72 does), the ring is a
@@ -53,6 +95,11 @@ The helper (`techo5-gpu`) already had commands for this upstream, and nothing in
 adds the daemon's side: `hardware/gpu/fx.go`, the screen's `SetOverlay`, and a stand-in helper for the tests
 (`gputest`). The ring's arithmetic is the cores' (`prepare`, `shade`) written again in GLSL
 (`feature/display/jarvis_gpu.go`).
+
+The animations of the pages need two more requests of the helper, 20 (a look drawn from a shader) and 21 (up to
+three surfaces at once; `hardware/gpu/fx_addon.go`, `fx_surfaces.go`), which the helper in upstream's root
+filesystem does not have. That is why a release of this fork carries its own build of `techo5-gpu` (built from
+the daemon's commit, `tools/gpu`). With the older helper the pages are drawn without their animations.
 
 ### Add-on turn looks
 
@@ -130,9 +177,12 @@ against the size and SHA-256 the catalog gives; and firmware comes from this for
 
 ### What a release holds
 
-The root filesystem and the kernel are upstream's of the release it is built on, byte for byte, with two
-exceptions: **Tailscale and Spotify Connect are left out** (their features report that they are not available,
-the code is unchanged). The daemon is this fork's. Releases are built on the maintainer's computer and signed
+The kernel is upstream's of the release it is built on, byte for byte (its image is the same file as in v1.6.73; the
+source archive is upstream's too). The root filesystem is upstream's, member by member, with these
+differences: **Tailscale and Spotify Connect are left out** (their features report that they are not available,
+the code is unchanged), the daemon `usr/local/bin/techo5` and the GPU helper `usr/local/bin/techo5-gpu` are this
+fork's builds (mode and owner as upstream's), and `etc/techo5-release` names the fork's version and commit. Nothing
+else differs. Releases are built on the maintainer's computer and signed
 there; unlike upstream's, they carry no build provenance for the kernel and the root filesystem, which are
 upstream's files.
 
@@ -140,6 +190,8 @@ upstream's files.
 
 Only the **Echo Show 8 2nd gen**, on its Mali-G72. The Spot, the Dots, the Panel and the other Shows build and pass
 their tests here (every device's build tags), and have not run on a device. The GPU effects have run on one GPU.
+The new pages, the ring in the corner and the page animations are shown above as the daemon's tests draw them from
+example data; this page gives no figures for their load on the device.
 
 ## As an add-on
 
@@ -155,6 +207,13 @@ changes to add-on turn looks above offered to upstream, with their numbers.
 
 ## Keeping up with upstream
 
-This fork is built on TECHO5 v1.6.75 (the release's root filesystem and kernel, and its daemon with the changes
-above). Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
-(`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
+This fork is built on TECHO5 v1.6.76 (the release's root filesystem and kernel) and on the original's code up to
+commit `34e64cba`, eleven commits after the tag, with the changes above on top. What those eleven bring that is not
+for another device: the speaker's write thread runs at nice -10 and add-ons at nice 10, so an add-on that fills the
+CPU no longer starves the speaker (the original's measurement: crackle on a Show 5 2nd gen); a video controller stops
+only its own video or pending question; the setup page's Resources tries again when the connection comes back. The
+rest is for other devices (the Show 5 2nd gen on Linux 6.18, an Echo Dot 5th gen updating in place, the Dot 4th gen
+in the Dot releases) or for tests and documents. None of the changes to the root filesystem's scripts in that range
+is for the Show 8: they are for the Show 5 2nd gen, so this release's root filesystem keeps upstream's v1.6.76
+scripts. Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the
+catalogs (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
