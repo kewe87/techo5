@@ -242,8 +242,8 @@ func TestVisuCalendarNarrowColumnWordsAreNeverSmallerThanMicro(t *testing.T) {
 					t.Errorf("%s %d%%: the weekday %q is cut or smaller than micro", lang, pct, text)
 				}
 			}
-			for _, key := range []string{"ui_cal_events", "ui_cal_next_one"} {
-				if f, text, ok := r.visuWord(r.visuSmall(), []string{tr(key)}, w); ok && !isOK(f, text) {
+			for _, word := range []string{tr("ui_cal_events"), tr("ui_cal_next_one")} {
+				if f, text, ok := r.visuWord(r.visuSmall(), []string{word}, w); ok && !isOK(f, text) {
 					t.Errorf("%s %d%%: %q is cut or smaller than micro", lang, pct, text)
 				}
 			}

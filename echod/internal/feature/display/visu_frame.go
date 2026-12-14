@@ -360,24 +360,35 @@ func (r *renderer) visuChipFace(room int, labels ...string) font.Face {
 	return f
 }
 
-// visuChipInks is the chip's fill and the ink of its words for a warning's color c: by day the color and the
-// ink that reads on it, by night a dark fill of the color's night tone and the brightest ink.
-func visuChipInks(c color.RGBA, in visuInk, night bool) (fill, ink color.RGBA) {
+// visuChipLook is the colors of a chip: its fill, the ink of its words, its edge (the fill's own by day, so none
+// shows) and the ground the badge is laid darker with.
+type visuChipLook struct{ Fill, Ink, Edge, Under color.RGBA }
+
+// visuChipInks is the chip's look for a warning's color c: by day the color and the ink that reads on it, by
+// night the color's night tone, a little darker for the fill and whole for a fine edge, so that the chip is a
+// key on the dark ground, and the brightest ink.
+func visuChipInks(c color.RGBA, in visuInk, night bool) visuChipLook {
 	if !night {
-		return c, inkOn(c)
+		return visuChipLook{c, inkOn(c), c, in.Ground}
 	}
 	t := nightTone(c)
-	return color.RGBA{uint8(int(t.R) * 2 / 5), uint8(int(t.G) * 2 / 5), 0, 255}, in.Hot
+	fill := color.RGBA{uint8(int(t.R) * 7 / 10), uint8(int(t.G) * 7 / 10), 0, 255}
+	return visuChipLook{fill, in.Hot, t, in.Ground}
 }
 
 // visuChip draws a warning's chip in b: the key's shape in fill, the label at its left in face f, and, where
 // there are more warnings than the chip shows, the badge "+more" at its right end, which is never cut: the
 // label gives way to it.
-func (r *renderer) visuChip(b image.Rectangle, f font.Face, label string, more int, fill, ink color.RGBA) {
+func (r *renderer) visuChip(b image.Rectangle, f font.Face, label string, more int, look visuChipLook) {
 	if b.Empty() || r.over.record {
 		return
 	}
-	r.visuPoly(visuKeyShape(b, 0), fill, 1)
+	ink := look.Ink
+	r.visuPoly(visuKeyShape(b, 0), look.Fill, 1)
+	if look.Edge != look.Fill {
+		lw := r.sk() * 1.1
+		r.visuPolyEdge(visuKeyShape(b, lw/2), lw, look.Edge)
+	}
 	base := b.Min.Y + (b.Dy()+capHeight(f))/2
 	r.text(f, r.visuFit(f, label, r.visuChipRoom(b.Dx(), more)), b.Min.X+r.s(12), base, ink)
 	if more <= 0 {
@@ -387,7 +398,7 @@ func (r *renderer) visuChip(b image.Rectangle, f font.Face, label string, more i
 	bw, bh := r.width(f, t)+r.s(14), b.Dy()-r.s(12)
 	x1 := b.Max.X - r.s(6) - b.Dy()/8
 	badge := image.Rect(x1-bw, b.Min.Y+(b.Dy()-bh)/2, x1, b.Min.Y+(b.Dy()+bh)/2)
-	r.visuFill(badge, color.RGBA{0, 0, 0, 255}, 0.35)
+	r.visuFill(badge, look.Under, 0.5)
 	r.text(f, t, badge.Min.X+(bw-r.width(f, t))/2, base, ink)
 }
 

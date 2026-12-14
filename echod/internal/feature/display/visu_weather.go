@@ -368,8 +368,7 @@ func visuWeatherBlocks(t visuToday, alerts []home.Alert, night bool) []visuBlock
 			Draw: func(pg *visuPage, at image.Rectangle) {
 				r := pg.r
 				f := r.visuChipFace(r.visuChipRoom(at.Dx(), more), a.Event)
-				fill, ink := visuChipInks(a.Color, pg.In, night)
-				r.visuChip(at, f, a.Event, more, fill, ink)
+				r.visuChip(at, f, a.Event, more, visuChipInks(a.Color, pg.In, night))
 			},
 		})
 	}
