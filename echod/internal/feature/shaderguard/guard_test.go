@@ -234,6 +234,10 @@ func TestPassingReasonsNeverBan(t *testing.T) {
 		if d.Retry.IsZero() {
 			t.Errorf("%v: no time to ask again", c.want)
 		}
+		// What the check said is in the decision, for a log, and is the error's own text.
+		if d.Detail != c.err.Error() {
+			t.Errorf("%v: the detail is %q, want %q", c.want, d.Detail, c.err.Error())
+		}
 		wantNo(t, r.g.May(k, Input{}), NotChecked, false)
 	}
 	// The check ran on another GPU: its numbers say nothing of this one.

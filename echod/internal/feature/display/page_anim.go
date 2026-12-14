@@ -505,13 +505,27 @@ func (a *animator) register(ctx context.Context) {
 			r.key, r.ok = k, true
 		case d.Banned || d.Reason == shaderguard.HelperOld:
 			r.dead = true
-			a.once("register-"+string(d.Reason), "an animation did not pass the check; the still stays", "animation", n, "reason", string(d.Reason))
+			a.once("register-"+string(d.Reason), "an animation did not pass the check; the still stays", "animation", n, "reason", string(d.Reason), "check", d.Detail)
 		default:
-			// Not said yet (busy, rate, no helper): asked again later, the still meanwhile.
-			a.once("register-wait-"+string(d.Reason), "an animation is not checked yet; the still stays for now", "animation", n, "reason", string(d.Reason))
+			// Not said yet (busy, rate, no helper): asked again later, the still meanwhile. The check's own words
+			// are said once with the reason: a reason alone ("unavailable") does not say what is missing.
+			a.once("register-wait-"+string(d.Reason), "an animation is not checked yet; the still stays for now", "animation", n, "reason", string(d.Reason), "check", d.Detail)
+		}
+		if a.allCheckedLocked() {
+			a.once("animations-ok", "animations are checked and may run")
 		}
 		a.mu.Unlock()
 	}
+}
+
+// allCheckedLocked is whether the skin has animations and every one of them has passed the check (a.mu held).
+func (a *animator) allCheckedLocked() bool {
+	for _, r := range a.reg {
+		if !r.ok {
+			return false
+		}
+	}
+	return len(a.reg) > 0
 }
 
 // run is the animator's goroutine for the renewals between the frames, and, in a goroutine of its own (a check

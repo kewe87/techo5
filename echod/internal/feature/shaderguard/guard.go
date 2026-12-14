@@ -155,6 +155,9 @@ type Decision struct {
 	Banned bool
 	// Retry is the earliest time it is worth asking again, when that is known.
 	Retry time.Time
+	// Detail is what the check said when Register's check did not pass (the text of its error), for a log; it
+	// is empty otherwise, and is not for deciding anything: Reason is.
+	Detail string
 }
 
 func (d Decision) String() string {
@@ -308,7 +311,9 @@ func (g *Guard) Register(ctx context.Context, k Key, src string) Decision {
 		return g.banned(it)
 	}
 	if err != nil {
-		return g.checkFailed(it, k, now, err)
+		d := g.checkFailed(it, k, now, err)
+		d.Detail = err.Error()
+		return d
 	}
 	if res.Renderer != "" && res.Renderer != k.GPU {
 		return Decision{Reason: OtherGPU, Retry: now.Add(CheckEvery)}
