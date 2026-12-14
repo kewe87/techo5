@@ -222,10 +222,17 @@ func guardDropsIn(t string, list []string) bool {
 	return true
 }
 
+// guardBlindMax caps the copies of the jump put on top while INPUT cannot be read; blindTops counts
+// them per tool since INPUT was last read. Only the guard loop touches it.
+const guardBlindMax = 16
+
+var blindTops = map[string]int{}
+
 // guardFirst makes the guard's jump the first rule of INPUT, and the only copy of it, and reports whether
 // it is. The rules are read (iptables -S), twice if the first read fails (the xtables lock held a
-// moment). Where they still cannot be read, every copy of the jump is taken out and one put back at the
-// top, which puts it first without knowing where it was, and the guard's chain itself is left as it is:
+// moment). Where they still cannot be read, one more copy of the jump is put at the top, which puts it
+// first without knowing where the others are (the next round that reads INPUT takes them out), and the
+// guard's chain itself is left as it is:
 // flushing and building it again for a read that failed would leave the tailnet unguarded meanwhile.
 func guardFirst(tool string) bool {
 	jump := "-A INPUT -j " + guardChain
@@ -234,17 +241,23 @@ func guardFirst(tool string) bool {
 		rules = inputRules(tool)
 	}
 	if rules == nil {
-		for range 16 {
-			if doorRun(tool, "-D", "INPUT", "-j", guardChain) != nil {
-				break
-			}
+		// Only put a copy on top: taking the others out first would leave a moment with no jump, and
+		// none at all if this insert then fails. A second copy further down is harmless, and the next
+		// round that can read INPUT keeps one ([ring]'s check). While INPUT stays unreadable, at most
+		// guardBlindMax copies go in this way, so a lock that never clears does not grow INPUT for ever.
+		if blindTops[tool] >= guardBlindMax {
+			// No more copies; but a jump that is gone (INPUT flushed meanwhile) is not reported as in
+			// place: -C needs no -S, and false lets the caller build the guard again ([ring]'s check).
+			return doorRun(tool, "-C", "INPUT", "-j", guardChain) == nil
 		}
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
 			slog.Warn("tailnet guard: the jump could not be put first", "tool", tool, "err", err)
 			return false
 		}
+		blindTops[tool]++
 		return true
 	}
+	delete(blindTops, tool)
 	if len(rules) == 0 || rules[0] != jump {
 		if err := doorRun(tool, "-I", "INPUT", "1", "-j", guardChain); err != nil {
 			slog.Warn("tailnet guard: the jump could not be put first", "tool", tool, "err", err)
@@ -254,10 +267,31 @@ func guardFirst(tool string) bool {
 			return true
 		}
 	}
-	// Any other copy, from the last up so the numbers hold.
-	for i := len(rules) - 1; i >= 1; i-- {
-		if rules[i] == jump {
-			_ = doorRun(tool, "-D", "INPUT", strconv.Itoa(i+1))
+	// Any other copy, the last one each time, with INPUT read again just before each: numbers read once
+	// would go stale if another program (tailscaled) put a rule in meanwhile, and the wrong rule would go.
+	for range guardBlindMax + 2 {
+		// The topmost copy is the one kept, wherever a rule put in meanwhile has moved it: only a copy
+		// below it goes, so the last jump is never the one taken out.
+		first, last := slices.Index(rules, jump), -1
+		for i := len(rules) - 1; i > first; i-- {
+			if rules[i] == jump {
+				last = i
+				break
+			}
+		}
+		if first < 0 || last < 0 {
+			break
+		}
+		if doorRun(tool, "-D", "INPUT", strconv.Itoa(last+1)) != nil {
+			break
+		}
+		if rules = inputRules(tool); rules == nil {
+			break
+		}
+		if len(rules) == 0 || rules[0] != jump {
+			// Something went on top meanwhile (tailscaled puts its own jump first as it starts): not
+			// first now, so the next round puts it first again ([ring]'s check).
+			return false
 		}
 	}
 	return true
@@ -281,7 +315,8 @@ func inputRules(tool string) []string {
 
 // guardFlush takes the guard away: every copy of the jump, then the chain.
 func guardFlush(tool string) {
-	for range 4 {
+	// As many as a run of unreadable rounds can have put in, and two more.
+	for range guardBlindMax + 2 {
 		if doorRun(tool, "-D", "INPUT", "-j", guardChain) != nil {
 			break
 		}
