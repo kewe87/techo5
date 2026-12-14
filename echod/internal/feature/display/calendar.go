@@ -211,7 +211,7 @@ func (d *Display) calendarGesture(g touch.Gesture) {
 	defer d.mu.Unlock()
 	d.calUntil = time.Now().Add(calendarShow)
 	day, week, agenda := d.calendarViewLocked()
-	timelineOn := d.r != nil && d.r.look().timeline
+	timelineOn := d.r != nil && (d.r.look().timeline || commandOn()) // the layout "command" has the day on its hours only
 	switch g.Kind {
 	case touch.SwipeLeft, touch.SwipeRight:
 		// The month, the week, or the day on its hours: left goes on to the next, right back.
