@@ -30,12 +30,15 @@
 #include <gbm.h>
 #include <linux/fb.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -77,8 +80,9 @@ enum {
 	OP_SYNC = 10,		// nothing of its own: answered once a frame presented early is on the panel
 	// Effects: frames drawn through a fragment shader of echod's own, over the canvas (see "effects").
 	OP_FX_PROGRAM = 11,	// a[0] the program's slot, a[1] 0: a present's, 1: a pass's (OP_FX_PASS), 2:
-				// items' (OP_FX_ITEMS); fd: its source, text. The reply's text is the compiler's
-				// when it is refused (-EINVAL).
+				// items' (OP_FX_ITEMS), 3: an add-on's (OP_FX_ADDON; only in the slots from
+				// ADDON_SLOT0); fd: its source, text. The reply's text is the compiler's when it
+				// is refused (-EINVAL).
 	OP_FX_TEXTURE = 12,	// a[0] a texture's slot, a[1..2] its w, h, a[3] bit 0: read smoothly between its
 				// texels, a[4..5] the rows changed, from and to (0, 0: all); fd: its pixels
 				// (w*h*4, bytes R, G, B, A), passed when the buffer is new. Copied now.
@@ -100,6 +104,30 @@ enum {
 				// parameters, a[3] the textures it reads; a[4] which of FX_ITEMSETS buffers holds
 				// them; a[5] bit 0: fd[0] is the items (12 floats each), bit 1: the next fd is the
 				// parameters' buffer. The items are copied now.
+	OP_FX_ADDON = 16,	// the canvas, and an add-on's program drawn over a rectangle of it (see "add-on
+				// looks"): a[0] bit 0: the canvas is as it was last copied (no new copy; copied
+				// all the same if this helper has none yet), no other bit; a[1] the program's
+				// slot (a class 3 one); a[2], a[3] the rectangle in canvas pixels, x0 | y0 << 16
+				// and x1 | y1 << 16; a[4] if not 0, draw it again every a[4] ms (at least
+				// ADDON_EVERY_MIN) for up to a[5] ms (at most ADDON_FOR_MAX) or until the next
+				// request, its times moving on; a[6] the texture slots it reads, a bit each,
+				// ADDON_TEX0 and the three above only; fd: ADDON_FLOATS floats (see struct
+				// addon_in), passed when the buffer is new. The reply's a[0], a[1] are the every
+				// and the for it was drawn with, and a[2] what the meter has seen of the program
+				// (ADDON_F_* in the low byte, its last draw in microseconds above them): a
+				// program it let go for being slow is unloaded, and a request for it is refused
+				// with ECANCELED until the slot is given a program again (see "the meter of an
+				// add-on's draws"). There is also techo5-gpu --check-shader, run by itself, not
+				// over this socket (see "the check of an add-on's shader").
+	OP_FX_SURFACE = 17,	// a small add-on look for the next frame to draw over its picture, up to SURF_MAX
+				// of them side by side, whatever the frame is (OP_FX_PRESENT's, with its ring, or
+				// OP_PRESENT's, the canvas alone; see "add-on surfaces"): a[0] bits 0 to 7 the
+				// surface's own slot, which holds its numbers' buffer, bit 8 instead: drop the ones
+				// given and not yet drawn, and say what this helper holds them to (a[0] SURF_MAX, a[1]
+				// SURF_PIXELS_MAX, a[2] SURF_BUDGET_US); a[1] to a[6] as OP_FX_ADDON's a[1] to a[6]
+				// (program, rectangle, every, for, textures); fd: the numbers, as OP_FX_ADDON's. The
+				// reply's a[0], a[1], a[2] are the every and the for it was given and the program's
+				// meter, as OP_FX_ADDON's. A helper from before this answers ENOSYS.
 	OP_LIFT = 9,		// the gain every present from now draws its pixels with, for a backlight turned down
 				// by as much (echod's screen/lift.go): a[0] the gain in 1/65536, 0 or 65536 and
 				// under being none; a[1] bit 0: draw the last canvas again with it now, which is
@@ -470,6 +498,84 @@ static const char *fs_planar =
 #define FX_ITEMSETS 4
 #define FX_ITEMS 4096
 
+// What an add-on's look may have (OP_FX_ADDON), whatever the daemon says: this process holds each of its
+// requests to these itself. Its programs go in the slots from ADDON_SLOT0 up (the effects of echod's own use
+// the first ones), and the pictures it reads in the texture slots from ADDON_TEX0 up, which its program
+// sees as t0 to t3.
+#define ADDON_SLOT0 12
+#define ADDON_TEX0 6
+#define ADDON_TEXS 4
+#define ADDON_SRC_MAX 8192	// bytes of source
+#define ADDON_SIDE_MAX 600	// pixels, a side of its rectangle
+#define ADDON_TEX_SIDE 1024	// pixels, a side of one of its pictures
+#define ADDON_TEX_BYTES (6 << 20) // all of its pictures together
+#define ADDON_EVERY_MIN 33	// ms: it is drawn again no oftener than that
+#define ADDON_FOR_MAX 300	// ms: and for no longer than that after a request
+#define ADDON_BANDS 18
+#define ADDON_PARAMS 16
+#define ADDON_AGE_MAX 3600.0f	// seconds: time and the ages of the beat and the flash wrap or stop here
+
+// How long an add-on's program may keep the GPU, as this process holds it to once it is drawing (see "the
+// meter of an add-on's draws"). Proposals, none measured on a device yet: they are to be set from what the
+// Show 8 does, and they are all here and nowhere else (echod's gpu/check.go says the same of the figures
+// that go with --check-shader, which it passes in).
+#define ADDON_BUDGET_US 8000		// a draw (the program's own, glFinish to glFinish) over this is a slow one
+#define ADDON_SLOW_COUNT 5		// the soft threshold: this many slow draws among
+#define ADDON_SLOW_WINDOW 30		// the last this many of a program's draws, and it is let go
+#define ADDON_HARD_US 100000		// the hard threshold: one draw over this, and it is let go at once
+
+// A reply to OP_FX_ADDON carries, in its a[2], what this process has seen of the program asked for: these
+// flags in the low byte and the program's last draw in microseconds above them (ADDON_LAST_SHIFT, at most
+// 2^24 - 1).
+#define ADDON_F_SLOW 1			// the soft threshold was reached: the program is unloaded
+#define ADDON_F_HARD 2			// the hard threshold was reached: unloaded, and the GPU answered a probe
+#define ADDON_LAST_SHIFT 8
+
+// What surfaces may be (OP_FX_SURFACE; see "add-on surfaces"): how many a frame has, how many pixels they cover
+// together, and how long the draws of all of them together may keep the GPU in one frame. Their program, their
+// rectangle's sides, their numbers, every and for are held to the same limits as OP_FX_ADDON's. Proposals, none
+// measured on a device yet, and kept here and nowhere else (echod's gpu has the same figures, which a test holds
+// to these).
+#define SURF_MAX 3
+#define SURF_PIXELS_MAX 360000	// 600 x 600 in all
+#define SURF_BUDGET_US 8000	// the sum of the draws of one frame's surfaces; the ring is not counted
+#define SURF_REQ_CLEAR 0x100	// OP_FX_SURFACE's a[0]: drop what was given
+#define SURF_SKIP_SHIFT 8	// in the second word of a surface's record of a reply: the skipped redraws, above the state
+// How a surface's record of a reply says the frame went (its low byte): drawn; left out, the frame's surfaces
+// having used the budget; not drawn because its program is gone (let go for being slow, or taken away)
+enum { SF_DRAWN = 0, SF_SKIPPED = 1, SF_GONE = 2, SF_NONE = 3 };
+
+// What the meter of one program has seen. One per program slot, and a program's own: another program's
+// draws neither count against it nor are counted for it. It begins again when its slot is given a program.
+struct addon_meter {
+	uint32_t draws;		// drawn since it was loaded
+	uint32_t slow;		// bit i (0 the latest): the i'th latest counted draw was a slow one
+	uint32_t last_us;	// the latest draw's time, saturated
+	uint32_t flags;		// ADDON_F_*, kept until the slot is given another program
+};
+
+// addon_in is OP_FX_ADDON's buffer, floats, as the program is given them (see "add-on looks").
+struct addon_in {
+	float time, level, phase, fade;
+	float since_beat, since_flash, reserved0, reserved1; // the last two are 0
+	float bands[ADDON_BANDS + 2];			    // the last two are 0
+	float prm[ADDON_PARAMS];
+};
+#define ADDON_FLOATS (sizeof(struct addon_in) / sizeof(float))
+
+// A surface: one add-on look of a frame's up to SURF_MAX, as it was asked for (OP_FX_SURFACE), and how the frame in
+// hand has gone with it.
+struct surface {
+	int used;		// given (in the pending ones), or in the frame in hand
+	int off;		// its program is gone: it is not drawn, and the frame's record says so
+	uint32_t prog;		// the program's slot
+	uint32_t reads, x0, y0, x1, y1, every, dur;
+	struct addon_in in;
+	double t0;		// when the frame was asked for: the numbers' times go on from here
+	uint32_t state;		// SF_*, as the frame's latest draw left it
+	uint32_t us;		// its own latest draw in microseconds, or its program's last if it was left out
+};
+
 // Extension entry points, looked up at start: the libraries do not export them to link against.
 static PFNEGLCREATEIMAGEKHRPROC create_image;
 static PFNEGLDESTROYIMAGEKHRPROC destroy_image;
@@ -528,6 +634,28 @@ static struct {
 	float ctm[9];
 	int ctm_on;
 
+	// the canvas texture holds a copy of the canvas (display_open empties it, canvas_take fills it)
+	int canvas_has;
+	// an add-on's look in hand (OP_FX_ADDON): its numbers as they were asked for, its program, its
+	// rectangle and the texture slots it reads, when it was asked for, whether it is drawn again by
+	// itself (fx_every), the numbers' buffer and the picture its samplers are given when it reads none
+	struct shm ad_mem;
+	struct addon_in ad_in;
+	uint32_t ad_slot, ad_reads, ad_x0, ad_y0, ad_x1, ad_y1;
+	double ad_t0;
+	int ad_live;
+	GLuint ad_dummy;
+	struct addon_meter ad_meter[FX_PROGRAMS]; // a program's draws, by its slot (see "the meter ...")
+	// surfaces (OP_FX_SURFACE), by their own slot: each one's numbers' buffer, those given for the next frame, those
+	// of the frame in hand (and whether it is the canvas alone, and was just asked for), how many frames in a row each
+	// was left out (what the next frame puts first) and how many of its redraws by itself since a request told, and
+	// the clock of those that move (like fx_every: 0 is none)
+	struct shm sf_mem[SURF_MAX];
+	struct surface sf_pend[SURF_MAX], sf[SURF_MAX];
+	int sf_npend, sf_n, sf_plain, sf_fresh, sf_ndraw;
+	uint32_t sf_streak[SURF_MAX], sf_skips[SURF_MAX];
+	double sf_every, sf_until;
+
 	// effects: each program's source and its variants (by V_LIFT and V_TONE), the textures and their
 	// pixels, the parameters' buffer, and the frame in hand: its program, its parameters as they were
 	// when it was asked for, and the textures it reads
@@ -573,7 +701,8 @@ static struct {
 	uint32_t dma_w, dma_h;
 	uint32_t dw, dh, dbpl;
 } g = { .drm = -1, .canvas.fd = -1, .frame.fd = -1, .raw.fd = -1, .tables.fd = -1, .out.fd = -1,
-	.color.fd = -1, .gain = 1, .fb = -1, .page.fd = -1, .fx_params.fd = -1,
+	.color.fd = -1, .gain = 1, .fb = -1, .page.fd = -1, .fx_params.fd = -1, .ad_mem.fd = -1,
+	.sf_mem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 } },
 	.fx_mem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } },
 	.fx_imem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } } };
 
@@ -799,6 +928,7 @@ static void canvas_take(void)
 {
 	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
 	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g.cw, g.ch, GL_RGBA, GL_UNSIGNED_BYTE, g.canvas.p);
+	g.canvas_has = 1;
 }
 
 static int display_open(struct req *r, int *fd, struct rep *out)
@@ -832,6 +962,11 @@ static int display_open(struct req *r, int *fd, struct rep *out)
 	glBindTexture(GL_TEXTURE_2D, g.canvas_tex);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g.cw, g.ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	g.canvas_shown = 0;
+	g.canvas_has = 0;
+	// What was given for a frame of the canvas before is not for this one's.
+	memset(g.sf_pend, 0, sizeof(g.sf_pend)), memset(g.sf, 0, sizeof(g.sf));
+	g.sf_npend = g.sf_n = g.sf_plain = g.sf_fresh = 0;
+	g.sf_every = 0;
 	out->a[0] = g.pw, out->a[1] = g.ph, out->a[2] = g.fb >= 0 ? 60 : g.mode.vrefresh;
 	return 0;
 }
@@ -999,6 +1134,8 @@ static int lift(struct req *r)
 	return (r->a[1] & 1) ? redraw() : 0;
 }
 
+static int sf_present(struct rep *out);
+
 static int present(struct req *r, struct rep *out)
 {
 	if (!g.open)
@@ -1009,6 +1146,11 @@ static int present(struct req *r, struct rep *out)
 		out->a[0] = brightest(g.canvas.p, (size_t)g.cw * g.ch) + 1;
 	g.canvas_shown = 1;
 	canvas_take();
+	// Surfaces given for this frame (OP_FX_SURFACE) are drawn over it, and it is answered once they are (the
+	// reply says how they went); with none, the frame is as it always was.
+	if (g.sf_npend)
+		return sf_present(out);
+	g.sf_n = g.sf_plain = 0;
 	if (g.fb >= 0 && (r->a[0] & 3) == 2) {
 		later = redraw;
 		return 0;
@@ -1224,6 +1366,9 @@ static GLuint items_program(const char *src, int v)
 	return p;
 }
 
+static GLuint addon_program(const char *src, int v);
+static int addon_source_ok(const char *src, size_t n, char *why, size_t room);
+
 // fx_program is slot's program for the lift and the color matrix as they are now, compiled the first
 // time each is needed; 0 when it cannot be.
 static GLuint fx_program(uint32_t slot)
@@ -1235,6 +1380,11 @@ static GLuint fx_program(uint32_t slot)
 		// Its compiler's complaint stays in gl_log for the reply: nothing else is tried.
 		if (!g.fx_prog[slot][v])
 			g.fx_prog[slot][v] = items_program(g.fx_src[slot], v);
+		return g.fx_prog[slot][v];
+	}
+	if (g.fx_pass[slot] == 3) {
+		if (!g.fx_prog[slot][v])
+			g.fx_prog[slot][v] = addon_program(g.fx_src[slot], v);
 		return g.fx_prog[slot][v];
 	}
 	if (!g.fx_prog[slot][v]) {
@@ -1267,6 +1417,11 @@ static int fx_set_program(struct req *r, int *fd, struct rep *out)
 	off_t size = lseek(*fd, 0, SEEK_END);
 	if (size <= 0 || size > 1 << 20)
 		return -EINVAL;
+	if (r->a[1] == 3 && (slot < ADDON_SLOT0 || size > ADDON_SRC_MAX)) {
+		snprintf(out->text, sizeof(out->text), "an add-on's program goes in slot %d or above, %d bytes at most",
+			 ADDON_SLOT0, ADDON_SRC_MAX);
+		return -EINVAL;
+	}
 	char *src = malloc(size + 1);
 	if (!src)
 		return -ENOMEM;
@@ -1276,6 +1431,12 @@ static int fx_set_program(struct req *r, int *fd, struct rep *out)
 		return -EIO;
 	}
 	src[size] = 0;
+	// An add-on's source is held to the bytes and words its program may be made of before it goes near
+	// the compiler, whatever was checked before it was sent.
+	if (r->a[1] == 3 && !addon_source_ok(src, size, out->text, sizeof(out->text))) {
+		free(src);
+		return -EINVAL;
+	}
 	if (fx_current()) {
 		free(src);
 		return -EIO;
@@ -1287,7 +1448,8 @@ static int fx_set_program(struct req *r, int *fd, struct rep *out)
 		}
 	free(g.fx_src[slot]);
 	g.fx_src[slot] = src;
-	g.fx_pass[slot] = r->a[1] <= 2 ? r->a[1] : 0;
+	g.fx_pass[slot] = r->a[1] <= 3 ? r->a[1] : 0;
+	memset(&g.ad_meter[slot], 0, sizeof(g.ad_meter[slot])); // a program of its own is not judged by the last one's draws
 	// Compiled now, so that a shader this GPU's compiler will not take is refused here, with what
 	// the compiler said, and not at the first frame it is wanted for.
 	gl_log[0] = 0;
@@ -1305,6 +1467,16 @@ static int fx_set_texture(struct req *r, int *fd)
 	uint32_t slot = r->a[0], w = r->a[1], h = r->a[2], y0 = r->a[4], y1 = r->a[5];
 	if (slot >= FX_TEXTURES || !side_ok(w) || !side_ok(h) || y0 > y1 || y1 > h)
 		return -EINVAL;
+	// The slots an add-on's pictures go in are held to a size each and to a sum, which the other
+	// slots are not: this is refused before anything is mapped or uploaded.
+	if (slot >= ADDON_TEX0 && slot < ADDON_TEX0 + ADDON_TEXS) {
+		uint64_t sum = (uint64_t)w * h * 4;
+		for (uint32_t i = ADDON_TEX0; i < ADDON_TEX0 + ADDON_TEXS; i++)
+			if (i != slot)
+				sum += (uint64_t)g.fx_w[i] * g.fx_h[i] * 4;
+		if (w > ADDON_TEX_SIDE || h > ADDON_TEX_SIDE || sum > ADDON_TEX_BYTES)
+			return -E2BIG;
+	}
 	int err = shm_take(&g.fx_mem[slot], fd, (uint64_t)w * h * 4);
 	if (err)
 		return err;
@@ -1326,6 +1498,1742 @@ static int fx_set_texture(struct req *r, int *fd)
 		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, w, y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE, px + (size_t)y0 * w * 4);
 	g.fx_w[slot] = w, g.fx_h[slot] = h;
 	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// ---- add-on looks ----
+//
+// A look an add-on gives, a fragment program of its own (echod's addonapi checks the text before it is sent,
+// and this checks it again: nothing here trusts that). It is the same kind of work as the effects above and
+// nothing else of them: a class of program of its own (OP_FX_PROGRAM's a[1] 3), drawn by OP_FX_ADDON, with
+//
+//   - a head and a tail of this process's own. The source defines one function,
+//
+//	vec4 shade(vec2 p)
+//
+//     the color of the pixel p of its rectangle (p in canvas pixels from the rectangle's top left corner, x
+//     across and y down, a pixel's middle at .5), premultiplied RGBA; it declares nothing and has no main. The
+//     head gives it size, time, level, phase, sinceBeat, sinceFlash, bands[18], prm0 to prm3 and t0 to t3, and
+//     nothing else; the tail clamps its color to 0 to 1, takes it by the fade it was asked with, and puts the
+//     lift and the color matrix on it as an item's are (fs_items_tail), and the blend is over the page.
+//   - no vertex program of its own: the rectangle is this process's quad, and the scissor is set to it too,
+//     so what it draws cannot leave it either way.
+//   - no canvas: its program has no sampler for it, and unit 0 holds a 1x1 clear picture while it draws, as
+//     does every one of t0 to t3 it does not read. It reads the pictures in slots ADDON_TEX0 and up only.
+//   - what it is linked to checked: any uniform, sampler or attribute the program has that is not in the
+//     lists below refuses it, however it came there.
+//
+// A look is drawn over the canvas as the page left it (the page, the cue, the captions), by the program of
+// the plain canvas, then the look, then shown. It is drawn again by itself on the clock of OP_FX_PRESENT's, the
+// numbers' times (time, sinceBeat, sinceFlash) moving on, at most ADDON_FOR_MAX ms after a request and no
+// oftener than every ADDON_EVERY_MIN ms: how long the shader of an add-on may keep this process from
+// drawing the clock or an alarm.
+
+#define STR_(x) #x
+#define STR(x) STR_(x)
+
+static const char *vs_addon =
+	"attribute vec2 pos;\n"
+	"uniform vec4 rect;\n"		// x0, y0, x1, y1 in canvas pixels
+	"uniform float panelw, panelh, rotated, flip;\n"
+	"varying highp vec2 ad_p;\n"
+	"void main() {\n"
+	"  vec2 q = pos * 0.5 + 0.5;\n"
+	"  vec2 c = rect.xy + q * (rect.zw - rect.xy);\n"
+	"  vec2 pp = rotated > 0.5 ? vec2(panelw - c.y, c.x) : c;\n"
+	"  ad_p = c - rect.xy;\n"
+	"  gl_Position = vec4(2.0 * pp.x / panelw - 1.0, flip > 0.5 ? 2.0 * pp.y / panelh - 1.0 : 1.0 - 2.0 * pp.y / panelh, 0.0, 1.0);\n"
+	"}\n";
+
+static const char *fs_addon_head =
+	"precision highp float;\n"
+	"varying highp vec2 ad_p;\n"
+	"uniform vec2 size;\n"
+	"uniform float time, level, phase, sinceBeat, sinceFlash;\n"
+	"uniform float bands[" STR(ADDON_BANDS) "];\n"
+	"uniform vec4 prm0, prm1, prm2, prm3;\n"
+	"uniform sampler2D t0, t1, t2, t3;\n"
+	"#line 1\n";
+
+static const char *fs_addon_tail =
+	"\nuniform float tail_fade;\n"
+	"#ifdef LIFT\n"
+	"uniform float gain;\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"uniform mat3 ctm;\n"
+	"#endif\n"
+	"void main() {\n"
+	"  vec4 c = clamp(shade(ad_p), 0.0, 1.0) * tail_fade;\n"
+	"#ifdef LIFT\n"
+	"  c.rgb *= gain;\n"
+	"#endif\n"
+	"#ifdef TONE\n"
+	"  c.rgb = clamp(ctm * c.rgb, 0.0, 1.0);\n"
+	"#endif\n"
+	"  gl_FragColor = c;\n"
+	"}\n";
+
+// ---- the check of an add-on's source ----
+//
+// An add-on's source is held to what a program of its kind may be before it goes near the compiler, and
+// nothing here takes it as read that echod checked it: this is a second writing of addonapi.ValidTurnShader
+// (echod/pkg/addonapi/shader.go), made to refuse all that one refuses and, where it is simpler, more.
+// tools/gpu/shader-corpus/ is the set of sources both are tested with. A tokenizer and a few passes over
+// its tokens, none of them recursive but the cost's, which goes no deeper than ADDON_FUNCS levels:
+//
+//   - the bytes: ASCII, no preprocessor (nothing after a # or a backslash could be told from the program's
+//     own lines), no NUL, no carriage return that is not before a line feed; comments are left out as the
+//     compiler leaves them out;
+//   - the words: no while or do, no uniform, out or inout, none of the compiler's own names (gl_), a
+//     picture is read as texture2D(t0, uv) only;
+//   - one function vec4 shade(vec2 p), at most ADDON_FUNCS defined, and no recursion;
+//   - the loops. A for is held to one form, for (int i = 0; i < 8; i++): a whole number to start, < or <= and a
+//     whole number or a global const int as its bound, ++ or += a whole number, at most ADDON_LOOP_MAX runs
+//     and a body in braces. The compiler holds a loop to nothing of the kind (Mesa takes a bound that is a
+//     variable), so the names a loop depends on are held to a list of what may stand beside them rather than
+//     to a list of the ways to change a name: in the loop's body its variable, and anywhere in the source a
+//     const that bounds a loop (which is declared once, at the top), may stand only where the value is
+//     read (ac_read_only). The runs of all the loops together, each times those of the loops round it, are
+//     at most ADDON_LOOP_WEIGHT;
+//   - the cost: each operator and call counts 1, the dear built-ins 4, texture2D 8, a call of the source's
+//     own function what its body costs, all times the runs of the loops round it, at most ADDON_COST_MAX.
+//     That is what holds a chain of functions that call one another in loops, or a fan of calls with no
+//     loop at all, to the same bound as one loop.
+//
+// The sums are 64 bits wide and a product stops at a cap: this runs on 32-bit ARM, where long is 32 bits.
+#define ADDON_LOOP_MAX 32
+#define ADDON_LOOP_WEIGHT 256
+#define ADDON_COST_MAX 2000
+#define ADDON_TOKENS 3000
+#define ADDON_LOOPS 256
+#define ADDON_FUNCS 16		// defined; more may be declared, up to ADDON_DECLS
+#define ADDON_DECLS 128
+#define ADDON_CONSTS 64
+#define ADDON_NAME_MAX 32
+#define ADDON_PARENS 16		// ( and [ nested
+#define ADDON_BLOCKS 8		// { nested
+#define ADDON_COST_CAP ((int64_t)1 << 40)
+
+enum { TK_IDENT, TK_NUM, TK_OP, TK_PUNCT };
+
+struct addon_tok {
+	int kind, line, num; // num: the value of a whole number of up to six digits, else -1
+	size_t at, len;
+};
+
+struct addon_fn {
+	int name, ret, open, close, pfrom, pto; // tokens; open is -1 for a declaration; the parameters are pfrom to pto - 1
+	int busy, done;
+	int64_t cost;
+};
+
+struct addon_loop {
+	int at, open, end, iters, var, bound; // tokens; bound is the const that bounds it (an index in k), or -1
+};
+
+struct addon_const {
+	int at, val; // the token of the name at its first declaration, and its value
+};
+
+static struct addon_chk {
+	const char *src;
+	size_t bytes;
+	char *why;
+	size_t room;
+	int failed;
+	char reason[96];
+	int n, nf, nk, nl;
+	struct addon_tok t[ADDON_TOKENS];
+	int match[ADDON_TOKENS], inner[ADDON_TOKENS];
+	int64_t weight[ADDON_TOKENS];
+	struct addon_fn f[ADDON_DECLS];
+	struct addon_const k[ADDON_CONSTS];
+	struct addon_loop l[ADDON_LOOPS];
+} ac;
+
+// ac_no keeps the first reason of a source, with its line, in why, and answers 0: return ac_no(line, "...").
+static int ac_refuse(int line, int unused)
+{
+	(void)unused;
+	if (!ac.failed)
+		snprintf(ac.why, ac.room, "line %d: %s", line, ac.reason);
+	ac.failed = 1;
+	return 0;
+}
+#define ac_no(line, ...) ac_refuse(line, snprintf(ac.reason, sizeof(ac.reason), __VA_ARGS__))
+
+static int ac_idstart(int c) { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int ac_digit(int c) { return c >= '0' && c <= '9'; }
+static int ac_idchar(int c) { return ac_idstart(c) || ac_digit(c); }
+
+// ac_is is whether the token's text is s; ac_same whether two tokens' texts are the same; ac_in whether
+// the token's text is one of a list that ends in NULL.
+static int ac_is(const struct addon_tok *t, const char *s)
+{
+	size_t n = strlen(s);
+	return t->len == n && !strncmp(ac.src + t->at, s, n);
+}
+
+static int ac_same(const struct addon_tok *a, const struct addon_tok *b)
+{
+	return a->len == b->len && !strncmp(ac.src + a->at, ac.src + b->at, a->len);
+}
+
+static int ac_in(const struct addon_tok *t, const char *const *list)
+{
+	for (; *list; list++)
+		if (ac_is(t, *list))
+			return 1;
+	return 0;
+}
+
+// ac_width is how much of a token's text a message names, as the width for %.*s.
+static int ac_width(const struct addon_tok *t) { return t->len > ADDON_NAME_MAX ? ADDON_NAME_MAX : (int)t->len; }
+
+// ac_raw refuses the bytes no program needs, anywhere in the text, comments too.
+static int ac_raw(void)
+{
+	int line = 1;
+	for (size_t i = 0; i < ac.bytes; i++) {
+		unsigned char c = ac.src[i];
+		if (c == '\n')
+			line++;
+		else if (c == '\r' && (i + 1 >= ac.bytes || ac.src[i + 1] != '\n'))
+			return ac_no(line, "a carriage return that is not before a line feed is not allowed");
+		else if (c == '#')
+			return ac_no(line, "\"#\" is not allowed: there is no preprocessor");
+		else if (c == '\\')
+			return ac_no(line, "a backslash is not allowed");
+		else if ((c < 0x20 && c != '\n' && c != '\t' && c != '\r') || c >= 0x7f)
+			return ac_no(line, "the byte 0x%02x is not allowed: a shader is ASCII", c);
+	}
+	return 1;
+}
+
+// ac_number reads the number at src[i] as GLSL ES 1.00 writes them: decimal, octal or hex integers and
+// floats, none with a suffix. It answers where the text it read ends and, in *ok, whether it was a number
+// (not "1x", "1.0f", "0x", an octal with an 8); *num is the value of a decimal whole number of up to six
+// digits, which is all that a bound or a step may be, else -1.
+static size_t ac_number(size_t i, int *num, int *ok)
+{
+	const char *s = ac.src;
+	size_t n = ac.bytes, j = i;
+	int fl = 0, hex = 0;
+	*num = -1;
+	*ok = 1;
+	if (s[j] == '0' && j + 1 < n && (s[j + 1] == 'x' || s[j + 1] == 'X')) {
+		hex = 1;
+		j += 2;
+		while (j < n && (ac_digit(s[j]) || (s[j] >= 'a' && s[j] <= 'f') || (s[j] >= 'A' && s[j] <= 'F')))
+			j++;
+		if (j == i + 2) {
+			*ok = 0;
+			return j;
+		}
+	} else {
+		while (j < n && ac_digit(s[j]))
+			j++;
+		if (j < n && s[j] == '.') {
+			fl = 1;
+			j++;
+			while (j < n && ac_digit(s[j]))
+				j++;
+		}
+		if (j < n && (s[j] == 'e' || s[j] == 'E')) {
+			size_t q = j + 1;
+			if (q < n && (s[q] == '+' || s[q] == '-'))
+				q++;
+			if (q < n && ac_digit(s[q])) {
+				while (q < n && ac_digit(s[q]))
+					q++;
+				fl = 1;
+				j = q;
+			}
+		}
+	}
+	if (j < n && ac_idchar(s[j])) {
+		while (j < n && ac_idchar(s[j]))
+			j++;
+		*ok = 0;
+		return j;
+	}
+	if (!fl && !hex) {
+		int whole = 1, v = 0;
+		for (size_t q = i; q < j; q++)
+			whole &= ac_digit(s[q]);
+		if (whole && j - i > 1 && s[i] == '0') {
+			for (size_t q = i; q < j; q++)
+				if (s[q] == '8' || s[q] == '9')
+					*ok = 0; // an octal: no 8 or 9 in it, and it is not a decimal whole number
+		} else if (whole && j - i <= 6) {
+			for (size_t q = i; q < j; q++)
+				v = v * 10 + (s[q] - '0');
+			*num = v;
+		}
+	}
+	return j;
+}
+
+static int ac_push(int kind, size_t at, size_t len, int line, int num)
+{
+	if (ac.n >= ADDON_TOKENS)
+		return ac_no(line, "more than %d tokens", ADDON_TOKENS);
+	ac.t[ac.n++] = (struct addon_tok){ kind, line, num, at, len };
+	return 1;
+}
+
+// ac_lex cuts the text into tokens, comments left out as a compiler leaves them out (// to the end of the
+// line, /* to the next */), and refuses what is not a token of the language.
+static int ac_lex(void)
+{
+	static const char *const ops3[] = { "<<=", ">>=", NULL };
+	static const char *const ops2[] = { "++", "--", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "&&",
+					    "||", "^^", "<<", ">>", "&=", "|=", "^=", NULL };
+	const char *s = ac.src;
+	size_t n = ac.bytes;
+	int line = 1;
+	for (size_t i = 0; i < n;) {
+		unsigned char c = s[i];
+		if (c == '\n') {
+			line++;
+			i++;
+		} else if (c == ' ' || c == '\t' || c == '\r') {
+			i++;
+		} else if (c == '/' && i + 1 < n && s[i + 1] == '/') {
+			while (i < n && s[i] != '\n')
+				i++;
+		} else if (c == '/' && i + 1 < n && s[i + 1] == '*') {
+			size_t j = i + 2;
+			while (j + 1 < n && !(s[j] == '*' && s[j + 1] == '/'))
+				j++;
+			if (j + 1 >= n)
+				return ac_no(line, "a comment is never closed");
+			for (size_t q = i; q < j; q++)
+				line += s[q] == '\n';
+			i = j + 2;
+		} else if (ac_idstart(c)) {
+			size_t j = i + 1;
+			while (j < n && ac_idchar(s[j]))
+				j++;
+			if (!ac_push(TK_IDENT, i, j - i, line, -1))
+				return 0;
+			i = j;
+		} else if (ac_digit(c) || (c == '.' && i + 1 < n && ac_digit(s[i + 1]))) {
+			int num, ok;
+			size_t j = ac_number(i, &num, &ok);
+			if (!ok)
+				return ac_no(line, "\"%.*s\" is not a number", (int)(j - i > 12 ? 12 : j - i), s + i);
+			if (!ac_push(TK_NUM, i, j - i, line, num))
+				return 0;
+			i = j;
+		} else {
+			size_t len = 0;
+			for (int q = 0; ops3[q]; q++)
+				if (!len && i + 3 <= n && !strncmp(s + i, ops3[q], 3))
+					len = 3;
+			for (int q = 0; ops2[q]; q++)
+				if (!len && i + 2 <= n && !strncmp(s + i, ops2[q], 2))
+					len = 2;
+			if (!len && strchr("+-*/%<>=!&|^~?:", c))
+				len = 1;
+			if (len) {
+				if (!ac_push(TK_OP, i, len, line, -1))
+					return 0;
+			} else if (strchr("()[]{},;.", c)) {
+				len = 1;
+				if (!ac_push(TK_PUNCT, i, 1, line, -1))
+					return 0;
+			} else {
+				return ac_no(line, "\"%c\" is not part of the language", c);
+			}
+			i += len;
+		}
+	}
+	return 1;
+}
+
+// ac_match pairs every bracket with its partner, and holds the nesting to its limits.
+static int ac_match(void)
+{
+	int stack[ADDON_PARENS + ADDON_BLOCKS + 1], sp = 0, paren = 0, block = 0;
+	if (!ac.n)
+		return ac_no(1, "the source is empty");
+	for (int i = 0; i < ac.n; i++) {
+		const struct addon_tok *t = &ac.t[i];
+		char c = t->kind == TK_PUNCT ? ac.src[t->at] : 0;
+		ac.match[i] = -1;
+		if (c == '(' || c == '[' || c == '{') {
+			if (c == '{' ? ++block > ADDON_BLOCKS : ++paren > ADDON_PARENS)
+				return ac_no(t->line, "brackets are nested more than %d deep", c == '{' ? ADDON_BLOCKS : ADDON_PARENS);
+			stack[sp++] = i;
+		} else if (c == ')' || c == ']' || c == '}') {
+			if (!sp)
+				return ac_no(t->line, "\"%c\" closes nothing", c);
+			int o = stack[--sp];
+			char oc = ac.src[ac.t[o].at];
+			if ((oc == '(' ? ')' : oc == '[' ? ']' : '}') != c)
+				return ac_no(t->line, "\"%c\" does not close the \"%c\" of line %d", c, oc, ac.t[o].line);
+			ac.match[o] = i, ac.match[i] = o;
+			if (c == '}')
+				block--;
+			else
+				paren--;
+		}
+	}
+	if (sp)
+		return ac_no(ac.t[stack[sp - 1]].line, "\"%c\" is never closed", ac.src[ac.t[stack[sp - 1]].at]);
+	return 1;
+}
+
+// ac_words holds each word to the rules that need no structure: the words that are not allowed, the length
+// of names, and how pictures are read.
+static int ac_words(void)
+{
+	static const char *const banned[] = {
+		"while", "do", "uniform", "attribute", "varying", "precision", "main", "out", "inout", "canvas", "csize", "page",
+		"texture2DProj", "texture2DLod", "texture2DProjLod", "texture2DGrad", "texture2DProjGrad", "textureCube",
+		"textureCubeLod", "textureCubeProj", "textureCubeGrad", "texture3D", "texture3DLod", "texture3DProj", "texture",
+		"textureLod", "textureProj", "textureGrad", "textureOffset", "textureSize", "texelFetch", "dFdx", "dFdy", "fwidth",
+		"dock", "fade", NULL, // dock and fade are kept for a later level of the API
+	};
+	for (int i = 0; i < ac.n; i++) {
+		const struct addon_tok *t = &ac.t[i];
+		if (t->kind != TK_IDENT)
+			continue;
+		if (ac_in(t, banned) || (t->len >= 3 && !strncmp(ac.src + t->at, "gl_", 3)))
+			return ac_no(t->line, "\"%.*s\" is not allowed", ac_width(t), ac.src + t->at);
+		if (t->len > ADDON_NAME_MAX)
+			return ac_no(t->line, "the name \"%.*s\"... is longer than %d characters", ADDON_NAME_MAX, ac.src + t->at, ADDON_NAME_MAX);
+		if (ac_is(t, "texture2D") &&
+		    !(i + 3 < ac.n && ac_is(&ac.t[i + 1], "(") && ac.t[i + 2].len == 2 && ac.src[ac.t[i + 2].at] == 't' &&
+		      ac.src[ac.t[i + 2].at + 1] >= '0' && ac.src[ac.t[i + 2].at + 1] <= '3' && ac_is(&ac.t[i + 3], ",")))
+			return ac_no(t->line, "texture2D reads one of t0 to t3 only: texture2D(t0, uv)");
+	}
+	return 1;
+}
+
+// ac_top finds what stands outside any function body: the functions, defined or only declared, and the
+// global constant integers (const int N = 8;) a loop may be bounded by. A const of a name already declared
+// is not entered: it is the first that a bound reads, and the second is found by ac_names.
+static int ac_top(void)
+{
+	for (int i = 0; i < ac.n;) {
+		const struct addon_tok *t = &ac.t[i];
+		if (ac_is(t, "const") && i + 5 < ac.n && ac_is(&ac.t[i + 1], "int") && ac.t[i + 2].kind == TK_IDENT &&
+		    ac_is(&ac.t[i + 3], "=") && ac.t[i + 4].kind == TK_NUM && ac.t[i + 4].num >= 0 && ac_is(&ac.t[i + 5], ";")) {
+			int again = 0;
+			for (int q = 0; q < ac.nk; q++)
+				again |= ac_same(&ac.t[ac.k[q].at], &ac.t[i + 2]);
+			if (!again) {
+				if (ac.nk >= ADDON_CONSTS)
+					return ac_no(t->line, "more than %d consts", ADDON_CONSTS);
+				ac.k[ac.nk].at = i + 2, ac.k[ac.nk++].val = ac.t[i + 4].num;
+			}
+			i += 6;
+		} else if (t->kind == TK_IDENT && i + 1 < ac.n && ac_is(&ac.t[i + 1], "(") && ac.match[i + 1] + 1 < ac.n &&
+			   (ac_is(&ac.t[ac.match[i + 1] + 1], "{") || ac_is(&ac.t[ac.match[i + 1] + 1], ";"))) {
+			// A name, its parameters and a body or a semicolon: whatever stands before the name (a struct's
+			// closing brace, in a definition that is also a function's return type) the body is a function's
+			// and is costed as one.
+			int cl = ac.match[i + 1];
+			if (ac.nf >= ADDON_DECLS)
+				return ac_no(t->line, "more than %d functions are declared", ADDON_DECLS);
+			struct addon_fn *f = &ac.f[ac.nf++];
+			f->ret = i - 1, f->name = i, f->pfrom = i + 2, f->pto = cl, f->open = f->close = -1;
+			if (ac_is(&ac.t[cl + 1], "{")) {
+				f->open = cl + 1, f->close = ac.match[cl + 1];
+				i = f->close + 1;
+			} else {
+				i = cl + 2;
+			}
+		} else if (ac_is(t, "{")) {
+			i = ac.match[i] + 1;
+		} else {
+			i++;
+		}
+	}
+	return 1;
+}
+
+// ac_funcs holds the functions to their count and the one shade to its place: exactly one definition of
+// vec4 shade(vec2 p).
+static int ac_funcs(void)
+{
+	int defs = 0, shades = 0, defined = 0, first = 0;
+	for (int q = 0; q < ac.nf; q++) {
+		const struct addon_fn *f = &ac.f[q];
+		if (f->open >= 0 && ++defs > ADDON_FUNCS)
+			return ac_no(ac.t[f->name].line, "more than %d functions are defined", ADDON_FUNCS);
+		if (!ac_is(&ac.t[f->name], "shade"))
+			continue;
+		if (!shades++)
+			first = ac.t[f->name].line;
+		if (f->open >= 0 && ++defined > 1)
+			return ac_no(ac.t[f->name].line, "shade is defined twice");
+		if (f->ret < 0 || !ac_is(&ac.t[f->ret], "vec4") || f->pto - f->pfrom != 2 || !ac_is(&ac.t[f->pfrom], "vec2") ||
+		    ac.t[f->pfrom + 1].kind != TK_IDENT)
+			return ac_no(ac.t[f->name].line, "shade is vec4 shade(vec2 p): it takes the pixel and returns the colour");
+	}
+	if (!shades)
+		return ac_no(1, "no function vec4 shade(vec2 p) is defined");
+	if (!defined)
+		return ac_no(first, "shade is only declared, never defined");
+	return 1;
+}
+
+// ac_for reads the for at token i into the loops, or says why not.
+static int ac_for(int i)
+{
+	const int line = ac.t[i].line;
+	const char form[] = "a for loop is for (int i = 0; i < 8; i++), a whole number or a global const int for its bound, its body in braces";
+	if (i + 1 >= ac.n || !ac_is(&ac.t[i + 1], "("))
+		return ac_no(line, "%s", form);
+	const int cl = ac.match[i + 1], hn = cl - (i + 2);
+	const struct addon_tok *h = &ac.t[i + 2];
+	if (hn < 11 || !ac_is(&h[0], "int") || h[1].kind != TK_IDENT || !ac_is(&h[2], "=") || h[3].num < 0 || !ac_is(&h[4], ";") ||
+	    !ac_same(&h[5], &h[1]) || (!ac_is(&h[6], "<") && !ac_is(&h[6], "<=")) || !ac_is(&h[8], ";") || !ac_same(&h[9], &h[1]))
+		return ac_no(line, "%s", form);
+	int bound = -1, bconst = -1, step = 1;
+	if (h[7].kind == TK_NUM && h[7].num >= 0) {
+		bound = h[7].num;
+	} else if (h[7].kind == TK_IDENT) {
+		for (int q = 0; q < ac.nk && bconst < 0; q++)
+			if (ac_same(&ac.t[ac.k[q].at], &h[7]))
+				bound = ac.k[q].val, bconst = q;
+	}
+	if (hn == 11 && ac_is(&h[10], "++")) {
+	} else if (hn == 12 && ac_is(&h[10], "+=") && h[11].num >= 1) {
+		step = h[11].num;
+	} else {
+		return ac_no(line, "%s", form);
+	}
+	if (bound < 0 || cl + 1 >= ac.n || !ac_is(&ac.t[cl + 1], "{"))
+		return ac_no(line, "%s", form);
+	const int from = h[3].num;
+	int iters = 0;
+	if (ac_is(&h[6], "<") && bound > from)
+		iters = (bound - from + step - 1) / step;
+	else if (ac_is(&h[6], "<=") && bound >= from)
+		iters = (bound - from) / step + 1;
+	if (iters > ADDON_LOOP_MAX)
+		return ac_no(line, "this loop runs %d times, and at most %d is allowed", iters, ADDON_LOOP_MAX);
+	if (ac.nl >= ADDON_LOOPS)
+		return ac_no(line, "more than %d loops", ADDON_LOOPS);
+	struct addon_loop *l = &ac.l[ac.nl++];
+	l->at = i, l->open = cl + 1, l->end = ac.match[cl + 1], l->iters = iters > 1 ? iters : 1, l->var = i + 3, l->bound = bconst;
+	return 1;
+}
+
+static int64_t ac_add(int64_t a, int64_t b) { return a + b < ADDON_COST_CAP ? a + b : ADDON_COST_CAP; }
+static int64_t ac_mul(int64_t a, int64_t b)
+{
+	if (a <= 0 || b <= 0)
+		return 0;
+	return a > ADDON_COST_CAP / b ? ADDON_COST_CAP : a * b;
+}
+
+// ac_read_only is whether the name at token k stands where its value is read and nowhere it could be set
+// or declared. It is a list of what may stand either side of the name, not a list of the ways to change a
+// name: before it an operator, an opening bracket, a comma in a call's arguments (in a declaration a comma
+// would be one name declared beside another), a semicolon or a block's brace, or return; after it an
+// operator that does not set, a closing bracket, a comma or a semicolon. A name beside a type is a new
+// variable of that name, one beside ++ or = is a change, a name with a . is a field, and a lone (name) is
+// allowed only as a call's argument, where it is no place to assign to (a function takes no out or inout).
+static int ac_read_only(int k)
+{
+	static const char *const before[] = { "(", "[", ",", "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||",
+					      "^^", "?", ":", "=", "+=", "-=", "*=", "/=", "%=", ";", "{", "}", "return", NULL };
+	static const char *const after[] = { "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "^^", "?", ":",
+					     ";", ",", ")", "]", NULL };
+	static const char *const keywords[] = { "if", "else", "for", "while", "do", "return", "switch", NULL };
+	if (k == 0 || k + 1 >= ac.n)
+		return 0;
+	const struct addon_tok *prev = &ac.t[k - 1], *next = &ac.t[k + 1];
+	if (!ac_in(prev, before) || !ac_in(next, after) || (prev->kind == TK_IDENT && !ac_is(prev, "return")))
+		return 0;
+	if (ac_is(prev, ",") && (ac.inner[k] < 0 || !ac_is(&ac.t[ac.inner[k]], "(") || ac_is(next, ";")))
+		return 0;
+	if (ac_is(prev, "(") && ac_is(next, ")") && (k < 2 || ac.t[k - 2].kind != TK_IDENT || ac_in(&ac.t[k - 2], keywords)))
+		return 0;
+	return 1;
+}
+
+// ac_names holds every loop's variable to its body and every const that bounds a loop to the one place it
+// is declared, as ac_read_only says.
+static int ac_names(void)
+{
+	int stack[ADDON_PARENS + ADDON_BLOCKS + 1], sp = 0, done[ADDON_CONSTS] = { 0 };
+	for (int i = 0; i < ac.n; i++) { // ac.inner[i] is the bracket round token i, -1 for none
+		char c = ac.t[i].kind == TK_PUNCT ? ac.src[ac.t[i].at] : 0;
+		if ((c == ')' || c == ']' || c == '}') && sp > 0)
+			sp--;
+		ac.inner[i] = sp > 0 ? stack[sp - 1] : -1;
+		if (c == '(' || c == '[' || c == '{')
+			stack[sp++] = i;
+	}
+	for (int a = 0; a < ac.nl; a++) {
+		const struct addon_loop *l = &ac.l[a];
+		for (int k = l->open + 1; k < l->end; k++)
+			if (ac.t[k].kind == TK_IDENT && ac_same(&ac.t[k], &ac.t[l->var]) && !ac_read_only(k))
+				return ac_no(ac.t[k].line, "the loop variable \"%.*s\" is changed or declared again inside its loop",
+					     ac_width(&ac.t[k]), ac.src + ac.t[k].at);
+	}
+	for (int a = 0; a < ac.nl; a++) {
+		const int b = ac.l[a].bound;
+		if (b < 0 || done[b])
+			continue;
+		done[b] = 1;
+		for (int k = 0; k < ac.n; k++)
+			if (ac.t[k].kind == TK_IDENT && k != ac.k[b].at && ac_same(&ac.t[k], &ac.t[ac.k[b].at]) && !ac_read_only(k))
+				return ac_no(ac.t[k].line, "the const \"%.*s\" bounds a loop, so it is declared once at the top and only read",
+					     ac_width(&ac.t[k]), ac.src + ac.t[k].at);
+	}
+	return 1;
+}
+
+// ac_loops holds each for loop to its one form, weighs them, and sets ac.weight, which is how many times
+// each token runs for the loops round it.
+static int ac_loops(void)
+{
+	for (int i = 0; i < ac.n; i++)
+		ac.weight[i] = 1;
+	for (int i = 0; i < ac.n; i++)
+		if (ac.t[i].kind == TK_IDENT && ac_is(&ac.t[i], "for") && !ac_for(i))
+			return 0;
+	for (int a = 0; a < ac.nl; a++)
+		for (int k = ac.l[a].open + 1; k < ac.l[a].end; k++)
+			ac.weight[k] = ac_mul(ac.weight[k], ac.l[a].iters);
+	if (!ac_names())
+		return 0;
+	int64_t total = 0;
+	for (int a = 0; a < ac.nl; a++)
+		total = ac_add(total, ac_mul(ac.weight[ac.l[a].at], ac.l[a].iters));
+	if (total > ADDON_LOOP_WEIGHT)
+		return ac_no(ac.t[0].line, "the loops weigh %lld, and at most %d is allowed", (long long)total, ADDON_LOOP_WEIGHT);
+	return 1;
+}
+
+static int64_t ac_fn_cost(struct addon_fn *f);
+
+// ac_defined is whether a function of that name is defined; ac_call what a call of it costs, the dearest
+// of its definitions if it is overloaded.
+static int ac_defined(const struct addon_tok *name)
+{
+	for (int q = 0; q < ac.nf; q++)
+		if (ac.f[q].open >= 0 && ac_same(&ac.t[ac.f[q].name], name))
+			return 1;
+	return 0;
+}
+
+static int64_t ac_call(const struct addon_tok *name)
+{
+	int64_t worst = 0;
+	for (int q = 0; q < ac.nf; q++)
+		if (ac.f[q].open >= 0 && ac_same(&ac.t[ac.f[q].name], name)) {
+			int64_t c = ac_fn_cost(&ac.f[q]);
+			worst = c > worst ? c : worst;
+		}
+	return worst;
+}
+
+// ac_fn_cost is what a call of the function costs, as the comment at the top of the section says.
+static int64_t ac_fn_cost(struct addon_fn *f)
+{
+	static const char *const heavy[] = { "sin", "cos", "tan", "asin", "acos", "atan", "pow", "exp", "exp2", "log", "log2",
+					     "sqrt", "inversesqrt", "normalize", "length", "distance", "mod", NULL };
+	static const char *const notcall[] = { "if", "for", "while", "return", "switch", NULL };
+	if (f->done)
+		return f->cost;
+	if (f->busy) {
+		ac_no(ac.t[f->name].line, "%.*s calls itself, directly or through another function; recursion is not allowed",
+		      ac_width(&ac.t[f->name]), ac.src + ac.t[f->name].at);
+		return 0;
+	}
+	f->busy = 1;
+	int64_t sum = 0;
+	for (int k = f->open + 1; k < f->close; k++) {
+		const struct addon_tok *t = &ac.t[k];
+		if (t->kind == TK_OP) {
+			sum = ac_add(sum, ac.weight[k]);
+		} else if (t->kind == TK_IDENT && k + 1 < ac.n && ac_is(&ac.t[k + 1], "(") && !ac_in(t, notcall)) {
+			int64_t unit = 1, builtin = ac_is(t, "texture2D") ? 8 : ac_in(t, heavy) ? 4 : 1;
+			if (ac_defined(t)) { // an overload of a built-in's name does not make a call of the built-in cheaper
+				unit = ac_call(t);
+				unit = builtin > 1 && unit < builtin ? builtin : unit;
+			} else {
+				unit = builtin;
+			}
+			sum = ac_add(sum, ac_mul(unit, ac.weight[k]));
+		}
+	}
+	f->busy = 0, f->done = 1, f->cost = sum;
+	return sum;
+}
+
+static int ac_cost(void)
+{
+	for (int q = 0; q < ac.nf; q++)
+		if (ac.f[q].open >= 0 && ac_is(&ac.t[ac.f[q].name], "shade")) {
+			int64_t total = ac_fn_cost(&ac.f[q]);
+			if (ac.failed)
+				return 0;
+			if (total > ADDON_COST_MAX)
+				return ac_no(ac.t[ac.f[q].name].line, "the estimated cost is %lld, and at most %d is allowed", (long long)total,
+					     ADDON_COST_MAX);
+		}
+	return 1;
+}
+
+// addon_source_ok says whether the text is made of what a program of an add-on's may be, as the comment at
+// the top of the section says. It fills why, with a line, when it says no.
+static int addon_source_ok(const char *src, size_t n, char *why, size_t room)
+{
+	if (n > ADDON_SRC_MAX) {
+		snprintf(why, room, "the source is over %d bytes", ADDON_SRC_MAX);
+		return 0;
+	}
+	memset(&ac, 0, sizeof(ac));
+	ac.src = src, ac.bytes = n, ac.why = why, ac.room = room;
+	return ac_raw() && ac_lex() && ac_match() && ac_words() && ac_top() && ac_funcs() && ac_loops() && ac_cost() && !ac.failed;
+}
+
+// addon_allowed says whether a linked program has only what an add-on's has: the uniforms and the one
+// attribute of the head, the tail and the vertex program, by name, type and size.
+static int addon_allowed(GLuint p)
+{
+	static const struct {
+		const char *name;
+		GLenum type;
+		GLint size;
+	} ok[] = {
+		{ "rect", GL_FLOAT_VEC4, 1 }, { "panelw", GL_FLOAT, 1 }, { "panelh", GL_FLOAT, 1 },
+		{ "rotated", GL_FLOAT, 1 }, { "flip", GL_FLOAT, 1 }, { "size", GL_FLOAT_VEC2, 1 },
+		{ "time", GL_FLOAT, 1 }, { "level", GL_FLOAT, 1 }, { "phase", GL_FLOAT, 1 },
+		{ "sinceBeat", GL_FLOAT, 1 }, { "sinceFlash", GL_FLOAT, 1 }, { "bands", GL_FLOAT, ADDON_BANDS },
+		{ "prm0", GL_FLOAT_VEC4, 1 }, { "prm1", GL_FLOAT_VEC4, 1 }, { "prm2", GL_FLOAT_VEC4, 1 },
+		{ "prm3", GL_FLOAT_VEC4, 1 }, { "t0", GL_SAMPLER_2D, 1 }, { "t1", GL_SAMPLER_2D, 1 },
+		{ "t2", GL_SAMPLER_2D, 1 }, { "t3", GL_SAMPLER_2D, 1 }, { "tail_fade", GL_FLOAT, 1 },
+		{ "gain", GL_FLOAT, 1 }, { "ctm", GL_FLOAT_MAT3, 1 },
+	};
+	GLint n = 0;
+	glGetProgramiv(p, GL_ACTIVE_UNIFORMS, &n);
+	for (GLint i = 0; i < n; i++) {
+		char name[64];
+		GLint size = 0;
+		GLenum type = 0;
+		glGetActiveUniform(p, i, sizeof(name), NULL, &size, &type, name);
+		size_t len = strlen(name);
+		if (len > 3 && !strcmp(name + len - 3, "[0]"))
+			name[len - 3] = 0;
+		int found = 0;
+		for (size_t k = 0; k < sizeof(ok) / sizeof(ok[0]) && !found; k++)
+			found = !strcmp(name, ok[k].name) && type == ok[k].type && size <= ok[k].size;
+		if (!found) {
+			snprintf(gl_log, sizeof(gl_log), "the uniform %.40s is not one an add-on's program has", name);
+			say("addon: %s", gl_log);
+			return 0;
+		}
+	}
+	glGetProgramiv(p, GL_ACTIVE_ATTRIBUTES, &n);
+	for (GLint i = 0; i < n; i++) {
+		char name[64];
+		GLint size = 0;
+		GLenum type = 0;
+		glGetActiveAttrib(p, i, sizeof(name), NULL, &size, &type, name);
+		if (strcmp(name, "pos") || type != GL_FLOAT_VEC2 || size != 1) {
+			snprintf(gl_log, sizeof(gl_log), "the attribute %.40s is not one an add-on's program has", name);
+			say("addon: %s", gl_log);
+			return 0;
+		}
+	}
+	return 1;
+}
+
+// addon_program builds an add-on's source for the lift and the color matrix as v says (V_LIFT, V_TONE),
+// or 0 with the compiler's complaint in gl_log, which is also so when what it linked has more than it may.
+static GLuint addon_program(const char *src, int v)
+{
+	const char *defs = v & V_LIFT ? (v & V_TONE ? "#define LIFT\n#define TONE\n" : "#define LIFT\n")
+				      : (v & V_TONE ? "#define TONE\n" : "");
+	size_t n = strlen(defs) + strlen(fs_addon_head) + strlen(src) + strlen(fs_addon_tail) + 1;
+	char *fs = malloc(n);
+	if (!fs)
+		return 0;
+	snprintf(fs, n, "%s%s%s%s", defs, fs_addon_head, src, fs_addon_tail);
+	GLuint a = shader(GL_VERTEX_SHADER, vs_addon), b = shader(GL_FRAGMENT_SHADER, fs);
+	free(fs);
+	if (!a || !b) {
+		glDeleteShader(a);
+		glDeleteShader(b);
+		return 0;
+	}
+	GLuint p = glCreateProgram();
+	glAttachShader(p, a);
+	glAttachShader(p, b);
+	glBindAttribLocation(p, 0, "pos");
+	glLinkProgram(p);
+	glDeleteShader(a);
+	glDeleteShader(b);
+	GLint ok;
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	if (!ok) {
+		glGetProgramInfoLog(p, sizeof(gl_log), NULL, gl_log);
+		say("link: %s", gl_log);
+		glDeleteProgram(p);
+		return 0;
+	}
+	if (!addon_allowed(p)) {
+		glDeleteProgram(p);
+		return 0;
+	}
+	return p;
+}
+
+static int num_ok(float x) { return x == x && x - x == 0; }
+
+// addon_in_ok holds a request's numbers to what they may be, and puts the finite ones that are over in
+// range: a number that is not a number, a phase that is not 0 to 4 whole, a number meant to be 0 that is not
+// refuse it all.
+static int addon_in_ok(struct addon_in *in)
+{
+	float *f = (float *)in;
+	for (size_t i = 0; i < ADDON_FLOATS; i++)
+		if (!num_ok(f[i]))
+			return 0;
+	if (in->phase < 0 || in->phase > 4 || in->phase != (float)(int)in->phase)
+		return 0;
+	if (in->reserved0 != 0 || in->reserved1 != 0 || in->bands[ADDON_BANDS] != 0 || in->bands[ADDON_BANDS + 1] != 0)
+		return 0;
+#define CLAMP(x, lo, hi) ((x) < (lo) ? (lo) : (x) > (hi) ? (hi) : (x))
+	in->time = CLAMP(in->time, 0, ADDON_AGE_MAX);
+	in->since_beat = CLAMP(in->since_beat, 0, ADDON_AGE_MAX);
+	in->since_flash = CLAMP(in->since_flash, 0, ADDON_AGE_MAX);
+	in->level = CLAMP(in->level, 0, 1);
+	in->fade = CLAMP(in->fade, 0, 1);
+	for (int i = 0; i < ADDON_BANDS; i++)
+		in->bands[i] = CLAMP(in->bands[i], 0, 1);
+	for (int i = 0; i < ADDON_PARAMS; i++)
+		in->prm[i] = CLAMP(in->prm[i], -1000, 1000);
+#undef CLAMP
+	return 1;
+}
+
+// addon_bind makes prog, an add-on's program, ready to draw the look in hand (g.ad_in over the rectangle g.ad_x0
+// to g.ad_y1, and the pictures g.ad_reads) at the times tm, sb and sf: its numbers and its pictures, and
+// nothing of the canvas. The check of a shader (--check-shader) draws with it too, on a picture of its own.
+static void addon_bind(GLuint prog, float tm, float sb, float sf)
+{
+	if (!g.ad_dummy) {
+		static const uint8_t clear[4];
+		g.ad_dummy = texture();
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, clear);
+	}
+	const struct addon_in *in = &g.ad_in;
+	glUseProgram(prog);
+	// Nothing of the canvas is bound: unit 0 and each of the program's pictures it does not read are one
+	// clear pixel.
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, g.ad_dummy);
+	for (uint32_t i = 0; i < ADDON_TEXS; i++) {
+		char name[4] = { 't', '0' + i, 0 };
+		glActiveTexture(GL_TEXTURE1 + i);
+		glBindTexture(GL_TEXTURE_2D, g.ad_reads >> (ADDON_TEX0 + i) & 1 ? g.fx_tex[ADDON_TEX0 + i] : g.ad_dummy);
+		glUniform1i(glGetUniformLocation(prog, name), 1 + i);
+	}
+	glActiveTexture(GL_TEXTURE0);
+	glUniform4f(glGetUniformLocation(prog, "rect"), g.ad_x0, g.ad_y0, g.ad_x1, g.ad_y1);
+	glUniform1f(glGetUniformLocation(prog, "rotated"), g.rotated);
+	panel_uniforms(prog);
+	glUniform2f(glGetUniformLocation(prog, "size"), g.ad_x1 - g.ad_x0, g.ad_y1 - g.ad_y0);
+	glUniform1f(glGetUniformLocation(prog, "time"), tm);
+	glUniform1f(glGetUniformLocation(prog, "level"), in->level);
+	glUniform1f(glGetUniformLocation(prog, "phase"), in->phase);
+	glUniform1f(glGetUniformLocation(prog, "sinceBeat"), sb);
+	glUniform1f(glGetUniformLocation(prog, "sinceFlash"), sf);
+	glUniform1f(glGetUniformLocation(prog, "tail_fade"), in->fade);
+	glUniform1fv(glGetUniformLocation(prog, "bands"), ADDON_BANDS, in->bands);
+	glUniform4f(glGetUniformLocation(prog, "prm0"), in->prm[0], in->prm[1], in->prm[2], in->prm[3]);
+	glUniform4f(glGetUniformLocation(prog, "prm1"), in->prm[4], in->prm[5], in->prm[6], in->prm[7]);
+	glUniform4f(glGetUniformLocation(prog, "prm2"), in->prm[8], in->prm[9], in->prm[10], in->prm[11]);
+	glUniform4f(glGetUniformLocation(prog, "prm3"), in->prm[12], in->prm[13], in->prm[14], in->prm[15]);
+}
+
+// ---- the meter of an add-on's draws ----
+//
+// A program is let to draw as long as it keeps to what the Show 8 can spare (echod's own canvas, the clock and
+// an alarm are drawn by the same GPU, in the same process), and this is where it is held to that, whatever the
+// check of its shader (--check-shader) found: its draw is timed, glFinish to glFinish, each time it is drawn,
+// by this process, not echod. Two thresholds, each its program's own (struct addon_meter):
+//
+//   - soft: ADDON_SLOW_COUNT of its last ADDON_SLOW_WINDOW draws took more than ADDON_BUDGET_US;
+//   - hard: one draw took more than ADDON_HARD_US. The GPU is then asked for a 1x1 picture of a color known
+//     beforehand (alive_probe), and should it not give it, this process ends (70, as the kbase patch does),
+//     which echod sees and draws on the cores for.
+//
+// Either way the program is unloaded, and no longer drawn by itself: the reply of the request that did it
+// says so (ADDON_F_*), and so does that of any that asks for the program after, which is refused (ECANCELED).
+// A program's first draw is timed and told but counts for neither: the driver builds the draw's own state
+// then, which says nothing of the program (the check of the shader ran it before, and the kernel's own job
+// timeout is behind this).
+//
+// Test builds only (-DTECHO5_GPU_TEST): TECHO5_GPU_SLOW=<us>[@<time>] has each draw of a program wait that many
+// microseconds more, inside the timed part, when the program's time is at least <time> seconds (0: all);
+// TECHO5_GPU_PROBE_FAIL set has alive_probe say the GPU did not answer; TECHO5_GPU_NOMETER set has the meter let go of
+// no program (a test of something else is not to depend on how busy the machine is); TECHO5_GPU_NOBUDGET set has the
+// surfaces' budget (below) off.
+
+#ifdef TECHO5_GPU_TEST
+static void test_slow(float tm)
+{
+	const char *s = getenv("TECHO5_GPU_SLOW");
+	if (!s)
+		return;
+	char *at = NULL;
+	double us = strtod(s, &at), from = *at == '@' ? strtod(at + 1, NULL) : 0;
+	if (us > 0 && tm >= from)
+		usleep((useconds_t)us);
+}
+#define TEST_SLOW(tm) test_slow(tm)
+#else
+#define TEST_SLOW(tm) ((void)0)
+#endif
+
+// meter_note takes one draw of m's program, us microseconds, and says which thresholds it reached now.
+static uint32_t meter_note(struct addon_meter *m, double us)
+{
+	m->last_us = us >= (1 << 24) - 1 ? (1 << 24) - 1 : us < 0 ? 0 : (uint32_t)us;
+	if (m->draws++ == 0)
+		return 0;
+#ifdef TECHO5_GPU_TEST
+	if (getenv("TECHO5_GPU_NOMETER"))
+		return 0;
+#endif
+	m->slow = (m->slow << 1 | (us > ADDON_BUDGET_US)) & (uint32_t)((1ull << ADDON_SLOW_WINDOW) - 1);
+	uint32_t f = 0;
+	if (us > ADDON_HARD_US)
+		f |= ADDON_F_HARD;
+	else if (__builtin_popcount(m->slow) >= ADDON_SLOW_COUNT)
+		f |= ADDON_F_SLOW;
+	m->flags |= f;
+	return f;
+}
+
+// meter_word is what a reply's a[2] says of m.
+static uint32_t meter_word(const struct addon_meter *m)
+{
+	return m->flags | m->last_us << ADDON_LAST_SHIFT;
+}
+
+static const char *fs_probe =
+	"precision mediump float;\n"
+	"void main() { gl_FragColor = vec4(0.25, 0.5, 0.75, 1.0); }\n";
+
+// alive_probe is whether the GPU still draws: a 1x1 picture of a color it is read back as. It makes the
+// context's framebuffer something else, so the caller makes the panel its target again.
+static int alive_probe(void)
+{
+#ifdef TECHO5_GPU_TEST
+	if (getenv("TECHO5_GPU_PROBE_FAIL"))
+		return 0;
+#endif
+	GLuint prog = program(vs_quad, "", fs_probe), tex, fbo;
+	if (!prog)
+		return 0;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, &fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	uint8_t px[4] = { 0 };
+	int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	if (ok) {
+		glViewport(0, 0, 1, 1);
+		glDisable(GL_SCISSOR_TEST);
+		glDisable(GL_BLEND);
+		glUseProgram(prog);
+		glUniform1f(glGetUniformLocation(prog, "flip"), 0);
+		quad();
+		glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+		ok = glGetError() == GL_NO_ERROR && abs(px[0] - 64) <= 2 && abs(px[1] - 128) <= 2 && abs(px[2] - 191) <= 2 && px[3] == 255;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glDeleteFramebuffers(1, &fbo);
+	glDeleteTextures(1, &tex);
+	glDeleteProgram(prog);
+	return ok;
+}
+
+static void sf_unloaded(uint32_t slot);
+
+// addon_unload lets slot's program go: its source and everything built of it. A look in hand that was its
+// is not drawn again, nor is a surface of the frame in hand (see "add-on surfaces"); the others go on.
+static void addon_unload(uint32_t slot)
+{
+	for (int v = 0; v < 4; v++)
+		if (g.fx_prog[slot][v]) {
+			glDeleteProgram(g.fx_prog[slot][v]);
+			g.fx_prog[slot][v] = 0;
+		}
+	free(g.fx_src[slot]);
+	g.fx_src[slot] = NULL;
+	if (g.ad_live && g.ad_slot == slot) {
+		g.ad_live = 0;
+		g.fx_every = 0;
+	}
+	sf_unloaded(slot);
+}
+
+// addon_times are the numbers' times of a look asked for at t0 (a self-drawn look's clock), as they are now: they
+// go on from the request, never far (it is drawn again for ADDON_FOR_MAX ms at most), so one turn round the hour
+// is all they can need.
+static void addon_times(const struct addon_in *in, double t0, float *tm, float *sb, float *sf)
+{
+	float el = (float)((now_ms() - t0) / 1000);
+	el = el < 0 ? 0 : el > 1 ? 1 : el;
+	*tm = in->time + el;
+	if (*tm >= ADDON_AGE_MAX)
+		*tm -= ADDON_AGE_MAX;
+	*sb = in->since_beat + el, *sf = in->since_flash + el;
+	*sb = *sb > ADDON_AGE_MAX ? ADDON_AGE_MAX : *sb;
+	*sf = *sf > ADDON_AGE_MAX ? ADDON_AGE_MAX : *sf;
+}
+
+// addon_timed draws prog, an add-on's program, for the look in g.ad_in over g.ad_x0 to g.ad_y1 (drawn over what is on
+// the panel, and nowhere else), and says in *us how long the draw took. The errno, or 0.
+static int addon_timed(GLuint prog, float tm, float sb, float sf, double *us)
+{
+	addon_bind(prog, tm, sb, sf);
+	// The rectangle in the panel's pixels, for the scissor: GL counts the window's rows from the bottom
+	// where the panel's top is the window's (DRM), and from the top on the framebuffer's page.
+	uint32_t px0 = g.ad_x0, px1 = g.ad_x1, py0 = g.ad_y0, py1 = g.ad_y1;
+	if (g.rotated) {
+		px0 = g.pw - g.ad_y1, px1 = g.pw - g.ad_y0;
+		py0 = g.ad_x0, py1 = g.ad_x1;
+	}
+	px1 = px1 > g.pw ? g.pw : px1;
+	py1 = py1 > g.ph ? g.ph : py1;
+	if (px0 >= px1 || py0 >= py1)
+		return -EINVAL;
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(px0, g.fb >= 0 ? py0 : g.ph - py1, px1 - px0, py1 - py0);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	// The draw alone is timed, not the page flip after it (which waits for the panel's vblank): what was
+	// queued before it is finished first, so that it is not charged to this program.
+	glFinish();
+	double t0 = now_ms();
+	quad();
+	glFinish();
+	TEST_SLOW(tm);
+	*us = (now_ms() - t0) * 1000;
+	glDisable(GL_BLEND);
+	glDisable(GL_SCISSOR_TEST);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// addon_judge takes one draw of slot's program, us microseconds, into its meter, and does what the meter says: a
+// program over a threshold is unloaded, and one over the hard one has the GPU asked whether it still answers. The
+// errno (the panel could not be made the target again), or 0.
+static int addon_judge(uint32_t slot, double us)
+{
+	uint32_t tripped = meter_note(&g.ad_meter[slot], us);
+	if (tripped) {
+		say("add-on program %u unloaded: a draw took %.1f ms, %s", slot, us / 1000,
+		    tripped & ADDON_F_HARD ? "over the hard threshold" : "the soft threshold was reached");
+		addon_unload(slot);
+		if (tripped & ADDON_F_HARD) {
+			if (!alive_probe()) {
+				say("the GPU did not answer after a draw of %.1f ms: ending", us / 1000);
+				_exit(70);
+			}
+			if (panel())
+				return -EIO;
+		}
+	}
+	return 0;
+}
+
+// addon_draw draws the canvas as it is, then the look in hand over its rectangle, and shows it.
+static int addon_draw(void)
+{
+	if (panel())
+		return -EIO;
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
+	GLuint prog = fx_program(g.ad_slot);
+	if (!prog || g.fx_pass[g.ad_slot] != 3)
+		return -EINVAL;
+	float tm, sb, sf;
+	double us;
+	addon_times(&g.ad_in, g.ad_t0, &tm, &sb, &sf);
+	int err = addon_timed(prog, tm, sb, sf, &us);
+	if (err)
+		return err;
+	if ((err = addon_judge(g.ad_slot, us)))
+		return err;
+	return show();
+}
+
+static int addon_again(void)
+{
+	return addon_draw();
+}
+
+static int addon_present(struct req *r, int *fd, struct rep *out)
+{
+	uint32_t flags = r->a[0], slot = r->a[1], reads = r->a[6], every = r->a[4], dur = r->a[5];
+	uint32_t x0 = r->a[2] & 0xffff, y0 = r->a[2] >> 16, x1 = r->a[3] & 0xffff, y1 = r->a[3] >> 16;
+	if (!g.open)
+		return -ENODEV;
+	if (slot >= ADDON_SLOT0 && slot < FX_PROGRAMS && !g.fx_src[slot] && g.ad_meter[slot].flags) {
+		// The program was let go for being slow (see the meter): said so, with what the meter saw.
+		out->a[2] = meter_word(&g.ad_meter[slot]);
+		return -ECANCELED;
+	}
+	if ((flags & ~1u) || slot < ADDON_SLOT0 || slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] != 3)
+		return -EINVAL;
+	if (reads & ~(((1u << ADDON_TEXS) - 1) << ADDON_TEX0))
+		return -EINVAL;
+	for (uint32_t i = ADDON_TEX0; i < ADDON_TEX0 + ADDON_TEXS; i++)
+		if ((reads >> i & 1) && !g.fx_tex[i])
+			return -EINVAL;
+	if (x0 >= x1 || y0 >= y1 || x1 > g.cw || y1 > g.ch || x1 - x0 > ADDON_SIDE_MAX || y1 - y0 > ADDON_SIDE_MAX)
+		return -EINVAL;
+	int err = shm_take(&g.ad_mem, fd, sizeof(struct addon_in));
+	if (err)
+		return err;
+	// A copy, held to what it may be, which is what is drawn whatever the buffer holds next.
+	struct addon_in in;
+	memcpy(&in, g.ad_mem.p, sizeof(in));
+	if (!addon_in_ok(&in))
+		return -EINVAL;
+	if (panel())
+		return -EIO;
+	// A kept canvas is one this helper has: a new helper's texture is empty, whatever echod kept.
+	if (!(flags & 1) || !g.canvas_has)
+		canvas_take();
+	if (every) {
+		every = every < ADDON_EVERY_MIN ? ADDON_EVERY_MIN : every;
+		dur = dur > ADDON_FOR_MAX ? ADDON_FOR_MAX : dur;
+	} else {
+		dur = 0;
+	}
+	g.ad_in = in;
+	g.ad_slot = slot, g.ad_reads = reads;
+	g.ad_x0 = x0, g.ad_y0 = y0, g.ad_x1 = x1, g.ad_y1 = y1;
+	g.ad_t0 = now_ms();
+	g.canvas_shown = 0; // the panel shows more than the canvas: the lift does not draw it again
+	g.fx_t0 = g.ad_t0;
+	g.fx_every = every;
+	g.fx_until = g.ad_t0 + dur;
+	g.ad_live = 1;
+	// The frame is this look's alone: no surfaces, given or in hand, go with it.
+	memset(g.sf_pend, 0, sizeof(g.sf_pend)), memset(g.sf, 0, sizeof(g.sf));
+	g.sf_npend = g.sf_n = g.sf_plain = g.sf_fresh = 0;
+	g.sf_every = 0;
+	out->a[0] = every, out->a[1] = dur;
+	err = addon_draw();
+	if (err)
+		g.fx_every = 0; // refused: it is not drawn again by itself either
+	out->a[2] = meter_word(&g.ad_meter[slot]);
+	return err;
+}
+// ---- end of add-on looks ----
+
+// ---- add-on surfaces ----
+//
+// Small looks of add-ons (rain beside the temperature), up to SURF_MAX at a time, drawn over a frame that is not
+// theirs: OP_FX_SURFACE gives each one, one request each, for the next frame, as OP_FX_ITEMS gives items, and
+// the next OP_FX_PRESENT (its ring and its items first) or OP_PRESENT (the canvas alone) draws them over its
+// picture, then shows it. Each is what OP_FX_ADDON draws, the same class of program (OP_FX_PROGRAM's 3), the same
+// head and tail, the same scissor to its rectangle, no canvas to read; what is new is
+//
+//   - they do not overlap (edges may touch), and cover SURF_PIXELS_MAX pixels together at most, so that the
+//     work of the GPU is bounded by what is asked and not only by how long a draw takes;
+//   - the frame in hand is drawn again by itself for the surfaces that move (every at least ADDON_EVERY_MIN, for at
+//     most ADDON_FOR_MAX after the request, each its own), on the clock of the ring's where there is one: the ring
+//     is never drawn less often for them. A surface whose time is over is no longer drawn by those redraws, and a
+//     frame given no new request has none left after ADDON_FOR_MAX;
+//   - each program is held to the meter as before (its own draws, the soft and the hard threshold), and all the
+//     surfaces of a frame together to a budget, SURF_BUDGET_US of draws. Draws are not left half done, and a
+//     surface that is not drawn cannot keep its last picture (the frame is drawn from the canvas again, and the
+//     GPU holds nothing of it), so what is over the budget is left out of the frame whole, and the record says so:
+//     the surface is SF_SKIPPED, and what is under it shows. They go in an order that is fair: the one left out
+//     the most frames in a row first, then by slot. The first of them is always drawn (so one is never left out
+//     for good), and one is left out when its program's last draw and what the frame's surfaces have used would
+//     pass the budget. The draws are timed one by one (glFinish to glFinish, as the meter does), the frame's own
+//     work before them is finished first and not charged to them. The ring and the items are drawn first, whole,
+//     and never wait for a surface;
+//   - a program let go (the meter, or taken away) takes its surfaces out of the frame, and nothing else: the
+//     others and the ring are drawn on, and a request for a surface of a program let go is refused (ECANCELED,
+//     with the meter's word) while the others of the frame are given as asked.
+//
+// What the frame did with each surface slot is in the reply that drew it (not in the redraws by itself, which
+// have no reply): three records of two words in the reply's text, little-endian, a slot each: the program's meter
+// flags (ADDON_F_*) with the surface's own draw in microseconds above them (the program's last when it was not
+// drawn), then the surface's SF_* state with the redraws by itself that left it out since a request told, above
+// it. A slot not in the frame says SF_NONE.
+
+// sf_clock sets the clock of the frame in hand's surfaces: how often it is drawn again for them, and until when.
+static void sf_clock(void)
+{
+	double now = now_ms(), every = 0, until = 0;
+	for (int i = 0; i < SURF_MAX; i++) {
+		const struct surface *s = &g.sf[i];
+		if (!s->used || s->off || !s->every || now >= s->t0 + s->dur)
+			continue;
+		if (!every || s->every < every)
+			every = s->every;
+		if (s->t0 + s->dur > until)
+			until = s->t0 + s->dur;
+	}
+	g.sf_every = every, g.sf_until = until;
+}
+
+// sf_unloaded takes the surfaces of the frame in hand that are slot's program's out of it.
+static void sf_unloaded(uint32_t slot)
+{
+	for (int i = 0; i < SURF_MAX; i++)
+		if (g.sf[i].used && g.sf[i].prog == slot)
+			g.sf[i].off = 1;
+	sf_clock();
+}
+
+// sf_take makes the surfaces given the frame's own, for a frame asked for now, and drops the last frame's. What was
+// not given is none: a frame with no surface has none.
+static void sf_take(void)
+{
+	double now = now_ms();
+	memset(g.sf, 0, sizeof(g.sf));
+	g.sf_n = 0;
+	for (int i = 0; i < SURF_MAX; i++) {
+		if (!g.sf_pend[i].used) {
+			g.sf_streak[i] = g.sf_skips[i] = 0;
+			continue;
+		}
+		g.sf[i] = g.sf_pend[i];
+		g.sf[i].t0 = now;
+		g.sf_n++;
+	}
+	memset(g.sf_pend, 0, sizeof(g.sf_pend));
+	g.sf_npend = 0;
+	g.sf_fresh = g.sf_n > 0;
+	sf_clock();
+}
+
+// sf_budget_on is whether the frame's surfaces are held to the budget; a test build can have it not (the negative
+// control of the test that shows it holds).
+static int sf_budget_on(void)
+{
+#ifdef TECHO5_GPU_TEST
+	if (getenv("TECHO5_GPU_NOBUDGET"))
+		return 0;
+#endif
+	return 1;
+}
+
+// surfaces_draw draws the surfaces of the frame in hand over the panel as it is, in the fair order, held to the
+// budget. The errno of a draw that failed, or 0: a surface that was left out or has no program is not one.
+static int surfaces_draw(void)
+{
+	int fresh = g.sf_fresh, order[SURF_MAX], n = 0;
+	double now = now_ms();
+	g.sf_fresh = 0;
+	for (int i = 0; i < SURF_MAX; i++)
+		if (g.sf[i].used && (fresh || now < g.sf[i].t0 + g.sf[i].dur))
+			order[n++] = i;
+	g.sf_ndraw = n;
+	if (!n)
+		return 0;
+	// The longest left out first, then the lowest slot: an insertion sort of at most SURF_MAX.
+	for (int a = 1; a < n; a++) {
+		int v = order[a], b = a;
+		while (b > 0 && g.sf_streak[order[b - 1]] < g.sf_streak[v]) {
+			order[b] = order[b - 1];
+			b--;
+		}
+		order[b] = v;
+	}
+	glFinish(); // what the frame has drawn so far is not the first surface's time
+	int budget = sf_budget_on(), drawn = 0;
+	double spent = 0;
+	for (int k = 0; k < n; k++) {
+		int i = order[k];
+		struct surface *s = &g.sf[i];
+		if (s->off || !g.fx_src[s->prog] || g.fx_pass[s->prog] != 3) {
+			s->off = 1, s->state = SF_GONE, g.sf_streak[i] = 0;
+			continue;
+		}
+		// A program's first draw says nothing of it (the driver builds its state then: the meter counts it for
+		// nothing, and so does this): it is not charged, and it is not what the next is guessed from.
+		const struct addon_meter *m = &g.ad_meter[s->prog];
+		int known = m->draws > 0;
+		uint32_t last = m->draws > 1 ? m->last_us : 0;
+		if (drawn && budget && spent + last > SURF_BUDGET_US) {
+			s->state = SF_SKIPPED, s->us = last;
+			g.sf_streak[i]++;
+			if (!fresh && g.sf_skips[i] < 0xffffff)
+				g.sf_skips[i]++;
+			continue;
+		}
+		GLuint prog = fx_program(s->prog);
+		if (!prog) {
+			s->off = 1, s->state = SF_GONE, g.sf_streak[i] = 0;
+			continue;
+		}
+		g.ad_in = s->in, g.ad_reads = s->reads;
+		g.ad_x0 = s->x0, g.ad_y0 = s->y0, g.ad_x1 = s->x1, g.ad_y1 = s->y1;
+		float tm, sb, sf;
+		double us;
+		addon_times(&s->in, s->t0, &tm, &sb, &sf);
+		int err = addon_timed(prog, tm, sb, sf, &us);
+		if (err)
+			return err;
+		drawn++, spent += known ? us : 0;
+		g.sf_streak[i] = 0;
+		s->state = SF_DRAWN;
+		s->us = us >= (1 << 24) - 1 ? (1 << 24) - 1 : (uint32_t)us;
+		if ((err = addon_judge(s->prog, us)))
+			return err;
+	}
+	sf_clock(); // one with no program is no longer a reason to draw the frame again
+	return 0;
+}
+
+// sf_report puts what the frame's surfaces went through in the reply that drew it (see above).
+static void sf_report(struct rep *out)
+{
+	for (int i = 0; i < SURF_MAX; i++) {
+		uint32_t w[2] = { 0, SF_NONE };
+		const struct surface *s = &g.sf[i];
+		if (s->used) {
+			w[0] = (g.ad_meter[s->prog].flags & 0xff) | s->us << ADDON_LAST_SHIFT;
+			w[1] = s->state | g.sf_skips[i] << SURF_SKIP_SHIFT;
+			g.sf_skips[i] = 0;
+		}
+		memcpy(out->text + 8 * i, w, sizeof(w));
+	}
+}
+
+// sf_plain_draw draws the canvas, then the surfaces over it, and shows it: a frame with no program of its own.
+static int sf_plain_draw(void)
+{
+	if (panel())
+		return -EIO;
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
+	int fresh = g.sf_fresh, err = surfaces_draw();
+	if (err)
+		return err;
+	// Drawn again by itself and every surface's time has run out since the last draw: the frame on the panel, with them
+	// in it, stays as it is (a frame over a ring has to be drawn whole, and has none left, but this one has not).
+	if (!fresh && !g.sf_ndraw)
+		return 0;
+	if (!(err = show()))
+		g.fx_flip = now_ms();
+	return err;
+}
+
+// sf_present is OP_PRESENT with surfaces given: the canvas copied (present did), and a frame of it and them.
+static int sf_present(struct rep *out)
+{
+	g.canvas_shown = 0; // the panel shows more than the canvas: the lift does not draw it again
+	g.ad_live = 0;
+	g.sf_plain = 1;
+	sf_take();
+	int err = sf_plain_draw();
+	if (err)
+		g.sf_every = 0; // refused: it is not drawn again by itself either
+	sf_report(out);
+	return err;
+}
+
+// surface_add is OP_FX_SURFACE: one surface for the next frame, held to what a look may be (addon_present) and to what
+// surfaces together may be. What it refuses is told by the errno: ENOSPC more than SURF_MAX, EEXIST a slot given
+// twice, EBUSY a rectangle that overlaps another's, E2BIG more pixels than SURF_PIXELS_MAX in all, ECANCELED a
+// program the meter let go, EINVAL anything else (a slot, a program, a rectangle, textures, numbers).
+static int surface_add(struct req *r, int *fd, struct rep *out)
+{
+	uint32_t req = r->a[0], idx = req & 0xff, slot = r->a[1], reads = r->a[6], every = r->a[4], dur = r->a[5];
+	uint32_t x0 = r->a[2] & 0xffff, y0 = r->a[2] >> 16, x1 = r->a[3] & 0xffff, y1 = r->a[3] >> 16;
+	if (req & ~(0xffu | SURF_REQ_CLEAR))
+		return -EINVAL;
+	if (req & SURF_REQ_CLEAR) {
+		if (req != SURF_REQ_CLEAR)
+			return -EINVAL;
+		memset(g.sf_pend, 0, sizeof(g.sf_pend));
+		g.sf_npend = 0;
+		out->a[0] = SURF_MAX, out->a[1] = SURF_PIXELS_MAX, out->a[2] = SURF_BUDGET_US;
+		return 0;
+	}
+	if (!g.open)
+		return -ENODEV;
+	if (slot >= ADDON_SLOT0 && slot < FX_PROGRAMS && !g.fx_src[slot] && g.ad_meter[slot].flags) {
+		// The program was let go for being slow (see the meter): said so, with what the meter saw.
+		out->a[2] = meter_word(&g.ad_meter[slot]);
+		return -ECANCELED;
+	}
+	if (g.sf_npend >= SURF_MAX)
+		return -ENOSPC;
+	if (idx >= SURF_MAX)
+		return -EINVAL;
+	if (g.sf_pend[idx].used)
+		return -EEXIST;
+	if (slot < ADDON_SLOT0 || slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] != 3)
+		return -EINVAL;
+	if (reads & ~(((1u << ADDON_TEXS) - 1) << ADDON_TEX0))
+		return -EINVAL;
+	for (uint32_t i = ADDON_TEX0; i < ADDON_TEX0 + ADDON_TEXS; i++)
+		if ((reads >> i & 1) && !g.fx_tex[i])
+			return -EINVAL;
+	if (x0 >= x1 || y0 >= y1 || x1 > g.cw || y1 > g.ch || x1 - x0 > ADDON_SIDE_MAX || y1 - y0 > ADDON_SIDE_MAX)
+		return -EINVAL;
+	uint64_t pixels = (uint64_t)(x1 - x0) * (y1 - y0);
+	for (int i = 0; i < SURF_MAX; i++) {
+		const struct surface *o = &g.sf_pend[i];
+		if (!o->used)
+			continue;
+		if (x0 < o->x1 && o->x0 < x1 && y0 < o->y1 && o->y0 < y1)
+			return -EBUSY;
+		pixels += (uint64_t)(o->x1 - o->x0) * (o->y1 - o->y0);
+	}
+	if (pixels > SURF_PIXELS_MAX)
+		return -E2BIG;
+	int err = shm_take(&g.sf_mem[idx], fd, sizeof(struct addon_in));
+	if (err)
+		return err;
+	struct surface s = { .used = 1, .prog = slot, .reads = reads, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+	memcpy(&s.in, g.sf_mem[idx].p, sizeof(s.in)); // a copy, held to what it may be, whatever the buffer holds next
+	if (!addon_in_ok(&s.in))
+		return -EINVAL;
+	s.every = every ? (every < ADDON_EVERY_MIN ? ADDON_EVERY_MIN : every) : 0;
+	s.dur = dur > ADDON_FOR_MAX ? ADDON_FOR_MAX : dur;
+	g.sf_pend[idx] = s;
+	g.sf_npend++;
+	out->a[0] = s.every, out->a[1] = s.dur, out->a[2] = meter_word(&g.ad_meter[slot]);
+	return 0;
+}
+// ---- end of add-on surfaces ----
+
+// ---- the check of an add-on's shader: techo5-gpu --check-shader ----
+//
+// echod runs this once for a source before the source goes to the process that draws the screen (echod's
+// gpu/check.go), as a process of its own and as a user that owns nothing, so that what a compiler or a driver
+// does with a source made to hurt them (crash, hang, eat memory) happens here and ends here, with a time limit
+// echod holds it to. It takes no card and no DRM master (the GPU's render node, or none and EGL's own
+// choice), makes no window and shows nothing: it checks the source, builds the program, and draws it
+// into a picture of its own, timed, for the numbers a look is given across what they may be.
+//
+// What it is given, on its standard input, text and then the source's bytes:
+//
+//	techo5-check-shader 1\n
+//	side <w> <h>\n			the picture's size, at most ADDON_SIDE_MAX each
+//	limit <median_us> <max_us> <total_ms>\n	what it is held to (see below)
+//	source <n>\n<n bytes>
+//
+// and what it says, one line on its standard output, tab-separated: a verdict (ok, refused, slow, failed), then
+// key=value fields. typical_us and max_us are the typical (the median of the combinations' times) and the
+// highest of them, each time with the program's own part only (an empty program's time is taken off), idle_us
+// that time taken off, draws how many draws were timed, and last the renderer's name, as GL names it, which the
+// reader compares with the screen's own helper's, whose GPU it is to be. detail is the reason, one short line.
+//
+//	exit 0   ok        the source is within the rules, builds, and its draws are fast enough
+//	exit 2   failed    the request is not one (detail says what): nothing was checked
+//	exit 10  refused   the source is not what an add-on's program may be: detail is the line and the rule, as
+//	                   the loader says it (it is the same function, addon_source_ok)
+//	exit 11  refused   the compiler or the linker would not take it, or its program has what it may not
+//	exit 12  slow      typical_us over the median limit, max_us over the max limit, or the draws took longer
+//	                   than total_ms together (limit= says which)
+//	exit 13  failed    no GL to draw with, or the draws gave a GL error
+//
+// A process that crashes, hangs or is killed says nothing: that is the reader's verdict, from the time limit
+// and the exit status. It ends itself by SIGALRM should nothing end it first.
+//
+// The draws are the grid time x level x phase of CHECK_*, CHECK_RUNS each (the middle one counts, so a single
+// slow draw of a busy machine is not the program's), after CHECK_WARMUP not counted, over a picture of the
+// size asked for, with 0.5 for each param, level for each band, four pictures of noise to read, and the same
+// head, tail, vertex program and blend as the screen's own. The program's text is addon_program's, as the
+// loader makes it, built in each of its four variants (the lift and the color matrix that may come on later).
+
+#define CHECK_WARMUP 2
+#define CHECK_RUNS 3
+#define CHECK_PHASES 5
+#define CHECK_IDLE_RUNS 15
+#define CHECK_TEX_SIDE 256
+#define CHECK_IN_MAX (2 * ADDON_SRC_MAX + 512)	// a source over ADDON_SRC_MAX is the rules' to refuse, not the reading's, up to here
+#define CHECK_US_MAX 1000000	// what limit may say, microseconds
+#define CHECK_TOTAL_MS_MAX 60000
+#define CHECK_ALARM_S 120	// SIGALRM after this long
+enum { CHECK_OK = 0, CHECK_INPUT = 2, CHECK_SOURCE = 10, CHECK_COMPILE = 11, CHECK_SLOW = 12, CHECK_GL = 13 };
+
+static const float check_times[] = { 0, 0.37f, 1.3f, 7.9f, 61, 3599 };
+static const float check_levels[] = { 0, 0.5f, 1 };
+#define CHECK_COMBOS ((int)(sizeof(check_times) / sizeof(check_times[0])) * (int)(sizeof(check_levels) / sizeof(check_levels[0])) * CHECK_PHASES)
+
+// check_plain puts spaces for the bytes that are not printable ASCII, tabs and line ends among them: what is
+// said is one line of tab-separated fields, and a compiler's complaint may hold anything.
+static void check_plain(char *s)
+{
+	for (; *s; s++)
+		if ((unsigned char)*s < 0x20 || (unsigned char)*s >= 0x7f)
+			*s = ' ';
+}
+
+// check_end says the one line and ends the process, the renderer's name last. extra is the fields after the
+// verdict, already tab-separated, and holds nothing a reader could take for a field (check_reason).
+static void __attribute__((noreturn)) check_end(int code, const char *verdict, const char *fmt, ...)
+{
+	char extra[400], gpu[64];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(extra, sizeof(extra), fmt, ap);
+	va_end(ap);
+	snprintf(gpu, sizeof(gpu), "%s", g.gpu);
+	check_plain(gpu);
+	printf("%s%s%s\trenderer=%s\n", verdict, *extra ? "\t" : "", extra, gpu);
+	fflush(stdout);
+	_exit(code); // not exit: nothing of GL's teardown is waited for
+}
+
+// check_reason is a complaint (the compiler's, the checker's) as one short line, for detail=.
+static void check_reason(char *out, size_t room, const char *why)
+{
+	snprintf(out, room, "%.111s", why);
+	size_t n = strlen(out);
+	while (n && (out[n - 1] == '\n' || out[n - 1] == '\r'))
+		out[--n] = 0;
+	check_plain(out);
+}
+
+// check_read reads the request. It ends the process on one that is not.
+static char *check_read(uint32_t *w, uint32_t *h, uint32_t lim[3], size_t *n)
+{
+	static char buf[CHECK_IN_MAX + 1];
+	size_t got = 0;
+	for (;;) {
+		ssize_t r = read(0, buf + got, CHECK_IN_MAX + 1 - got);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			break;
+		got += r;
+		if (got > CHECK_IN_MAX)
+			check_end(CHECK_INPUT, "failed", "detail=the request is over %d bytes", CHECK_IN_MAX);
+	}
+	buf[got] = 0;
+	static const char head[] = "techo5-check-shader 1\n";
+	int at = 0;
+	unsigned a, b, c, d, e;
+	size_t len;
+	if (got < sizeof(head) - 1 || memcmp(buf, head, sizeof(head) - 1))
+		check_end(CHECK_INPUT, "failed", "detail=the request does not begin as one");
+	// The source's own bytes are not scanned (a format's white space takes any that begin it): it is what is
+	// left after the line that says how long it is.
+	if (sscanf(buf + sizeof(head) - 1, "side %u %u\nlimit %u %u %u\nsource %zu%n", &a, &b, &c, &d, &e, &len, &at) != 6 || at <= 0 ||
+	    buf[sizeof(head) - 1 + at] != '\n')
+		check_end(CHECK_INPUT, "failed", "detail=the request's header is not one");
+	size_t body = sizeof(head) - 1 + at + 1;
+	if (body > got || got - body != len)
+		check_end(CHECK_INPUT, "failed", "detail=the source is not as long as the request says");
+	if (a < 1 || a > ADDON_SIDE_MAX || b < 1 || b > ADDON_SIDE_MAX || c < 1 || c > CHECK_US_MAX || d < 1 || d > CHECK_US_MAX ||
+	    e < 1 || e > CHECK_TOTAL_MS_MAX)
+		check_end(CHECK_INPUT, "failed", "detail=a size or a limit is out of range");
+	*w = a, *h = b, lim[0] = c, lim[1] = d, lim[2] = e, *n = len;
+	return buf + body; // NUL after it: buf[got] is 0
+}
+
+// check_gl makes a GL ES 2 context to draw in with no window: on a render node of the GPU's when there is one
+// (it cannot hold the panel), else on what EGL itself chooses with no window system.
+static int check_gl(void)
+{
+	PFNEGLGETPLATFORMDISPLAYEXTPROC get = (void *)eglGetProcAddress("eglGetPlatformDisplayEXT");
+	if (!get)
+		return -ENODEV;
+	for (int i = 128; i < 136 && g.dpy == EGL_NO_DISPLAY; i++) {
+		char path[32];
+		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+		int fd = open(path, O_RDWR | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		struct gbm_device *gbm = gbm_create_device(fd);
+		EGLDisplay d = gbm ? get(EGL_PLATFORM_GBM_KHR, gbm, NULL) : EGL_NO_DISPLAY;
+		if (d != EGL_NO_DISPLAY && eglInitialize(d, NULL, NULL)) {
+			g.dpy = d, g.gbm = gbm;
+			break;
+		}
+		if (gbm)
+			gbm_device_destroy(gbm);
+		close(fd);
+	}
+	if (g.dpy == EGL_NO_DISPLAY) {
+		EGLDisplay d = get(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+		if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL))
+			return -ENODEV;
+		g.dpy = d;
+	}
+	eglBindAPI(EGL_OPENGL_ES_API);
+	EGLint attrs[] = { EGL_SURFACE_TYPE, 0, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+			   EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE };
+	EGLint n = 0;
+	if (!eglChooseConfig(g.dpy, attrs, &g.cfg, 1, &n) || n < 1)
+		return -ENODEV;
+	EGLint cattrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+	g.ctx = eglCreateContext(g.dpy, g.cfg, EGL_NO_CONTEXT, cattrs);
+	if (g.ctx == EGL_NO_CONTEXT || !eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx))
+		return -ENODEV;
+	const char *name = (const char *)glGetString(GL_RENDERER);
+	snprintf(g.gpu, sizeof(g.gpu), "%s", name ? name : "");
+	return 0;
+}
+
+static int check_cmp(const void *a, const void *b)
+{
+	double x = *(const double *)a, y = *(const double *)b;
+	return x < y ? -1 : x > y;
+}
+
+// check_draw draws program prog once, over the whole picture, with the numbers in g.ad_in, and returns how long
+// it took in microseconds; the same as the screen's draw (addon_draw) but for what is the panel's.
+static double check_draw(GLuint prog, int slowable)
+{
+	addon_bind(prog, g.ad_in.time, g.ad_in.since_beat, g.ad_in.since_flash);
+	glFinish();
+	double t0 = now_ms();
+	quad();
+	glFinish();
+	if (slowable)
+		TEST_SLOW(g.ad_in.time);
+	return (now_ms() - t0) * 1000;
+}
+
+static int check_shader(void)
+{
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
+	/* If memory runs short while a shader is compiled, this process is the one the kernel takes: it
+	 * can be run again, the screen's helper and the daemon cannot (raising it needs no privilege). */
+	int oom = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+	if (oom >= 0) {
+		ssize_t ignored = write(oom, "1000", 4);
+		(void)ignored;
+		close(oom);
+	}
+	alarm(CHECK_ALARM_S);
+	uint32_t w, h, lim[3];
+	size_t n;
+	const char *body = check_read(&w, &h, lim, &n);
+	char why[112];
+	why[0] = 0;
+	if (!addon_source_ok(body, n, why, sizeof(why))) {
+		char d[112];
+		check_reason(d, sizeof(d), why);
+		check_end(CHECK_SOURCE, "refused", "detail=%s", d);
+	}
+	if (check_gl())
+		check_end(CHECK_GL, "failed", "detail=no GL ES 2 context to draw with");
+	GLuint prog = 0, idle = 0;
+	for (int v = 0; v < 4; v++) {
+		gl_log[0] = 0;
+		GLuint p = addon_program(body, v);
+		if (!p) {
+			char d[112];
+			check_reason(d, sizeof(d), gl_log[0] ? gl_log : "the program was not taken");
+			check_end(CHECK_COMPILE, "refused", "detail=%s", d);
+		}
+		if (v)
+			glDeleteProgram(p);
+		else
+			prog = p;
+	}
+	idle = addon_program("vec4 shade(vec2 p) { return vec4(0.0); }\n", 0);
+	if (!idle)
+		check_end(CHECK_GL, "failed", "detail=the program that is the time of nothing was not taken");
+
+	// The picture it draws in, and the pictures it reads.
+	GLuint tex, fbo;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, &fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+		check_end(CHECK_GL, "failed", "detail=no picture to draw in");
+	static uint8_t noise[CHECK_TEX_SIDE * CHECK_TEX_SIDE * 4];
+	uint32_t x = 2463534242u;
+	for (size_t i = 0; i < sizeof(noise); i++) {
+		x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+		noise[i] = x >> 11;
+	}
+	for (uint32_t i = 0; i < ADDON_TEXS; i++) {
+		g.fx_tex[ADDON_TEX0 + i] = texture();
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, CHECK_TEX_SIDE, CHECK_TEX_SIDE, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise);
+	}
+	g.ad_reads = ((1u << ADDON_TEXS) - 1) << ADDON_TEX0;
+	g.pw = w, g.ph = h, g.rotated = 0, g.gain = 1;
+	g.ad_x0 = 0, g.ad_y0 = 0, g.ad_x1 = w, g.ad_y1 = h;
+	glViewport(0, 0, w, h);
+	glClearColor(0, 0, 0, 0);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(0, 0, w, h);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+	double begin = now_ms();
+	uint32_t draws = 0;
+	int over_total = 0;
+#define TOTAL_OVER() (now_ms() - begin > lim[2])
+	// What nothing costs: the program that returns 0, over the same picture.
+	struct addon_in *in = &g.ad_in;
+	memset(in, 0, sizeof(*in));
+	in->fade = 1, in->since_beat = 1, in->since_flash = 1, in->level = 0.5f;
+	for (int i = 0; i < ADDON_PARAMS; i++)
+		in->prm[i] = 0.5f;
+	for (int i = 0; i < CHECK_WARMUP; i++)
+		check_draw(idle, 0);
+	double idles[CHECK_IDLE_RUNS];
+	for (int i = 0; i < CHECK_IDLE_RUNS; i++)
+		idles[i] = check_draw(idle, 0), draws++;
+	qsort(idles, CHECK_IDLE_RUNS, sizeof(idles[0]), check_cmp);
+	double idle_us = idles[CHECK_IDLE_RUNS / 2];
+	// The program: warmed up on the first point of the grid, then every point, the middle of CHECK_RUNS each.
+	in->time = check_times[0];
+	for (int i = 0; i < CHECK_WARMUP; i++)
+		check_draw(prog, 0);
+	double combo[CHECK_COMBOS];
+	int k = 0;
+	for (size_t ti = 0; ti < sizeof(check_times) / sizeof(check_times[0]) && !over_total; ti++)
+		for (size_t li = 0; li < sizeof(check_levels) / sizeof(check_levels[0]) && !over_total; li++)
+			for (int ph = 0; ph < CHECK_PHASES && !over_total; ph++) {
+				in->time = check_times[ti], in->level = check_levels[li], in->phase = ph;
+				for (int b = 0; b < ADDON_BANDS; b++)
+					in->bands[b] = check_levels[li];
+				double run[CHECK_RUNS];
+				for (int r = 0; r < CHECK_RUNS; r++)
+					run[r] = check_draw(prog, 1), draws++;
+				qsort(run, CHECK_RUNS, sizeof(run[0]), check_cmp);
+				double us = run[CHECK_RUNS / 2] - idle_us;
+				combo[k++] = us < 0 ? 0 : us;
+				over_total = TOTAL_OVER();
+			}
+	if (glGetError() != GL_NO_ERROR)
+		check_end(CHECK_GL, "failed", "detail=GL gave an error while it was drawn");
+	qsort(combo, k, sizeof(combo[0]), check_cmp);
+	uint32_t typical = k ? (uint32_t)combo[k / 2] : 0, max = k ? (uint32_t)combo[k - 1] : 0;
+	char nums[160];
+	snprintf(nums, sizeof(nums), "typical_us=%u\tmax_us=%u\tidle_us=%u\tdraws=%u", typical, max, (uint32_t)idle_us, draws);
+	if (over_total)
+		check_end(CHECK_SLOW, "slow", "%s\tlimit=total\tdetail=the draws took over %u ms together", nums, lim[2]);
+	if (typical > lim[0])
+		check_end(CHECK_SLOW, "slow", "%s\tlimit=median\tdetail=a typical draw takes %u us, over %u", nums, typical, lim[0]);
+	if (max > lim[1])
+		check_end(CHECK_SLOW, "slow", "%s\tlimit=max\tdetail=the slowest point takes %u us, over %u", nums, max, lim[1]);
+	check_end(CHECK_OK, "ok", "%s", nums);
+	return CHECK_OK;
 }
 
 // fx_draw_with draws prog over the viewport as it is set, with the textures in reads, the canvas and
@@ -1556,6 +3464,12 @@ static int fx_draw(void)
 		if (err)
 			return err;
 	}
+	// The surfaces go over all of it, the ring first and whole (see "add-on surfaces").
+	if (g.sf_n) {
+		int e = surfaces_draw();
+		if (e)
+			return e;
+	}
 	int err = show();
 	if (!err) {
 		g.fx_flip = now_ms();
@@ -1621,7 +3535,7 @@ static int fx_pass_draw(struct req *r, int *fd)
 	return fx_pass_again(&ps);
 }
 
-static int fx_present(struct req *r, int *fd)
+static int fx_present(struct req *r, int *fd, struct rep *out)
 {
 	uint32_t flags = r->a[0], slot = r->a[1], n = r->a[2], reads = r->a[3];
 	if (!g.open)
@@ -1642,6 +3556,9 @@ static int fx_present(struct req *r, int *fd)
 	if (n)
 		memcpy(g.fx_p, g.fx_params.p, (size_t)n * 4 * sizeof(float));
 	g.fx_slot = slot, g.fx_n = n, g.fx_reads = reads;
+	g.ad_live = 0; // the frame in hand is a frame's, not an add-on's look
+	g.sf_plain = 0;
+	sf_take(); // the surfaces given for it (none: none)
 	g.canvas_shown = 0; // the panel shows more than the canvas: the lift does not draw it again
 	// The frame's passes, for drawing it again; a frame that moves by itself starts its clock here.
 	g.fx_npasses = g.fx_nasked <= FX_PASSES ? g.fx_nasked : 0;
@@ -1656,13 +3573,16 @@ static int fx_present(struct req *r, int *fd)
 	g.fx_every = moves ? r->a[4] : 0;
 	g.fx_until = g.fx_t0 + r->a[5];
 	fxs_tag(r->a[6]);
-	if (g.fb >= 0 && (flags & 2)) {
+	// A frame with surfaces is answered once drawn, the reply saying how they went.
+	if (g.fb >= 0 && (flags & 2) && !g.sf_n) {
 		later = fx_draw;
 		return 0;
 	}
 	err = fx_draw();
 	if (err)
-		g.fx_every = 0; // refused: it is not drawn again by itself either
+		g.fx_every = g.sf_every = 0; // refused: it is not drawn again by itself either
+	if (g.sf_n)
+		sf_report(out);
 	return err;
 }
 
@@ -1672,6 +3592,10 @@ static int fx_again(void)
 {
 	if (fx_current())
 		return -EIO;
+	if (g.ad_live)
+		return addon_again();
+	if (g.sf_plain)
+		return sf_plain_draw();
 	for (int i = 0; i < g.fx_npasses; i++) {
 		int err = fx_pass_again(&g.fx_passes[i]);
 		if (err)
@@ -1692,15 +3616,20 @@ static double panel_period(void)
 // as long as it takes, nothing moving.
 static int fx_wait(void)
 {
-	if (!g.fx_every)
+	if (!g.fx_every && !g.sf_every)
 		return -1;
-	double t = now_ms();
-	if (t >= g.fx_until) {
+	double t = now_ms(), every = 0;
+	// The ring's clock (or the frame's own) first, whatever the surfaces would have: they never slow it. Theirs
+	// takes over where it ends.
+	if (g.fx_every && t >= g.fx_until)
 		g.fx_every = 0;
+	if (g.sf_every && t >= g.sf_until)
+		g.sf_every = 0;
+	every = g.fx_every ? g.fx_every : g.sf_every;
+	if (!every)
 		return -1;
-	}
 	// Against the last flip, not a grid of its own (fxwait.h): the panel's flip is the clock.
-	return (int)(fx_gap_ms(t, g.fx_flip, g.fx_every, panel_period()) + 0.999);
+	return (int)(fx_gap_ms(t, g.fx_flip, every, panel_period()) + 0.999);
 }
 
 // ---- the framebuffer's panel ----
@@ -2323,6 +4252,8 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "--reset-color"))
 		return reset_color();
+	if (argc > 1 && !strcmp(argv[1], "--check-shader"))
+		return check_shader();
 	int sock = 3;
 	debug = getenv("TECHO5_GPU_DEBUG") != NULL;
 	// On kbase (the MT8163 boards), a context the driver ended would otherwise leave this presenting
@@ -2341,19 +4272,19 @@ int main(int argc, char **argv)
 			struct pollfd pf = { sock, POLLIN, 0 };
 			int ready = poll(&pf, 1, wait);
 			if (ready == 0) {
-				if (!g.fx_every) {
+				if (!g.fx_every && !g.sf_every) {
 					fxs_flush();
 					continue;
 				}
 				// Stopped by a failure, which the next request is told of.
 				fxs.again = 1;
 				if (err || deferred || (deferred = fx_again()))
-					g.fx_every = 0;
+					g.fx_every = g.sf_every = 0;
 				fxs.again = 0;
 				continue;
 			}
 		}
-		g.fx_every = 0; // any request ends it
+		g.fx_every = g.sf_every = 0; // any request ends it
 		int got = receive(sock, &r, fds);
 		if (got <= 0)
 			break;
@@ -2362,7 +4293,7 @@ int main(int argc, char **argv)
 		if (err)
 			out.status = err;
 		else if (deferred && (r.op == OP_SYNC || r.op == OP_PRESENT || r.op == OP_PRESENT_FRAME ||
-					r.op == OP_FX_PRESENT))
+					r.op == OP_FX_PRESENT || r.op == OP_FX_ADDON))
 			// The frame presented early did not reach the panel: said to the screen's own next
 			// request (a sync or the next frame), with nothing of it done. Any other request (the
 			// lift, the color) goes on as asked, and the failure waits for the screen.
@@ -2402,13 +4333,19 @@ int main(int argc, char **argv)
 				out.status = fx_set_texture(&r, &fds[0]);
 				break;
 			case OP_FX_PRESENT:
-				out.status = fx_present(&r, &fds[0]);
+				out.status = fx_present(&r, &fds[0], &out);
 				break;
 			case OP_FX_PASS:
 				out.status = fx_pass_draw(&r, &fds[0]);
 				break;
 			case OP_FX_ITEMS:
 				out.status = fx_items_take(&r, fds);
+				break;
+			case OP_FX_ADDON:
+				out.status = addon_present(&r, &fds[0], &out);
+				break;
+			case OP_FX_SURFACE:
+				out.status = surface_add(&r, &fds[0], &out);
 				break;
 			default:
 				out.status = -ENOSYS;
