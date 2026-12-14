@@ -4,6 +4,7 @@ package gpu_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -80,7 +81,7 @@ func TestFxPresentGivesTheHelperWhatItNeedsOnce(t *testing.T) {
 	}
 }
 
-// A kept canvas is said to the helper, so it does not copy it again.
+// A kept canvas is said to the helper, so it does not copy it again, once it has been given it.
 func TestFxPresentSaysTheCanvasIsKept(t *testing.T) {
 	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
 	d, _, err := gpu.OpenDisplay(8, 4, true)
@@ -90,11 +91,73 @@ func TestFxPresentSaysTheCanvasIsKept(t *testing.T) {
 	defer d.Close()
 	o := overlay(0, 1)
 	o.Kept = true
-	if err := d.FxPresent(nil, o); err != nil {
+	for range 2 {
+		if err := d.FxPresent(nil, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := log.Ops("fxpresent")
+	if len(got) != 2 || !strings.Contains(got[0], "kept=false") || !strings.Contains(got[1], "kept=true") {
+		t.Errorf("presents: %q, want the canvas copied to the helper first and kept after", got)
+	}
+}
+
+// A helper that was started again has an empty canvas, whatever the caller kept: its first frame has it
+// copied, the ones after keep it.
+func TestFxPresentCopiesTheCanvasToANewHelper(t *testing.T) {
+	noRetryWait(t)
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := log.Ops("fxpresent"); len(got) != 1 || !strings.Contains(got[0], "kept=true") {
-		t.Errorf("presents: %q", got)
+	defer d.Close()
+	o := overlay(0, 1)
+	o.Kept = true
+	present := func() {
+		t.Helper()
+		if err := d.FxPresent(nil, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	present()
+	present()
+	d.Release(errors.New("test"))
+	if err := d.Open(); err != nil {
+		t.Fatal(err)
+	}
+	present()
+	present()
+	var kept []bool
+	for _, l := range log.Ops("fxpresent") {
+		kept = append(kept, strings.Contains(l, "kept=true"))
+	}
+	if want := []bool{false, true, false, true}; !slices.Equal(kept, want) {
+		t.Errorf("kept: %v, want %v: a new helper's first frame copies the canvas", kept, want)
+	}
+}
+
+// The helper binds the textures a frame program reads by the mask of its present: the slots of the
+// textures the overlay gives, a bit each; none given, none.
+func TestFxPresentSendsTheTexturesTheFrameReads(t *testing.T) {
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	o := overlay(0, 1)
+	o.Textures = append(o.Textures, gpu.FxTexture{Slot: 3, W: 1, H: 1, Pix: make([]byte, 4), Gen: 1})
+	none := overlay(0, 1)
+	none.Textures = nil
+	for _, o := range []*gpu.Overlay{o, none} {
+		if err := d.FxPresent(nil, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := log.Ops("fxpresent")
+	if len(got) != 2 || !strings.Contains(got[0], " reads=9 ") || !strings.Contains(got[1], " reads=0 ") {
+		t.Errorf("presents: %q, want the mask of slots 0 and 3 (9), then none", got)
 	}
 }
 
@@ -153,6 +216,29 @@ func TestFxRefusalKeepsTheHelper(t *testing.T) {
 	}
 }
 
+// The tag the display gives a frame goes to the helper in the request's a[6], which counts the frames by
+// it; no tag is 0, which counts nothing.
+func TestFxPresentGivesTheHelperTheTag(t *testing.T) {
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	o := overlay(0, 1)
+	if err := d.FxPresent(nil, o); err != nil {
+		t.Fatal(err)
+	}
+	o.Tag = 15<<3 | 7
+	if err := d.FxPresent(nil, o); err != nil {
+		t.Fatal(err)
+	}
+	got := log.Ops("fxpresent")
+	if len(got) != 2 || !strings.HasSuffix(got[0], " tag=0") || !strings.HasSuffix(got[1], " tag=127") {
+		t.Errorf("presents: %q, want tag 0 and then 127", got)
+	}
+}
+
 // What the helper would refuse for its size is refused here, before a request is made.
 func TestFxPresentChecksWhatItIsGiven(t *testing.T) {
 	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
@@ -174,5 +260,47 @@ func TestFxPresentChecksWhatItIsGiven(t *testing.T) {
 	}
 	if n := len(log.Ops("fxpresent")); n != 0 {
 		t.Errorf("%d effect presents reached the helper, want none", n)
+	}
+}
+
+// The Jarvis compositor's frame: 31 lines of numbers (the helper takes 32) and the header's strip as the one
+// texture the program reads, drawn again every 8 ms; the strip crosses once while its pixels stay, and the
+// numbers go on in the buffer the helper has.
+func TestFxPresentGivesTheCompositorsFrame(t *testing.T) {
+	log := gputest.Use(t, gputest.Config{Panel: "4x8"})
+	d, _, err := gpu.OpenDisplay(8, 4, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	frame := func(gen uint64, kept bool) *gpu.Overlay {
+		return &gpu.Overlay{
+			Frame:    gpu.FxProgram{Slot: 0, Kind: gpu.FxFrame, Src: "vec3 fx(vec2 c) { return page(c); }"},
+			Params:   make([][4]float32, 31),
+			Textures: []gpu.FxTexture{{Slot: 0, W: 64, H: 8, Pix: make([]byte, 64*8*4), Gen: gen}},
+			Every:    8 * time.Millisecond,
+			For:      1500 * time.Millisecond,
+			Kept:     kept,
+		}
+	}
+	for _, o := range []*gpu.Overlay{frame(1, false), frame(1, true), frame(2, true)} {
+		if err := d.FxPresent(nil, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(log.Ops("fxtexture")); n != 2 {
+		t.Errorf("%d textures given, want the strip and, as its pixels changed, once more", n)
+	}
+	got := log.Ops("fxpresent")
+	if len(got) != 3 {
+		t.Fatalf("presents: %q", got)
+	}
+	for i, l := range got {
+		if !strings.Contains(l, " reads=1 ") || !strings.Contains(l, "n=31") || !strings.Contains(l, "every=8 for=1500") {
+			t.Errorf("present %d: %s", i, l)
+		}
+	}
+	if !strings.Contains(got[0], "kept=false") || !strings.Contains(got[1], "kept=true") || !strings.Contains(got[2], "fd=false") {
+		t.Errorf("presents: %q", got)
 	}
 }

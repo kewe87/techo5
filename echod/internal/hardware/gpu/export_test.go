@@ -39,3 +39,9 @@ const (
 	CheckErrMax = checkErrMax
 	CheckFlag   = checkFlag
 )
+
+// SetStatsForced sets what a -X link flag would, and returns the value to put back.
+func SetStatsForced(v string) (old string) {
+	old, statsForced = statsForced, v
+	return old
+}

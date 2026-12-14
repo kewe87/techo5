@@ -44,6 +44,7 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#include "fxwait.h"
 #if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -90,8 +91,9 @@ enum {
 				// slot, a[2] how many of its parameters (vec4s) are given, a[3] the texture slots
 				// it reads, a bit each; a[4] if not 0, draw the frame again every a[4] ms, its
 				// passes too, for up to a[5] ms or until the next request (an effect that moves by
-				// itself: its programs' `since`); fd: the parameters (floats), passed when the
-				// buffer is new
+				// itself: its programs' `since`); a[6] if not 0, the frames from here are
+				// counted under that tag (see "frame statistics"); fd: the parameters (floats),
+				// passed when the buffer is new
 	OP_FX_PASS = 14,	// draw a pass's program into a texture now, for a present's program to read: a[0]
 				// the program's slot, a[1] the texture's (one OP_FX_TEXTURE made, not among those
 				// read), a[2] how many parameters, a[3] the textures it reads, as OP_FX_PRESENT's;
@@ -639,6 +641,7 @@ static struct {
 	uint32_t fx_vbo_count[FX_ITEMSETS]; // the items each vertex buffer holds now
 	struct shm fx_imem[FX_ITEMSETS];
 	double fx_t0, fx_every, fx_until;
+	double fx_flip; // when the last frame of the effects was shown: what a frame that draws itself waits on
 
 	// camera
 	GLuint p_unpack, p_develop, p_yuyv, p_planar;
@@ -2992,6 +2995,88 @@ static int fx_items_take(struct req *r, int *fds)
 	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
 }
 
+// ---- frame statistics ----
+//
+// OP_FX_PRESENT's a[6], when not 0, names the frames from there on (echod's diagnostics, TECHO5_FXSTATS).
+// The time from one flip to the next is counted for them, in windows of up to a second, or until the tag
+// changes or nothing is drawn any more, and each window is said on stderr. No tag, no counting and no
+// line. The helper says it itself: a request for the numbers would end a frame drawing itself (main),
+// and so change what it measures.
+#define FXS_MAX 256	// gaps a window holds
+#define FXS_LATE 41.7	// ms: a longer gap is a frame under 24 a second
+#define FXS_GAP 500	// ms: a longer gap is a pause, not a slow frame
+#define FXS_SPAN 1000	// ms: how long a window runs
+
+static struct {
+	uint32_t tag;
+	double last;	// when the last frame flipped; 0: none
+	double began;	// when the window did; 0: it is empty
+	double sum;	// the gaps in the window, ms
+	float dt[FXS_MAX];
+	unsigned n, self, req, late, pauses;
+	int again;	// the flip being counted is of a frame drawn again by itself, not asked for
+} fxs;
+
+static int fxs_cmp(const void *a, const void *b)
+{
+	float x = *(const float *)a, y = *(const float *)b;
+	return (x > y) - (x < y);
+}
+
+// fxs_flush says the window, if it has a gap in it, and starts the next.
+static void fxs_flush(void)
+{
+	unsigned n = fxs.n;
+	if (n) {
+		qsort(fxs.dt, n, sizeof(fxs.dt[0]), fxs_cmp);
+		say("frames tag=%u n=%u p50=%.1f p95=%.1f max=%.1f over41=%u self=%u req=%u gap=%u sum=%.0f",
+		    (unsigned)fxs.tag, n, fxs.dt[(n * 50 + 99) / 100 - 1], fxs.dt[(n * 95 + 99) / 100 - 1],
+		    fxs.dt[n - 1], fxs.late, fxs.self, fxs.req, fxs.pauses, fxs.sum);
+	}
+	fxs.n = fxs.self = fxs.req = fxs.late = fxs.pauses = 0;
+	fxs.sum = fxs.began = 0;
+}
+
+// fxs_tag is the tag of the frame asked for now: a new one closes the window of the one before.
+static void fxs_tag(uint32_t tag)
+{
+	if (tag == fxs.tag)
+		return;
+	fxs_flush();
+	fxs.tag = tag;
+	if (!tag)
+		fxs.last = 0;
+}
+
+// fxs_flip counts a frame that has just been shown.
+static void fxs_flip(void)
+{
+	if (!fxs.tag)
+		return;
+	double t = now_ms(), prev = fxs.last;
+	fxs.last = t;
+	if (!prev)
+		return;
+	double dt = t - prev;
+	if (dt > FXS_GAP) {
+		fxs_flush();
+		fxs.pauses = 1, fxs.began = t;
+		return;
+	}
+	if (!fxs.began)
+		fxs.began = prev;
+	fxs.dt[fxs.n++] = (float)dt;
+	fxs.sum += dt;
+	fxs.late += dt > FXS_LATE;
+	if (fxs.again)
+		fxs.self++;
+	else
+		fxs.req++;
+	if (t - fxs.began >= FXS_SPAN || fxs.n == FXS_MAX)
+		fxs_flush();
+}
+// ---- end of frame statistics ----
+
 // fx_draw draws the frame in hand and shows it.
 static int fx_draw(void)
 {
@@ -3009,7 +3094,12 @@ static int fx_draw(void)
 		if (err)
 			return err;
 	}
-	return show();
+	int err = show();
+	if (!err) {
+		g.fx_flip = now_ms();
+		fxs_flip();
+	}
+	return err;
 }
 
 // fx_pass_again draws a pass as it was asked for, its `since` from the frame's start.
@@ -3104,6 +3194,7 @@ static int fx_present(struct req *r, int *fd)
 		g.fx_t0 = now_ms();
 	g.fx_every = moves ? r->a[4] : 0;
 	g.fx_until = g.fx_t0 + r->a[5];
+	fxs_tag(r->a[6]);
 	if (g.fb >= 0 && (flags & 2)) {
 		later = fx_draw;
 		return 0;
@@ -3130,6 +3221,14 @@ static int fx_again(void)
 	return fx_draw();
 }
 
+// panel_period is the panel's frame time in ms: from its mode on DRM, 60 a second on the framebuffer.
+static double panel_period(void)
+{
+	if (g.fb < 0 && g.mode.clock > 0 && g.mode.htotal && g.mode.vtotal)
+		return (double)g.mode.htotal * g.mode.vtotal / g.mode.clock;
+	return 1000.0 / 60;
+}
+
 // fx_wait is how long to wait for a request before the frame in hand is drawn again, in ms; -1: for
 // as long as it takes, nothing moving.
 static int fx_wait(void)
@@ -3141,8 +3240,8 @@ static int fx_wait(void)
 		g.fx_every = 0;
 		return -1;
 	}
-	double next = g.fx_t0 + g.fx_every * (double)(int64_t)((t - g.fx_t0) / g.fx_every + 1);
-	return next > t ? (int)(next - t + 0.999) : 0;
+	// Against the last flip, not a grid of its own (fxwait.h): the panel's flip is the clock.
+	return (int)(fx_gap_ms(t, g.fx_flip, g.fx_every, panel_period()) + 0.999);
 }
 
 // ---- the framebuffer's panel ----
@@ -3779,13 +3878,21 @@ int main(int argc, char **argv)
 	for (;;) {
 		// A frame that moves by itself is drawn again on its clock until a request comes.
 		int wait = fx_wait();
+		if (wait < 0 && fxs.n)
+			wait = FXS_SPAN; // nothing moves any more: the window of its frames is said once it is over
 		if (wait >= 0) {
 			struct pollfd pf = { sock, POLLIN, 0 };
 			int ready = poll(&pf, 1, wait);
 			if (ready == 0) {
+				if (!g.fx_every) {
+					fxs_flush();
+					continue;
+				}
 				// Stopped by a failure, which the next request is told of.
+				fxs.again = 1;
 				if (err || deferred || (deferred = fx_again()))
 					g.fx_every = 0;
+				fxs.again = 0;
 				continue;
 			}
 		}
