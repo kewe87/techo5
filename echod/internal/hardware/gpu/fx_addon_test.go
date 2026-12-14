@@ -338,8 +338,9 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 
 // Nothing in the daemon loads an add-on's source into the helper or into a check of it: until the parts that
 // guard against a slow program (the lock file, the marker for a helper that died, the heat brake, the fall
-// back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests.
-// When a step gives one, this is where it is decided on, in the same change.
+// back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests, but
+// the guard's (feature/shaderguard, which runs the check). When a step gives one, this is where it is decided
+// on, in the same change.
 func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 	root := filepath.Join("..", "..", "..") // echod/
 	self, err := filepath.Abs(".")
@@ -363,7 +364,13 @@ func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		// The guard (feature/shaderguard) is the one place that runs a check: it holds the lock file, the marker, the
+		// rate and the verdicts. Nothing calls the guard yet; the display that does is the step after it.
+		guard := strings.Contains(filepath.ToSlash(path), "/internal/feature/shaderguard/")
 		for _, w := range words {
+			if guard && w == "gpu.CheckShader" {
+				continue
+			}
 			if strings.Contains(string(b), w) {
 				t.Errorf("%s uses %q: an add-on's shader would reach the helper (see this test)", path, w)
 			}
