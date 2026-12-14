@@ -63,11 +63,49 @@ func boxOf(img *image.RGBA, b image.Rectangle, c color.RGBA, d int) image.Rectan
 	return out
 }
 
-// darkened is c under the chip's badge: the day's ground over it at half.
-func darkened(c color.RGBA) color.RGBA {
-	g, a := visuInks(false).Ground, 128.0/255
-	mix := func(c, g uint8) uint8 { return uint8(float64(c)*(1-a) + float64(g)*a) }
-	return color.RGBA{mix(c.R, g.R), mix(c.G, g.G), mix(c.B, g.B), 255}
+// darkened is the badge of a chip of color c by day: c half way to the page's ground, as the page computes it
+// (the badge is drawn solid in that color, so the pixels have exactly it).
+func darkened(c color.RGBA) color.RGBA { return lerp(c, visuInks(false).Ground, 0.5) }
+
+// chipCore is the chip's box without its edges and its slanted corners: the rows between the corners' quarters,
+// the columns a few units in from the sides. The edge's smoothed pixels are every shade between the chip's color
+// and the ground, the badge's color among them; only the badge, which is solid, is in the core.
+func chipCore(r *renderer, b image.Rectangle) image.Rectangle {
+	return image.Rect(b.Min.X+r.s(3), b.Min.Y+b.Dy()/4, b.Max.X-r.s(3), b.Max.Y-b.Dy()/4)
+}
+
+// The chip's colors, worked out: by day the badge's ink reads on the badge (4.5 to 1) for red, orange, yellow and
+// blue, and the badge stands off the chip (2 to 1); by night the brightest ink is as far from the badge as the
+// night red allows (the best there is, the ink on the ground, is 2.2 to 1), the chip is a key by its edge on the
+// ground, and the badge is darker than the chip.
+func TestFixTheChipsColorsReadByDayAndNight(t *testing.T) {
+	useCommand(t)
+	for name, c := range map[string]color.RGBA{"red": {220, 40, 60, 255}, "orange": {240, 170, 40, 255}, "yellow": {240, 225, 60, 255}, "blue": {60, 140, 230, 255}} {
+		day := visuChipInks(c, visuInks(false), false)
+		if got := contrast(day.BadgeInk, day.Badge); got < 4.5 {
+			t.Errorf("%s by day: the badge's ink is %.2f to 1 on the badge", name, got)
+		}
+		if got := contrast(day.Badge, day.Fill); got < 2 {
+			t.Errorf("%s by day: the badge is %.2f to 1 on the chip", name, got)
+		}
+		if got := contrast(day.Ink, day.Fill); got < 3 {
+			t.Errorf("%s by day: the chip's ink is %.2f to 1 on the chip", name, got)
+		}
+		in := visuInks(true)
+		night := visuChipInks(c, in, true)
+		if got := contrast(night.BadgeInk, night.Badge); got < 2.1 {
+			t.Errorf("%s by night: the badge's ink is %.2f to 1 on the badge", name, got)
+		}
+		if got := contrast(night.Ink, night.Fill); got < 1.5 {
+			t.Errorf("%s by night: the chip's ink is %.2f to 1 on the chip", name, got)
+		}
+		if got := contrast(night.Edge, in.Ground); got < 1.15 {
+			t.Errorf("%s by night: the chip's edge is %.2f to 1 on the ground", name, got)
+		}
+		if visuLum(night.Badge) >= visuLum(night.Fill) || visuLum(night.Edge) <= visuLum(night.Fill) {
+			t.Errorf("%s by night: badge %v, fill %v, edge %v", name, night.Badge, night.Fill, night.Edge)
+		}
+	}
 }
 
 // radarBands is a map with a stripe of each of the legend's three colors, light, moderate and heavy, left to right.
@@ -189,7 +227,7 @@ func TestFixTheWarningChipIsTheSameOnBothPages(t *testing.T) {
 	if box.Dy() < wr.visuChipH()-1 || box.Dy() > wr.visuChipH()+1 || box.Dx() < a.Column.Dx()-2 {
 		t.Errorf("the forecast's chip is %v, the chip is %d tall and the column %d wide", box, wr.visuChipH(), a.Column.Dx())
 	}
-	if n := countNear(wimg, box, darkened(c0), 8); n < 80 {
+	if n := countNear(wimg, chipCore(wr, box), darkened(c0), 4); n < 80 {
 		t.Errorf("the forecast's chip has no badge for the two other kinds: %d pixels", n)
 	}
 
@@ -208,7 +246,7 @@ func TestFixTheWarningChipIsTheSameOnBothPages(t *testing.T) {
 			}
 		}
 		// Three chips have no badge; one for the three has the badge for the two others.
-		badge := countNear(img, rects[0], darkened(radarWarnings().Here[0].Color), 8)
+		badge := countNear(img, chipCore(r, rects[0]), darkened(radarWarnings().Here[0].Color), 4)
 		if len(rects) == 1 && badge < 80 || len(rects) == 3 && badge > 20 {
 			t.Errorf("%d%%: %d chips, %d pixels of badge", pct, len(rects), badge)
 		}

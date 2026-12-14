@@ -361,19 +361,23 @@ func (r *renderer) visuChipFace(room int, labels ...string) font.Face {
 }
 
 // visuChipLook is the colors of a chip: its fill, the ink of its words, its edge (the fill's own by day, so none
-// shows) and the ground the badge is laid darker with.
-type visuChipLook struct{ Fill, Ink, Edge, Under color.RGBA }
+// shows), and the badge's fill, darker than the chip in every color, with the ink that reads on that fill.
+type visuChipLook struct{ Fill, Ink, Edge, Badge, BadgeInk color.RGBA }
 
 // visuChipInks is the chip's look for a warning's color c: by day the color and the ink that reads on it, by
 // night the color's night tone, a little darker for the fill and whole for a fine edge, so that the chip is a
-// key on the dark ground, and the brightest ink.
+// key on the dark ground, and the brightest ink. The night's brightest is the night red, so no ink is more than
+// about 2.2 to 1 against anything: that is as much as the night has, and the badge is the ground itself, where
+// the ink has all of it. By day the badge is the chip's color half way to the ground, and its ink is chosen by
+// that, not by the chip: a dark word on a light chip stands on a darkened badge as a light one.
 func visuChipInks(c color.RGBA, in visuInk, night bool) visuChipLook {
 	if !night {
-		return visuChipLook{c, inkOn(c), c, in.Ground}
+		badge := lerp(c, in.Ground, 0.5)
+		return visuChipLook{c, inkOn(c), c, badge, inkOn(badge)}
 	}
 	t := nightTone(c)
 	fill := color.RGBA{uint8(int(t.R) * 7 / 10), uint8(int(t.G) * 7 / 10), 0, 255}
-	return visuChipLook{fill, in.Hot, t, in.Ground}
+	return visuChipLook{fill, in.Hot, t, in.Ground, in.Hot}
 }
 
 // visuChip draws a warning's chip in b: the key's shape in fill, the label at its left in face f, and, where
@@ -398,8 +402,8 @@ func (r *renderer) visuChip(b image.Rectangle, f font.Face, label string, more i
 	bw, bh := r.width(f, t)+r.s(14), b.Dy()-r.s(12)
 	x1 := b.Max.X - r.s(6) - b.Dy()/8
 	badge := image.Rect(x1-bw, b.Min.Y+(b.Dy()-bh)/2, x1, b.Min.Y+(b.Dy()+bh)/2)
-	r.visuFill(badge, look.Under, 0.5)
-	r.text(f, t, badge.Min.X+(bw-r.width(f, t))/2, base, ink)
+	r.visuFill(badge, look.Badge, 1)
+	r.text(f, t, badge.Min.X+(bw-r.width(f, t))/2, base, look.BadgeInk)
 }
 
 // visuFill lays c over b with the opacity a.
