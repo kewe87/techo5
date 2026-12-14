@@ -25,8 +25,9 @@ import (
 // program compiles or how long it takes on the chip: a later step measures that on the device.
 //
 // What a program is given, and nothing else (TurnShaderUniforms; a program declares none of them):
-// size, time, level, bands0, bands1, phase, prm0, prm1 and the pictures t0 to t3. It defines one
-// function, vec4 shade(vec2 p), which returns the colour of the pixel p as premultiplied RGBA.
+// size, time, level, phase, sinceBeat, sinceFlash, bands (18 numbers), prm0 to prm3 and the pictures t0 to
+// t3. It defines one function, vec4 shade(vec2 p), which returns the colour of the pixel p as premultiplied
+// RGBA.
 //
 // Names kept for a later level, so that a program written now never collides with them: dock and fade
 // (TurnShaderReserved). They are the numbers a docking turn look needs, 0 to 1, which the device will
@@ -62,9 +63,17 @@ const (
 	// as a turn frame is (four bytes a pixel): the chip keeps a copy beside the frames' own.
 	MaxShaderTextureBudget = 6 << 20
 	// MaxTurnShaderParams is how many numbers a phase gives its shader, and MaxTurnShaderParam the most
-	// any may be, either way.
-	MaxTurnShaderParams = 8
+	// any may be, either way. Sixteen, in four vec4s, is what the built-in Jarvis ring takes that is
+	// neither a time nor the voice: ten numbers (brightness, sweep, breath, voice gain, think, ear, mouth,
+	// strength, spin, the fixed scale's on/off) and two colours of three.
+	MaxTurnShaderParams = 16
 	MaxTurnShaderParam  = 1000
+	// TurnShaderBands is how many bands of the voice a shader is given, 0 to 1 each: the ring's 18 ticks,
+	// each as high as its band, is what wants them.
+	TurnShaderBands = 18
+	// TurnShaderAgeMax is where the seconds of time, sinceBeat and sinceFlash stop: time begins again at
+	// it, the two ages stay.
+	TurnShaderAgeMax = 3600
 )
 
 // What a device says it would do with a shader (TurnShaderResult.Draws).
@@ -120,7 +129,8 @@ type TurnShaderState struct {
 }
 
 // TurnShaderRef is a phase's shader: the name of one the add-on put, and the numbers it is given as
-// prm0 and prm1 (up to MaxTurnShaderParams, each within MaxTurnShaderParam either way).
+// prm0 to prm3 (up to MaxTurnShaderParams, four to a vec4 in order, each within MaxTurnShaderParam either
+// way; those not given are 0).
 type TurnShaderRef struct {
 	Name   string    `json:"name"`
 	Params []float64 `json:"params,omitempty"`
@@ -137,11 +147,14 @@ var TurnShaderUniforms = []ShaderUniform{
 	{"size", "vec2", "the size of the square in pixels"},
 	{"time", "float", "seconds since the phase began, modulo 3600"},
 	{"level", "float", "how loud the voice is, 0 to 1, as the loud frames follow it"},
-	{"bands0", "vec4", "the first four of eight bands of the voice, 0 to 1"},
-	{"bands1", "vec4", "the last four"},
+	{"bands", "float[18]", "eighteen bands of the voice, 0 to 1, low to high; index them with a loop's variable"},
 	{"phase", "float", "0 listening, 1 thinking, 2 replying, 3 done, 4 failed"},
+	{"sinceBeat", "float", "seconds since the look's beat, the moment a turn has heard enough and goes on to think; 3600 when there has been none lately"},
+	{"sinceFlash", "float", "seconds since its flash, the moment an answer is said and the turn ends; 3600 likewise"},
 	{"prm0", "vec4", "the phase's first four params"},
-	{"prm1", "vec4", "the last four"},
+	{"prm1", "vec4", "params 5 to 8"},
+	{"prm2", "vec4", "params 9 to 12"},
+	{"prm3", "vec4", "params 13 to 16"},
 	{"t0", "sampler2D", "the first named picture, premultiplied RGBA; t1, t2 and t3 are the next ones"},
 }
 

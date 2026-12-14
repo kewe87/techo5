@@ -269,9 +269,9 @@ func TestTurnPackNamesShaders(t *testing.T) {
 	if err := c.SetTurnPack(ctx(t), pack); err != nil {
 		t.Fatal(err)
 	}
-	pack.Phases[addonapi.TurnListening] = addonapi.TurnPhase{Frames: []string{"a"}, FPS: 8, Shader: &addonapi.TurnShaderRef{Name: "ring", Params: make([]float64, 9)}}
+	pack.Phases[addonapi.TurnListening] = addonapi.TurnPhase{Frames: []string{"a"}, FPS: 8, Shader: &addonapi.TurnShaderRef{Name: "ring", Params: make([]float64, addonapi.MaxTurnShaderParams+1)}}
 	if err := c.Call(ctx(t), addonapi.OpTurnPack, pack, nil); code(err) != addonapi.CodeBadRequest {
-		t.Errorf("a phase with nine params: %v", err)
+		t.Errorf("a phase with seventeen params: %v", err)
 	}
 	if got, ok := r.s.TurnPack("meals"); !ok || got.Pack.Phases[addonapi.TurnListening].Shader == nil || len(got.Pack.Phases[addonapi.TurnListening].Shader.Params) != 0 {
 		t.Errorf("a refused pack left the last one in place: %v %+v", ok, got.Pack)

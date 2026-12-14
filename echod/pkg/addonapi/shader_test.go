@@ -16,12 +16,6 @@ const int TICKS = 16;
 
 float c01(float x) { return clamp(x, 0.0, 1.0); }
 
-float band(int k) {
-  vec4 v = k < 4 ? bands0 : bands1;
-  int m = k - 4 * (k / 4);
-  return m == 0 ? v.x : (m == 1 ? v.y : (m == 2 ? v.z : v.w));
-}
-
 vec4 shade(vec2 p) {
   vec2 d = p - 0.5 * size;
   float R = 0.5 * min(size.x, size.y) / 1.24;
@@ -35,7 +29,7 @@ vec4 shade(vec2 p) {
   float ticks = 0.0;
   for (int i = 0; i < TICKS; i++) {
     float u = (float(i) + 0.5) / float(TICKS);
-    float top = 0.885 + 0.085 * band(i / 2);
+    float top = 0.885 + 0.085 * bands[i];
     float cov = c01(0.5 - (0.885 - rr) / px) * c01(0.5 - (rr - top) / px);
     ticks += cov * c01(1.0 - abs(a - u) * float(TICKS));
   }
@@ -84,7 +78,7 @@ func TestRingShadeIsTaken(t *testing.T) {
 	if c.Total <= 0 || c.Total > MaxShaderCost {
 		t.Errorf("the ring's cost %d, want 1 to %d", c.Total, MaxShaderCost)
 	}
-	if c.Samplers != 1 || c.Functions != 3 || c.Loops != 16 {
+	if c.Samplers != 1 || c.Functions != 2 || c.Loops != 16 {
 		t.Errorf("the ring reads %d pictures, defines %d functions, loops weigh %d", c.Samplers, c.Functions, c.Loops)
 	}
 	if len(ringShade) > MaxShaderSource {
@@ -423,10 +417,11 @@ func TestTurnPackShaders(t *testing.T) {
 	ok(&TurnShaderRef{Name: "ring"})
 	ok(&TurnShaderRef{Name: "ring", Params: []float64{0.15, 0.9}})
 	ok(&TurnShaderRef{Name: "ring", Params: []float64{1, 2, 3, 4, 5, 6, 7, 8}})
+	ok(&TurnShaderRef{Name: "ring", Params: make([]float64, MaxTurnShaderParams)})
 	ok(&TurnShaderRef{Name: "ring", Params: []float64{-1000, 1000}})
 	refused(&TurnShaderRef{Name: "glow"}, "which the add-on has not put (turn.shader)")
 	refused(&TurnShaderRef{Name: "Ring"}, "not a shader's name")
-	refused(&TurnShaderRef{Name: "ring", Params: make([]float64, 9)}, "at most 8 params")
+	refused(&TurnShaderRef{Name: "ring", Params: make([]float64, MaxTurnShaderParams+1)}, "at most 16 params")
 	refused(&TurnShaderRef{Name: "ring", Params: []float64{1000.5}}, "params from -1000 to 1000")
 	refused(&TurnShaderRef{Name: "ring", Params: []float64{math.NaN()}}, "params from -1000 to 1000")
 	refused(&TurnShaderRef{Name: "ring", Params: []float64{math.Inf(1)}}, "params from -1000 to 1000")

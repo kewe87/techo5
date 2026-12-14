@@ -1139,9 +1139,12 @@ Classic until the next `turn.pack`.
 > promised to upstream.
 >
 > **Not drawn on a device yet.** This level is the wire and the checker: a device takes the program,
-> checks it and keeps it, and always answers `"draws": "frames"`. The part of the device that draws a
-> program on the graphics chip follows; until then the phase's frames are what is shown, as the fallback
-> below says. Nothing here has been drawn on a device, and the fake daemon has no GPU either.
+> checks it and keeps it, and always answers `"draws": "frames"`. The graphics helper has learned to draw
+> a program (it holds each one to these rules again, runs it in a square of its own and nowhere else, and
+> is tested against a software renderer), but the daemon does not give it one yet, and will not until the
+> parts that measure a program and guard against a slow one are there; until then the phase's frames are
+> what is shown, as the fallback below says. Nothing here has been drawn on a device, and the fake daemon
+> has no GPU either.
 
 An add-on with `turn.shader` (which needs `turn.style` as well, and `turn1`/`turn3` in its catalog entry's
 `requires`) may give the device a **shader**: a small fragment program in GLSL ES 1.00 that draws a phase
@@ -1190,8 +1193,8 @@ A phase names its shader and the numbers it is given, beside the frames it falls
                 "shader": {"name": "ring", "params": [-0.4, 0.7]}}}
 ```
 
-`params` are up to 8 numbers from -1000 to 1000 (`prm0` and `prm1`). A phase with a shader must have
-`frames` or `loud`; a shader a pack names must have been put.
+`params` are up to 16 numbers from -1000 to 1000 (`prm0` to `prm3`, four each in order; those not given
+are 0). A phase with a shader must have `frames` or `loud`; a shader a pack names must have been put.
 
 #### What a shader is given
 
@@ -1202,14 +1205,20 @@ A program declares nothing: it uses these names, which the device supplies, and 
 | `size` | `vec2` | the size of the square in pixels |
 | `time` | `float` | seconds since the phase began, modulo 3600 |
 | `level` | `float` | how loud the voice is, 0 to 1, as the `loud` frames follow it |
-| `bands0`, `bands1` | `vec4` | eight bands of the voice, 0 to 1 |
+| `bands` | `float[18]` | eighteen bands of the voice, 0 to 1, low to high; index it with a loop's variable (`bands[i]`) |
 | `phase` | `float` | 0 listening, 1 thinking, 2 replying, 3 done, 4 failed |
-| `prm0`, `prm1` | `vec4` | the phase's `params` |
+| `sinceBeat` | `float` | seconds since the look's beat, the moment a turn has heard enough and goes on to think; 3600 when there has been none lately |
+| `sinceFlash` | `float` | seconds since its flash, the moment an answer is said and the turn ends; 3600 likewise |
+| `prm0` to `prm3` | `vec4` | the phase's `params`, four each |
 | `t0` to `t3` | `sampler2D` | the named pictures, premultiplied RGBA; read only as `texture2D(t0, uv)` |
 | `vec4 shade(vec2 p)` | function of the add-on's | the colour of pixel `p` (x right, y down, the pixel's middle at .5) as **premultiplied** RGBA |
 
 The device draws the answer over the page and clamps it, so a program cannot make anything brighter than
-white or draw outside its square. It never sees the page, the camera, the words or the screen.
+white or draw outside its square. It never sees the page, the camera, the words or the screen. `time`,
+`sinceBeat` and `sinceFlash` go on counting while the device draws the look again between two of its
+requests; the others stay as they were asked for. The bands, `level`, the two ages and `phase` are what the
+`loud` frames and the phase already say, beside which they tell a program nothing, and a program has no way
+to send anything anywhere.
 
 The names `dock` and `fade` are **reserved**: a later level will give a program two more numbers, 0 to 1,
 for a look that docks at the side of the screen as its answer comes up (how far it has docked, and how
