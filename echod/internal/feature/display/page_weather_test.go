@@ -25,7 +25,7 @@ func wxDay(at time.Time, n int, cond string, high, low float64, rain int) hass.D
 	return hass.Day{When: at.AddDate(0, 0, n), Condition: cond, High: high, Low: low, Rain: rain, HasHigh: true, HasLow: true}
 }
 
-// wxDraft is the forecast of Entwurf C: today and the five days after it.
+// wxDraft is the forecast of draft C: today and the five days after it.
 func wxDraft(at time.Time) []hass.Day {
 	return []hass.Day{
 		wxDay(at, 0, "partlycloudy", 8, 2, 0),
@@ -86,8 +86,8 @@ func wxScenes() map[string]scene {
 	night.forecast[0].Condition = "clear-night"
 	night.now = time.Date(2026, 12, 14, 23, 7, 0, 0, time.Local)
 
-	return map[string]scene{"normal": draft, "regen": rain, "gewitter-warnung": storm, "negativ": cold, "fahrenheit": fahrenheit,
-		"fehlend": missing, "nacht": night}
+	return map[string]scene{"normal": draft, "rain": rain, "storm-warning": storm, "negative": cold, "fahrenheit": fahrenheit,
+		"missing": missing, "night": night}
 }
 
 // wxDraw is the frame of a scene as the screen draws it, the ring at rest and all.
@@ -137,7 +137,7 @@ func TestPageWeatherShots(t *testing.T) {
 		wxPNG(t, filepath.Join(dir, name+".png"), img)
 	}
 	_ = config.Set().Screen().TextSize(150)
-	for _, name := range []string{"normal", "gewitter-warnung", "fahrenheit"} {
+	for _, name := range []string{"normal", "storm-warning", "fahrenheit"} {
 		img, _ := wxDraw(t, wxScenes()[name])
 		wxPNG(t, filepath.Join(dir, name+"-150.png"), img)
 	}
@@ -148,9 +148,9 @@ func TestPageWeatherShots(t *testing.T) {
 	img, _ := wxDraw(t, wxScenes()["normal"])
 	wxPNG(t, filepath.Join(dir, "normal-lang-fr.png"), img)
 	setLang("en")
-	img, _ = wxDraw(t, wxScenes()["gewitter-warnung"])
-	wxPNG(t, filepath.Join(dir, "gewitter-warnung-lang-en.png"), img)
+	img, _ = wxDraw(t, wxScenes()["storm-warning"])
+	wxPNG(t, filepath.Join(dir, "storm-warning-lang-en.png"), img)
 	_ = config.Set().Screen().TextSize(150)
-	img, _ = wxDraw(t, wxScenes()["gewitter-warnung"])
-	wxPNG(t, filepath.Join(dir, "gewitter-warnung-lang-en-150.png"), img)
+	img, _ = wxDraw(t, wxScenes()["storm-warning"])
+	wxPNG(t, filepath.Join(dir, "storm-warning-lang-en-150.png"), img)
 }

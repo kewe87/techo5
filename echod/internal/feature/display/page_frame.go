@@ -11,7 +11,7 @@ import (
 	"golang.org/x/image/font"
 )
 
-// The frame the pages of the layout "command" are drawn in (jarvis-pages-design.md, "Aufbau einer Page"):
+// The frame the pages of the layout "command" are drawn in:
 // every area at one place (pageFrame), the colors the skin in force and the night give (pageInks), and
 // the drawing the pages share: the board's corners, the scale, the key with its two slanted corners, the
 // row with its name and value, a text cut to fit. The blocks the column is made of are in page_blocks.go,
@@ -92,7 +92,7 @@ func (r *renderer) pageKeyWidth(h, least int, labels ...string) int {
 }
 
 // pageFootKeyFor is the key at the right end of the wide frame's foot, as tall as the text size lets it be, in
-// the foot's middle: Radar and Forecast, as Entwurf C has them. As wide as the longest of labels needs (the
+// the foot's middle: Radar and Forecast, as draft C has them. As wide as the longest of labels needs (the
 // least is pageFootKeyMin units), growing to the left from the foot's right end, up to half of the foot.
 func (r *renderer) pageFootKeyFor(labels ...string) image.Rectangle {
 	a := pageFrame(r.w, r.h, pageWide, true, r.textSize)

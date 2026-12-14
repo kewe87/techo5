@@ -175,7 +175,7 @@ func buildAnimRig(t *testing.T) *animRig {
 	t.Cleanup(func() { slog.SetDefault(was) })
 
 	rg.r = newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
-	animMusterWeather(rg.r, [6]int{skyRain, skySnow, skyClear, skyCloudy, skyFog, skyStorm})
+	animSampleWeather(rg.r, [6]int{skyRain, skySnow, skyClear, skyCloudy, skyFog, skyStorm})
 	rg.in = animIn{
 		Skin: skin(), Anims: skinAnims(), Slots: rg.r.pageSlotsAt(), Ring: ringFieldFor(show8Wide, show8High),
 		W: show8Wide, H: show8High, Ink: pageInks(false),

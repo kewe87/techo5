@@ -20,7 +20,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
-// The animations of the new Pages: small shaders the GPU draws over a place of a page, over the page's own still.
+// The animations of the new pages: small shaders the GPU draws over a place of a page, over the page's own still.
 // The page keeps drawing its still; an animation that fails (no GPU helper, an old one, the guard says no, the
 // check fails, the helper goes) leaves the still whole, and the reason is logged once. Nothing here is for
 // add-ons: the animations are the built-in ones (pageanim/*.glsl), named by the skin pack's pages part.
@@ -31,7 +31,7 @@ import (
 // itself every 33 ms for 300 ms after it), so the page is not drawn again for them and the canvas not sent.
 
 const (
-	// animPlaces is how many places of a Page run at once.
+	// animPlaces is how many places of a page run at once.
 	animPlaces = 2
 	// animIdleStop is how long without operation or speech until the animations stop softly.
 	animIdleStop = 2 * time.Minute

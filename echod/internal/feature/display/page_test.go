@@ -657,21 +657,21 @@ func TestPageShots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("wetter", pageWeather())
+	write("weather", pageWeather())
 	write("radar", pageRadar())
-	write("kalender-monat", calendarScenes()["calendar-month"])
+	write("calendar-month", calendarScenes()["calendar-month"])
 	for _, pos := range []string{"", "bottom-left", "bottom-right"} {
 		_ = config.Set().Screen().ClockPosition(pos)
 		for _, st := range []string{styleAnalog, styleBig} {
-			write("start-"+st+"-"+cmp.Or(pos, "mitte"), pageHome(st))
+			write("start-"+st+"-"+cmp.Or(pos, "middle"), pageHome(st))
 		}
 	}
 	for _, pos := range []string{"", "bottom-left"} {
 		_ = config.Set().Screen().ClockPosition(pos)
-		write("start-words-"+cmp.Or(pos, "mitte"), pageHome(styleWords))
+		write("start-words-"+cmp.Or(pos, "middle"), pageHome(styleWords))
 	}
 	_ = config.Set().Screen().ClockPosition("")
 	_ = config.Set().Screen().TextSize(150)
-	write("wetter-150", pageWeather())
+	write("weather-150", pageWeather())
 	write("radar-150", pageRadar())
 }

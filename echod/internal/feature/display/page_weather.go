@@ -16,7 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
-// The forecast page in the layout "command" (Entwurf C, jarvis-pages-design.md): today in the column on the
+// The forecast page in the layout "command" (draft C): today in the column on the
 // left (the icon, the reading, the words, the day's high and low, the rain), the next five days as rows on
 // the board, each with a bar for its range of temperature on one scale for all five, and the key for the
 // rain map in the foot. What it says comes from the same places the page of the other layouts has it from
@@ -171,7 +171,7 @@ type pageRowCols struct {
 	Fits         bool // the track is wide enough at this step
 }
 
-// pageRowColsAt lays the columns of rows in in, in the faces of one step. The units are the Entwurf's, so at
+// pageRowColsAt lays the columns of rows in in, in the faces of one step. The units are the draft's, so at
 // 100% and with ordinary numbers every column is where the draft has it.
 func (r *renderer) pageRowColsAt(in image.Rectangle, days []pageDay, pct int) pageRowCols {
 	f := pageRowFaces{r.pageFaceAt(true, 27, pct), r.pageFaceAt(false, 24, pct), r.pageFaceAt(true, 27, pct), r.pageFaceAt(false, 24, pct)}

@@ -10,7 +10,7 @@ import (
 	"golang.org/x/image/font"
 )
 
-// The sample pages (Musterseiten) the animations are tried on: pages of the frame that name the places as the
+// The sample pages the animations are tried on: pages of the frame that name the places as the
 // real pages do (weather.now, weather.day.1 to .5, radar.home, calendar.next) and draw a still in each, in
 // the manner the pages will: a sun, a cloud, a dot, a card. The real pages are made in other branches; their
 // stills decide what the animations lie over, so these are for the tests and the shots, not a promise of them.
@@ -46,9 +46,9 @@ func animStill(state int) func(pg *pageBuilder, at image.Rectangle) {
 	}
 }
 
-// animMusterWeather is the forecast's sample page: the place for now in the column, and the five days in the
+// animSampleWeather is the forecast's sample page: the place for now in the column, and the five days in the
 // board, each with the still of its state.
-func animMusterWeather(r *renderer, states [6]int) *pageBuilder {
+func animSampleWeather(r *renderer, states [6]int) *pageBuilder {
 	pg := newPageBuilder(r, pageWide, true, false)
 	fillCanvas(r.dst, pg.In.Ground)
 	pg.Head("Muster")
@@ -77,8 +77,8 @@ func animMusterWeather(r *renderer, states [6]int) *pageBuilder {
 	return pg
 }
 
-// animMusterRadar is the rain map's sample page: a map's panel and the dot of the home point at its middle.
-func animMusterRadar(r *renderer) (*pageBuilder, image.Rectangle) {
+// animSampleRadar is the rain map's sample page: a map's panel and the dot of the home point at its middle.
+func animSampleRadar(r *renderer) (*pageBuilder, image.Rectangle) {
 	pg := newPageBuilder(r, pageWide, true, false)
 	fillCanvas(r.dst, pg.In.Ground)
 	pg.Head("Muster")
@@ -94,8 +94,8 @@ func animMusterRadar(r *renderer) (*pageBuilder, image.Rectangle) {
 	return pg, at
 }
 
-// animMusterCalendar is the calendar's sample page: a card for the next appointment, a rule at its left edge.
-func animMusterCalendar(r *renderer) (*pageBuilder, image.Rectangle) {
+// animSampleCalendar is the calendar's sample page: a card for the next appointment, a rule at its left edge.
+func animSampleCalendar(r *renderer) (*pageBuilder, image.Rectangle) {
 	pg := newPageBuilder(r, pageWide, true, false)
 	fillCanvas(r.dst, pg.In.Ground)
 	pg.Head("Muster")

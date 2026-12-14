@@ -128,7 +128,7 @@ func TestPageAnimShots(t *testing.T) {
 	rig := newShotRig(t, dir)
 	r := newRenderer(rig.canvas)
 	ink := pageInks(false)
-	names := []string{"klar", "wolkig", "regen", "starkregen", "schnee", "schneeregen", "nebel", "gewitter", "wind"}
+	names := []string{"clear", "cloudy", "rain", "heavy-rain", "snow", "sleet", "fog", "storm", "wind"}
 
 	var worst time.Duration
 	note := func(what string, res []gpu.SurfaceResult) {
@@ -141,11 +141,11 @@ func TestPageAnimShots(t *testing.T) {
 	// The sky: each state in the place for now, six frames 0.9 s apart over the still, the still beside them,
 	// and thirty frames of a GIF.
 	for state := skyClear; state <= skyWind; state++ {
-		pg := animMusterWeather(r, [6]int{state, skyRain, skySnow, skyClear, skyCloudy, skyFog})
+		pg := animSampleWeather(r, [6]int{state, skyRain, skySnow, skyClear, skyCloudy, skyFog})
 		at := slotAt(t, r, "weather.now")
 		still, _ := rig.show()
 		if state == skyClear {
-			rig.save(still, "muster-wetter.png")
+			rig.save(still, "sample-weather.png")
 		}
 		stillCrop := crop(still, at, 12, 3)
 		base := 10 * time.Second
@@ -174,9 +174,9 @@ func TestPageAnimShots(t *testing.T) {
 	// The pulse, over the rain map's home point; the glow, along the calendar's next appointment.
 	for _, c := range []struct {
 		name, anim string
-		muster     func(*renderer) (*pageBuilder, image.Rectangle)
-	}{{"pulse", "pulse", animMusterRadar}, {"glow", "glow", animMusterCalendar}} {
-		pg, at := c.muster(r)
+		sample     func(*renderer) (*pageBuilder, image.Rectangle)
+	}{{"pulse", "pulse", animSampleRadar}, {"glow", "glow", animSampleCalendar}} {
+		pg, at := c.sample(r)
 		still, _ := rig.show()
 		stillCrop := crop(still, at, 12, 3)
 		for k := 0; k < 6; k++ {

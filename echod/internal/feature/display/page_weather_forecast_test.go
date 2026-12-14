@@ -66,7 +66,7 @@ func wxEvery() map[string]scene {
 	for i := 1; i < len(flat.forecast); i++ {
 		flat.forecast[i].High, flat.forecast[i].Low = 5, 5
 	}
-	all["heute-allein"], all["nur-messwert"], all["nichts"], all["gleiche-spanne"], all["ein-grad"] = alone, reading, nothing, same, flat
+	all["today-alone"], all["reading-only"], all["nothing"], all["same-range"], all["one-degree"] = alone, reading, nothing, same, flat
 	return all
 }
 
@@ -274,7 +274,7 @@ func TestPageWeatherRowColumnsDoNotMeet(t *testing.T) {
 			}
 		}
 	}
-	// The draft's columns, at 100% and with ordinary numbers: where Entwurf C has them (in units of 4/3).
+	// The draft's columns, at 100% and with ordinary numbers: where draft C has them (in units of 4/3).
 	wxSetup(t, "de", 0, true)
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
 	in := pageFrame(r.w, r.h, pageWide, true, 0).Inner

@@ -12,7 +12,7 @@ import (
 )
 
 // What a shader of the animations is given, and nothing else: the time, the colors, a number for the state and
-// a start value. No words, no appointments, no places (page-packs-design.md, "Was ein Paket nie darf"). The
+// a start value. No words, no appointments, no places. The
 // numbers are the same four vec4s for each animation:
 //
 //	prm0 = (state, start value, strength, night)

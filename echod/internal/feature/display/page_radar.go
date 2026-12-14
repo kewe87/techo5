@@ -19,7 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
-// The rain map in the layout "command" (jarvis-pages-design.md, "Aufbau einer Page"): in the column the time
+// The rain map in the layout "command": in the column the time
 // of the picture, the legend in the rain map's own colors and the warnings; on the board the whole map,
 // reduced, with home, the towns and the warnings' shapes carried over to the same places; under the board
 // the credit, the note, the loop and the key to the forecast. While the map is not there, or cannot be, the

@@ -14,7 +14,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 )
 
-// The tests of pages-nachbesserung-1.md, Auftrag A, one or more to a point; each is red without its change.
+// The tests of the first round of fixes, one or more to a point; each is red without its change.
 
 // Point 2: at night, in every skin, the words that wait are at least half as bright as the text, and the notes and the
 // warnings are in the brightest, the text's; by day the notes are in the warm, as they were.

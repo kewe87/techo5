@@ -306,7 +306,7 @@ type Display struct {
 	shotPlain bool
 	dev       *screen.Device
 	r         *renderer
-	anim      *animator // the animations over the Page's places (page_anim.go); nil without a screen
+	anim      *animator // the animations over the pages' places (page_anim.go); nil without a screen
 
 	// booting is the splash: from the first frame until Home Assistant is listening and at least
 	// splashMin has passed.

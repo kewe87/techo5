@@ -429,7 +429,7 @@ func TestPageFrameShots(t *testing.T) {
 			if err := png.Encode(&b, img); err != nil {
 				t.Fatal(err)
 			}
-			name := map[pageCol]string{pageWide: "breit", pageNarrow: "schmal"}[col]
+			name := map[pageCol]string{pageWide: "wide", pageNarrow: "narrow"}[col]
 			if pct > 0 {
 				name += fmt.Sprintf("-%d", pct)
 			}

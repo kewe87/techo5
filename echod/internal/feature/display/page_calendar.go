@@ -13,7 +13,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 )
 
-// The calendar page in the layout "command" (jarvis-pages-design.md, "Aufbau einer Page"). The Month and the
+// The calendar page in the layout "command". The Month and the
 // Week have the narrow column and a broad board, the Day and the Coming up the wide column; every view is
 // drawn in the frame of page_frame.go, in its areas and nowhere else, with no foot (the board has the whole
 // height). calendarPage (render_calendar.go) branches here, and the old drawing stays as it was for every
