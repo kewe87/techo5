@@ -70,6 +70,17 @@ func visuFrame(w, h int, col visuCol, foot bool, textPct int) visuAreas {
 	return visuAreas{Head: head, Column: column, Scale: scale, Board: board, Inner: board.Inset(s(15)), Foot: footer, Ring: ring}
 }
 
+// visuFootKey is the key at the right end of the wide frame's foot, a key 150 units wide and as tall as the
+// text size lets it be, in the foot's middle: Radar and Forecast, as Entwurf C has them.
+func visuFootKey(w, h, textPct int) image.Rectangle {
+	a := visuFrame(w, h, visuWide, true, textPct)
+	p := &paint{sNum: w, sDen: drawnFor}
+	k := min(max(textPct, 100), 200)
+	kh := min(p.s(42)*(100+k)/200, a.Foot.Dy())
+	y := a.Foot.Min.Y + (a.Foot.Dy()-kh)/2
+	return image.Rect(a.Foot.Max.X-p.s(150), y, a.Foot.Max.X, y+kh)
+}
+
 // visuInk is the colors a page draws in: the skin in force's five (the ground, the accent, the text, the dim
 // and the rules) and what is made of them, so a skin's page is in the skin's colors and nothing else's. At
 // night each is taken to the night's own tone.
@@ -161,6 +172,94 @@ func (r *renderer) visuFit(f font.Face, s string, width int) string {
 	return clipText(r, f, s, max(width, 0))
 }
 
+// visuSteps are the sizes, in percent of a face's own, that a text takes one after the other before it is
+// cut: smaller first, cut only past the last.
+var visuSteps = []int{100, 92, 85, 78, 70}
+
+// visuFaceKey is a smaller face kept: the fonts it is in, whether bold, its size in units, and its percent.
+type visuFaceKey struct {
+	k     fontKey
+	bold  bool
+	units int
+	pct   int
+}
+
+// sameFace is whether a and b are the one face; faces that cannot be compared are not.
+func sameFace(a, b font.Face) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return a == b
+}
+
+// visuSpecOf is how the renderer made f: bold or not, its size in units (the Show 5's pixels), and whether
+// it is one of the large faces that stop growing at 125%. Not for a face the renderer did not make from its
+// own list: ok is false.
+func (r *renderer) visuSpecOf(f font.Face) (bold bool, units int, capped, ok bool) {
+	fc := r.faces()
+	for _, c := range []struct {
+		f     font.Face
+		bold  bool
+		units int
+		cap   bool
+	}{
+		{r.big, true, 100, true}, {r.title, true, 48, true}, {r.body, false, 42, false}, {r.small, false, 34, false},
+		{r.tiny, false, 26, false}, {r.micro, false, 18, false},
+		{fc.header, true, 36, false}, {fc.label, false, 29, false}, {fc.labelBold, true, 29, false}, {fc.sub, false, 21, false},
+		{fc.value, false, 25, false}, {fc.nav, false, 24, false}, {fc.navBold, true, 24, false}, {fc.button, true, 23, false},
+	} {
+		if c.f != nil && sameFace(c.f, f) {
+			return c.bold, c.units, c.cap, true
+		}
+	}
+	return false, 0, false, false
+}
+
+// visuScaled is f at pct percent of its size, in the font it is in; f itself for 100 and for a face the
+// renderer did not make from its own list (visuSpecOf). Made once and kept.
+func (r *renderer) visuScaled(f font.Face, pct int) font.Face {
+	if pct >= 100 {
+		return f
+	}
+	bold, units, capped, ok := r.visuSpecOf(f)
+	if !ok {
+		return f
+	}
+	k := r.faceKey()
+	if capped && k.size > headlineMost {
+		k.size = headlineMost
+	}
+	key := visuFaceKey{k, bold, units, pct}
+	r.visu.mu.Lock()
+	defer r.visu.mu.Unlock()
+	if g, ok := r.visu.faces[key]; ok {
+		return g
+	}
+	g := k.face(bold, float64(r.s(units))*float64(pct)/100)
+	if g == nil {
+		return f
+	}
+	if r.visu.faces == nil || len(r.visu.faces) >= 48 {
+		r.visu.faces = map[visuFaceKey]font.Face{}
+	}
+	r.visu.faces[key] = g
+	return g
+}
+
+// visuShrink is the first of f and its smaller sizes (visuSteps) that fits says; the smallest if none does,
+// for the text to be cut then.
+func (r *renderer) visuShrink(f font.Face, fits func(font.Face) bool) font.Face {
+	g := f
+	for _, pct := range visuSteps {
+		if g = r.visuScaled(f, pct); fits(g) {
+			return g
+		}
+	}
+	return g
+}
+
 // visuFill lays c over b with the opacity a.
 func (r *renderer) visuFill(b image.Rectangle, c color.RGBA, a float64) {
 	if r.over.record || a <= 0 {
@@ -230,10 +329,11 @@ const (
 )
 
 // visuKey draws a key in b: a rectangle with the top left and the bottom right corner cut slanted, a
-// quarter of its height, its label in the middle. The edge stays inside b, which is also the tap area.
-func (r *renderer) visuKey(b image.Rectangle, label string, state visuKeyState, in visuInk) {
+// quarter of its height, its label in the middle, in a smaller face (down to 70%) where it is too wide for the
+// key and cut only past that. The edge stays inside b, which is also the tap area. It says the label shown.
+func (r *renderer) visuKey(b image.Rectangle, label string, state visuKeyState, in visuInk) (shown string) {
 	if b.Empty() || r.over.record {
-		return
+		return ""
 	}
 	fill, edge, ink, lw := in.Key, in.Accent, in.Hot, r.sk()*1.1
 	switch state {
@@ -244,9 +344,11 @@ func (r *renderer) visuKey(b image.Rectangle, label string, state visuKeyState, 
 	}
 	r.visuPoly(visuKeyShape(b, 0), fill, 1)
 	r.visuPolyEdge(visuKeyShape(b, lw/2), lw, edge)
-	f := r.faces().button
-	text := r.visuFit(f, label, b.Dx()-b.Dy()/2)
+	room := b.Dx() - b.Dy()/2
+	f := r.visuShrink(r.faces().button, func(g font.Face) bool { return r.width(g, label) <= room })
+	text := r.visuFit(f, label, room)
 	r.text(f, text, b.Min.X+(b.Dx()-r.width(f, text))/2, b.Min.Y+(b.Dy()+capHeight(f))/2, ink)
+	return text
 }
 
 // visuKeyShape is the key's six corners in b drawn in by in.
@@ -257,18 +359,33 @@ func visuKeyShape(b image.Rectangle, in float64) []visuPt {
 }
 
 // visuRow writes a name at the left of b and a value at its right, on one line in b's middle: the name in
-// the dim, the value in the text color. The name is cut to what the value leaves, the value to b if it
-// alone is wider (the name is then left out). It says what it wrote.
+// the dim, the value in the text color. Where both do not fit they take a smaller face together, down to
+// 70%; only then the name is cut to what the value leaves, the value to b if it alone is wider (the name is
+// then left out). It says what it wrote.
 func (r *renderer) visuRow(b image.Rectangle, nameFace, valueFace font.Face, name, value string, in visuInk) (shownName, shownValue string) {
+	// Both in a smaller face, down to 70%, before either is cut.
+	gap := r.s(12)
+	nf, vf := nameFace, valueFace
+	for _, pct := range visuSteps {
+		nf, vf = r.visuScaled(nameFace, pct), r.visuScaled(valueFace, pct)
+		need := r.width(vf, value)
+		if name != "" && value != "" {
+			need += gap + r.width(nf, name)
+		}
+		if need <= b.Dx() {
+			break
+		}
+	}
+	nameFace, valueFace = nf, vf
 	base := b.Min.Y + (b.Dy()+capHeight(valueFace))/2
 	shownValue = r.visuFit(valueFace, value, b.Dx())
 	vw := r.width(valueFace, shownValue)
 	r.text(valueFace, shownValue, b.Max.X-vw, base, in.Hot)
 	room := b.Dx() - vw
 	if shownValue != "" {
-		room -= r.s(12)
+		room -= gap
 	}
-	if room > r.width(nameFace, "…") {
+	if shownValue == value && room > r.width(nameFace, "…") {
 		shownName = r.visuFit(nameFace, name, room)
 		r.text(nameFace, shownName, b.Min.X, base, in.Dim)
 	}

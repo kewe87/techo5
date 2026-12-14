@@ -296,7 +296,7 @@ func TestVisuSampleStaysInItsAreas(t *testing.T) {
 				if len(shown) == 0 {
 					t.Errorf("%s: the column shows no block", name)
 				}
-				for _, s := range visuSlotsAt() {
+				for _, s := range r.visuSlotsAt() {
 					if s.At.Empty() || !s.At.In(f.Column) && !s.At.In(f.Board) {
 						t.Errorf("%s: place %s at %v is in no area", name, s.Name, s.At)
 					}
@@ -345,12 +345,14 @@ func TestVisuRowAndClip(t *testing.T) {
 	in := visuInks(false)
 	fillCanvas(img, in.Ground)
 	row := image.Rect(10, 10, 410, 60)
-	name, value := r.visuRow(row, r.small, r.small, "Wochentag mit sehr langem Namen für die Zeile", "12° / 3°", in)
-	if value != "12° / 3°" || name == "" || !strings.HasSuffix(name, "…") || r.width(r.small, name)+r.width(r.small, value) > row.Dx() {
+	// Past the smallest face (70%) the name is cut, and the value stays whole.
+	least := r.visuScaled(r.small, 70)
+	name, value := r.visuRow(row, r.small, r.small, strings.Repeat("Wochentag mit sehr langem Namen ", 4), "12° / 3°", in)
+	if value != "12° / 3°" || name == "" || !strings.HasSuffix(name, "…") || r.width(least, name)+r.width(least, value) > row.Dx() {
 		t.Errorf("name %q, value %q in a row %d wide", name, value, row.Dx())
 	}
 	name, value = r.visuRow(image.Rect(10, 70, 110, 120), r.small, r.small, "Name", "ein sehr langer Wert, der nicht passt", in)
-	if name != "" || value == "" || r.width(r.small, value) > 100 {
+	if name != "" || value == "" || r.width(least, value) > 100 {
 		t.Errorf("a value wider than the row: name %q, value %q", name, value)
 	}
 	if got := r.visuFit(r.small, "kurz", 400); got != "kurz" {

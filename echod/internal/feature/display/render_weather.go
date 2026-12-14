@@ -484,8 +484,12 @@ type forecastDays = []hass.Day
 const radarStep = 600 * time.Millisecond
 
 // weatherButton is the button at the foot of the weather page that turns between the forecast and
-// the rain map.
+// the rain map. In the layout "command" it is the key at the right end of the wide frame's foot
+// (visuFootKey), where Entwurf C has Radar.
 func (r *renderer) weatherButton() image.Rectangle {
+	if commandOn() {
+		return visuFootKey(r.w, r.h, r.textSize)
+	}
 	return image.Rect(r.w-r.margin-r.s(150), r.h-r.s(100), r.w-r.margin, r.h-r.s(52))
 }
 
