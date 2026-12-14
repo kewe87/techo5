@@ -21,6 +21,8 @@
 //     numbers meant to be 0), by the helper itself, and a number over its range is put in range;
 //   - every and for are clamped, a look that moves is drawn again by the helper and stops by itself;
 //   - the lift and the color matrix reach the look as they do an item;
+//   - every source of the corpus is also put to `techo5-gpu --check-shader` (check_client.h), which decides as the
+//     loader does and says the loader's words;
 //   - with --guard <a helper built with -DTECHO5_GPU_TEST>, which makes each add-on draw take as long as
 //     TECHO5_GPU_SLOW says: the meter of a program's draws (see "the meter of an add-on's draws" in techo5-gpu.c):
 //     a fast program is never let go; the soft threshold, 5 slow draws among the last 30, with each side of it
@@ -47,6 +49,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "check_client.h"
 
 enum {
 	OP_HELLO = 1, OP_DISPLAY_OPEN = 2, OP_PRESENT = 3, OP_COLOR = 8, OP_LIFT = 9,
@@ -273,6 +277,8 @@ static int one(const char *name, const char *src, uint32_t slot)
 // its "line N: ...", not the compiler's, whose reasons begin with the source's own numbers)
 static const char *corpus_dir = "shader-corpus";
 
+static const char *helper_path; // the helper under test, for the check process the corpus is also put to
+
 static void corpus(void)
 {
 	DIR *d = opendir(corpus_dir);
@@ -304,13 +310,20 @@ static void corpus(void)
 		}
 		struct rep rep;
 		int st = load(SLOT0 + 3, 3, src, &rep);
+		// The same source put to the check process (--check-shader), whose decision is the loader's: taken or
+		// refused as it is, and refused with the loader's own words.
+		struct check_result cr;
+		check_run(helper_path, NULL, 16, 16, 900000, 900000, 60000, src, got, &cr);
 		free(src);
 		if (ok) {
 			oks++;
 			check(st == 0, "%s is refused: %d %s", n, st, rep.text);
+			check(cr.code == 0 && !strcmp(cr.verdict, "ok"), "%s is not taken by the check: exit %d \"%s\"", n, cr.code, cr.detail);
 		} else {
 			bads++;
 			check(st == NEG(EINVAL) && !strncmp(rep.text, "line ", 5), "%s: %d \"%s\", want EINVAL with the helper's own reason", n, st,
+			      rep.text);
+			check(cr.code == 10 && !strcmp(cr.detail, rep.text), "%s: the check says exit %d \"%s\", the loader \"%s\"", n, cr.code, cr.detail,
 			      rep.text);
 		}
 	}
@@ -1062,6 +1075,7 @@ int main(int argc, char **argv)
 				"       %s <techo5-gpu> --transcript <file>   (what it does with no add-on, written down)\n", argv[0], argv[0]);
 		return 2;
 	}
+	helper_path = pos[0];
 	if (trans) {
 		transcript(pos[0], trans);
 		return failures ? 1 : 0;

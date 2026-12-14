@@ -30,12 +30,15 @@
 #include <gbm.h>
 #include <linux/fb.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -112,7 +115,8 @@ enum {
 				// (ADDON_F_* in the low byte, its last draw in microseconds above them): a
 				// program it let go for being slow is unloaded, and a request for it is refused
 				// with ECANCELED until the slot is given a program again (see "the meter of an
-				// add-on's draws").
+				// add-on's draws"). There is also techo5-gpu --check-shader, run by itself, not
+				// over this socket (see "the check of an add-on's shader").
 	OP_LIFT = 9,		// the gain every present from now draws its pixels with, for a backlight turned down
 				// by as much (echod's screen/lift.go): a[0] the gain in 1/65536, 0 or 65536 and
 				// under being none; a[1] bit 0: draw the last canvas again with it now, which is
@@ -502,7 +506,8 @@ static const char *fs_planar =
 
 // How long an add-on's program may keep the GPU, as this process holds it to once it is drawing (see "the
 // meter of an add-on's draws"). Proposals, none measured on a device yet: they are to be set from what the
-// Show 8 does, and they are all here and nowhere else.
+// Show 8 does, and they are all here and nowhere else (echod's gpu/check.go says the same of the figures
+// that go with --check-shader, which it passes in).
 #define ADDON_BUDGET_US 8000		// a draw (the program's own, glFinish to glFinish) over this is a slow one
 #define ADDON_SLOW_COUNT 5		// the soft threshold: this many slow draws among
 #define ADDON_SLOW_WINDOW 30		// the last this many of a program's draws, and it is let go
@@ -2255,7 +2260,7 @@ static int addon_in_ok(struct addon_in *in)
 
 // addon_bind makes prog, an add-on's program, ready to draw the look in hand (g.ad_in over the rectangle g.ad_x0
 // to g.ad_y1, and the pictures g.ad_reads) at the times tm, sb and sf: its numbers and its pictures, and
-// nothing of the canvas.
+// nothing of the canvas. The check of a shader (--check-shader) draws with it too, on a picture of its own.
 static void addon_bind(GLuint prog, float tm, float sb, float sf)
 {
 	if (!g.ad_dummy) {
@@ -2297,7 +2302,7 @@ static void addon_bind(GLuint prog, float tm, float sb, float sf)
 //
 // A program is let to draw as long as it keeps to what the Show 8 can spare (echod's own canvas, the clock and
 // an alarm are drawn by the same GPU, in the same process), and this is where it is held to that, whatever the
-// check of its shader found: its draw is timed, glFinish to glFinish, each time it is drawn,
+// check of its shader (--check-shader) found: its draw is timed, glFinish to glFinish, each time it is drawn,
 // by this process, not echod. Two thresholds, each its program's own (struct addon_meter):
 //
 //   - soft: ADDON_SLOW_COUNT of its last ADDON_SLOW_WINDOW draws took more than ADDON_BUDGET_US;
@@ -2537,6 +2542,319 @@ static int addon_present(struct req *r, int *fd, struct rep *out)
 	return err;
 }
 // ---- end of add-on looks ----
+
+// ---- the check of an add-on's shader: techo5-gpu --check-shader ----
+//
+// echod runs this once for a source before the source goes to the process that draws the screen (echod's
+// gpu/check.go), as a process of its own and as a user that owns nothing, so that what a compiler or a driver
+// does with a source made to hurt them (crash, hang, eat memory) happens here and ends here, with a time limit
+// echod holds it to. It takes no card and no DRM master (the GPU's render node, or none and EGL's own
+// choice), makes no window and shows nothing: it checks the source, builds the program, and draws it
+// into a picture of its own, timed, for the numbers a look is given across what they may be.
+//
+// What it is given, on its standard input, text and then the source's bytes:
+//
+//	techo5-check-shader 1\n
+//	side <w> <h>\n			the picture's size, at most ADDON_SIDE_MAX each
+//	limit <median_us> <max_us> <total_ms>\n	what it is held to (see below)
+//	source <n>\n<n bytes>
+//
+// and what it says, one line on its standard output, tab-separated: a verdict (ok, refused, slow, failed), then
+// key=value fields. typical_us and max_us are the typical (the median of the combinations' times) and the
+// highest of them, each time with the program's own part only (an empty program's time is taken off), idle_us
+// that time taken off, draws how many draws were timed, and last the renderer's name, as GL names it, which the
+// reader compares with the screen's own helper's, whose GPU it is to be. detail is the reason, one short line.
+//
+//	exit 0   ok        the source is within the rules, builds, and its draws are fast enough
+//	exit 2   failed    the request is not one (detail says what): nothing was checked
+//	exit 10  refused   the source is not what an add-on's program may be: detail is the line and the rule, as
+//	                   the loader says it (it is the same function, addon_source_ok)
+//	exit 11  refused   the compiler or the linker would not take it, or its program has what it may not
+//	exit 12  slow      typical_us over the median limit, max_us over the max limit, or the draws took longer
+//	                   than total_ms together (limit= says which)
+//	exit 13  failed    no GL to draw with, or the draws gave a GL error
+//
+// A process that crashes, hangs or is killed says nothing: that is the reader's verdict, from the time limit
+// and the exit status. It ends itself by SIGALRM should nothing end it first.
+//
+// The draws are the grid time x level x phase of CHECK_*, CHECK_RUNS each (the middle one counts, so a single
+// slow draw of a busy machine is not the program's), after CHECK_WARMUP not counted, over a picture of the
+// size asked for, with 0.5 for each param, level for each band, four pictures of noise to read, and the same
+// head, tail, vertex program and blend as the screen's own. The program's text is addon_program's, as the
+// loader makes it, built in each of its four variants (the lift and the color matrix that may come on later).
+
+#define CHECK_WARMUP 2
+#define CHECK_RUNS 3
+#define CHECK_PHASES 5
+#define CHECK_IDLE_RUNS 15
+#define CHECK_TEX_SIDE 256
+#define CHECK_IN_MAX (2 * ADDON_SRC_MAX + 512)	// a source over ADDON_SRC_MAX is the rules' to refuse, not the reading's, up to here
+#define CHECK_US_MAX 1000000	// what limit may say, microseconds
+#define CHECK_TOTAL_MS_MAX 60000
+#define CHECK_ALARM_S 120	// SIGALRM after this long
+enum { CHECK_OK = 0, CHECK_INPUT = 2, CHECK_SOURCE = 10, CHECK_COMPILE = 11, CHECK_SLOW = 12, CHECK_GL = 13 };
+
+static const float check_times[] = { 0, 0.37f, 1.3f, 7.9f, 61, 3599 };
+static const float check_levels[] = { 0, 0.5f, 1 };
+#define CHECK_COMBOS ((int)(sizeof(check_times) / sizeof(check_times[0])) * (int)(sizeof(check_levels) / sizeof(check_levels[0])) * CHECK_PHASES)
+
+// check_plain puts spaces for the bytes that are not printable ASCII, tabs and line ends among them: what is
+// said is one line of tab-separated fields, and a compiler's complaint may hold anything.
+static void check_plain(char *s)
+{
+	for (; *s; s++)
+		if ((unsigned char)*s < 0x20 || (unsigned char)*s >= 0x7f)
+			*s = ' ';
+}
+
+// check_end says the one line and ends the process, the renderer's name last. extra is the fields after the
+// verdict, already tab-separated, and holds nothing a reader could take for a field (check_reason).
+static void __attribute__((noreturn)) check_end(int code, const char *verdict, const char *fmt, ...)
+{
+	char extra[400], gpu[64];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(extra, sizeof(extra), fmt, ap);
+	va_end(ap);
+	snprintf(gpu, sizeof(gpu), "%s", g.gpu);
+	check_plain(gpu);
+	printf("%s%s%s\trenderer=%s\n", verdict, *extra ? "\t" : "", extra, gpu);
+	fflush(stdout);
+	_exit(code); // not exit: nothing of GL's teardown is waited for
+}
+
+// check_reason is a complaint (the compiler's, the checker's) as one short line, for detail=.
+static void check_reason(char *out, size_t room, const char *why)
+{
+	snprintf(out, room, "%.111s", why);
+	size_t n = strlen(out);
+	while (n && (out[n - 1] == '\n' || out[n - 1] == '\r'))
+		out[--n] = 0;
+	check_plain(out);
+}
+
+// check_read reads the request. It ends the process on one that is not.
+static char *check_read(uint32_t *w, uint32_t *h, uint32_t lim[3], size_t *n)
+{
+	static char buf[CHECK_IN_MAX + 1];
+	size_t got = 0;
+	for (;;) {
+		ssize_t r = read(0, buf + got, CHECK_IN_MAX + 1 - got);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			break;
+		got += r;
+		if (got > CHECK_IN_MAX)
+			check_end(CHECK_INPUT, "failed", "detail=the request is over %d bytes", CHECK_IN_MAX);
+	}
+	buf[got] = 0;
+	static const char head[] = "techo5-check-shader 1\n";
+	int at = 0;
+	unsigned a, b, c, d, e;
+	size_t len;
+	if (got < sizeof(head) - 1 || memcmp(buf, head, sizeof(head) - 1))
+		check_end(CHECK_INPUT, "failed", "detail=the request does not begin as one");
+	// The source's own bytes are not scanned (a format's white space takes any that begin it): it is what is
+	// left after the line that says how long it is.
+	if (sscanf(buf + sizeof(head) - 1, "side %u %u\nlimit %u %u %u\nsource %zu%n", &a, &b, &c, &d, &e, &len, &at) != 6 || at <= 0 ||
+	    buf[sizeof(head) - 1 + at] != '\n')
+		check_end(CHECK_INPUT, "failed", "detail=the request's header is not one");
+	size_t body = sizeof(head) - 1 + at + 1;
+	if (body > got || got - body != len)
+		check_end(CHECK_INPUT, "failed", "detail=the source is not as long as the request says");
+	if (a < 1 || a > ADDON_SIDE_MAX || b < 1 || b > ADDON_SIDE_MAX || c < 1 || c > CHECK_US_MAX || d < 1 || d > CHECK_US_MAX ||
+	    e < 1 || e > CHECK_TOTAL_MS_MAX)
+		check_end(CHECK_INPUT, "failed", "detail=a size or a limit is out of range");
+	*w = a, *h = b, lim[0] = c, lim[1] = d, lim[2] = e, *n = len;
+	return buf + body; // NUL after it: buf[got] is 0
+}
+
+// check_gl makes a GL ES 2 context to draw in with no window: on a render node of the GPU's when there is one
+// (it cannot hold the panel), else on what EGL itself chooses with no window system.
+static int check_gl(void)
+{
+	PFNEGLGETPLATFORMDISPLAYEXTPROC get = (void *)eglGetProcAddress("eglGetPlatformDisplayEXT");
+	if (!get)
+		return -ENODEV;
+	for (int i = 128; i < 136 && g.dpy == EGL_NO_DISPLAY; i++) {
+		char path[32];
+		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+		int fd = open(path, O_RDWR | O_CLOEXEC);
+		if (fd < 0)
+			continue;
+		struct gbm_device *gbm = gbm_create_device(fd);
+		EGLDisplay d = gbm ? get(EGL_PLATFORM_GBM_KHR, gbm, NULL) : EGL_NO_DISPLAY;
+		if (d != EGL_NO_DISPLAY && eglInitialize(d, NULL, NULL)) {
+			g.dpy = d, g.gbm = gbm;
+			break;
+		}
+		if (gbm)
+			gbm_device_destroy(gbm);
+		close(fd);
+	}
+	if (g.dpy == EGL_NO_DISPLAY) {
+		EGLDisplay d = get(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+		if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL))
+			return -ENODEV;
+		g.dpy = d;
+	}
+	eglBindAPI(EGL_OPENGL_ES_API);
+	EGLint attrs[] = { EGL_SURFACE_TYPE, 0, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+			   EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE };
+	EGLint n = 0;
+	if (!eglChooseConfig(g.dpy, attrs, &g.cfg, 1, &n) || n < 1)
+		return -ENODEV;
+	EGLint cattrs[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+	g.ctx = eglCreateContext(g.dpy, g.cfg, EGL_NO_CONTEXT, cattrs);
+	if (g.ctx == EGL_NO_CONTEXT || !eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, g.ctx))
+		return -ENODEV;
+	const char *name = (const char *)glGetString(GL_RENDERER);
+	snprintf(g.gpu, sizeof(g.gpu), "%s", name ? name : "");
+	return 0;
+}
+
+static int check_cmp(const void *a, const void *b)
+{
+	double x = *(const double *)a, y = *(const double *)b;
+	return x < y ? -1 : x > y;
+}
+
+// check_draw draws program prog once, over the whole picture, with the numbers in g.ad_in, and returns how long
+// it took in microseconds; the same as the screen's draw (addon_draw) but for what is the panel's.
+static double check_draw(GLuint prog, int slowable)
+{
+	addon_bind(prog, g.ad_in.time, g.ad_in.since_beat, g.ad_in.since_flash);
+	glFinish();
+	double t0 = now_ms();
+	quad();
+	glFinish();
+	if (slowable)
+		TEST_SLOW(g.ad_in.time);
+	return (now_ms() - t0) * 1000;
+}
+
+static int check_shader(void)
+{
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
+	alarm(CHECK_ALARM_S);
+	uint32_t w, h, lim[3];
+	size_t n;
+	const char *body = check_read(&w, &h, lim, &n);
+	char why[112];
+	why[0] = 0;
+	if (!addon_source_ok(body, n, why, sizeof(why))) {
+		char d[112];
+		check_reason(d, sizeof(d), why);
+		check_end(CHECK_SOURCE, "refused", "detail=%s", d);
+	}
+	if (check_gl())
+		check_end(CHECK_GL, "failed", "detail=no GL ES 2 context to draw with");
+	GLuint prog = 0, idle = 0;
+	for (int v = 0; v < 4; v++) {
+		gl_log[0] = 0;
+		GLuint p = addon_program(body, v);
+		if (!p) {
+			char d[112];
+			check_reason(d, sizeof(d), gl_log[0] ? gl_log : "the program was not taken");
+			check_end(CHECK_COMPILE, "refused", "detail=%s", d);
+		}
+		if (v)
+			glDeleteProgram(p);
+		else
+			prog = p;
+	}
+	idle = addon_program("vec4 shade(vec2 p) { return vec4(0.0); }\n", 0);
+	if (!idle)
+		check_end(CHECK_GL, "failed", "detail=the program that is the time of nothing was not taken");
+
+	// The picture it draws in, and the pictures it reads.
+	GLuint tex, fbo;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, &fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+		check_end(CHECK_GL, "failed", "detail=no picture to draw in");
+	static uint8_t noise[CHECK_TEX_SIDE * CHECK_TEX_SIDE * 4];
+	uint32_t x = 2463534242u;
+	for (size_t i = 0; i < sizeof(noise); i++) {
+		x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+		noise[i] = x >> 11;
+	}
+	for (uint32_t i = 0; i < ADDON_TEXS; i++) {
+		g.fx_tex[ADDON_TEX0 + i] = texture();
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, CHECK_TEX_SIDE, CHECK_TEX_SIDE, 0, GL_RGBA, GL_UNSIGNED_BYTE, noise);
+	}
+	g.ad_reads = ((1u << ADDON_TEXS) - 1) << ADDON_TEX0;
+	g.pw = w, g.ph = h, g.rotated = 0, g.gain = 1;
+	g.ad_x0 = 0, g.ad_y0 = 0, g.ad_x1 = w, g.ad_y1 = h;
+	glViewport(0, 0, w, h);
+	glClearColor(0, 0, 0, 0);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(0, 0, w, h);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+	double begin = now_ms();
+	uint32_t draws = 0;
+	int over_total = 0;
+#define TOTAL_OVER() (now_ms() - begin > lim[2])
+	// What nothing costs: the program that returns 0, over the same picture.
+	struct addon_in *in = &g.ad_in;
+	memset(in, 0, sizeof(*in));
+	in->fade = 1, in->since_beat = 1, in->since_flash = 1, in->level = 0.5f;
+	for (int i = 0; i < ADDON_PARAMS; i++)
+		in->prm[i] = 0.5f;
+	for (int i = 0; i < CHECK_WARMUP; i++)
+		check_draw(idle, 0);
+	double idles[CHECK_IDLE_RUNS];
+	for (int i = 0; i < CHECK_IDLE_RUNS; i++)
+		idles[i] = check_draw(idle, 0), draws++;
+	qsort(idles, CHECK_IDLE_RUNS, sizeof(idles[0]), check_cmp);
+	double idle_us = idles[CHECK_IDLE_RUNS / 2];
+	// The program: warmed up on the first point of the grid, then every point, the middle of CHECK_RUNS each.
+	in->time = check_times[0];
+	for (int i = 0; i < CHECK_WARMUP; i++)
+		check_draw(prog, 0);
+	double combo[CHECK_COMBOS];
+	int k = 0;
+	for (size_t ti = 0; ti < sizeof(check_times) / sizeof(check_times[0]) && !over_total; ti++)
+		for (size_t li = 0; li < sizeof(check_levels) / sizeof(check_levels[0]) && !over_total; li++)
+			for (int ph = 0; ph < CHECK_PHASES && !over_total; ph++) {
+				in->time = check_times[ti], in->level = check_levels[li], in->phase = ph;
+				for (int b = 0; b < ADDON_BANDS; b++)
+					in->bands[b] = check_levels[li];
+				double run[CHECK_RUNS];
+				for (int r = 0; r < CHECK_RUNS; r++)
+					run[r] = check_draw(prog, 1), draws++;
+				qsort(run, CHECK_RUNS, sizeof(run[0]), check_cmp);
+				double us = run[CHECK_RUNS / 2] - idle_us;
+				combo[k++] = us < 0 ? 0 : us;
+				over_total = TOTAL_OVER();
+			}
+	if (glGetError() != GL_NO_ERROR)
+		check_end(CHECK_GL, "failed", "detail=GL gave an error while it was drawn");
+	qsort(combo, k, sizeof(combo[0]), check_cmp);
+	uint32_t typical = k ? (uint32_t)combo[k / 2] : 0, max = k ? (uint32_t)combo[k - 1] : 0;
+	char nums[160];
+	snprintf(nums, sizeof(nums), "typical_us=%u\tmax_us=%u\tidle_us=%u\tdraws=%u", typical, max, (uint32_t)idle_us, draws);
+	if (over_total)
+		check_end(CHECK_SLOW, "slow", "%s\tlimit=total\tdetail=the draws took over %u ms together", nums, lim[2]);
+	if (typical > lim[0])
+		check_end(CHECK_SLOW, "slow", "%s\tlimit=median\tdetail=a typical draw takes %u us, over %u", nums, typical, lim[0]);
+	if (max > lim[1])
+		check_end(CHECK_SLOW, "slow", "%s\tlimit=max\tdetail=the slowest point takes %u us, over %u", nums, max, lim[1]);
+	check_end(CHECK_OK, "ok", "%s", nums);
+	return CHECK_OK;
+}
+
 // fx_draw_with draws prog over the viewport as it is set, with the textures in reads, the canvas and
 // n parameters.
 static void fx_draw_with(GLuint prog, uint32_t reads, uint32_t n, const float *params)
@@ -3439,6 +3757,8 @@ int main(int argc, char **argv)
 {
 	if (argc > 1 && !strcmp(argv[1], "--reset-color"))
 		return reset_color();
+	if (argc > 1 && !strcmp(argv[1], "--check-shader"))
+		return check_shader();
 	int sock = 3;
 	debug = getenv("TECHO5_GPU_DEBUG") != NULL;
 	// On kbase (the MT8163 boards), a context the driver ended would otherwise leave this presenting
