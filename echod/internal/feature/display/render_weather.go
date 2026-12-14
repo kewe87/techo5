@@ -366,6 +366,13 @@ func (r *renderer) weatherLayout(colW int) weatherSpots {
 	at.low = at.high + g(38)
 	at.perc = at.low + g(38)
 	at.boxFoot = at.perc + g(22)
+	// The ring at the bottom left (layout "command") has its field to itself: at larger words today's
+	// lines, which are the lowest on the page, move up to clear it.
+	if commandOn() {
+		if over := at.rain + r.s(16) - ringFieldFor(r.w, r.h).Min.Y; over > 0 {
+			at.cond, at.rng, at.rain = at.cond-over, at.rng-over, at.rain-over
+		}
+	}
 	// Larger words make the boxes taller: they stop short of the Radar button, their figures moving up.
 	if over := at.boxFoot - (r.weatherButton().Min.Y - r.s(10)); over > 0 {
 		at.dayIcon -= over / 2
@@ -547,10 +554,17 @@ func (r *renderer) radarPage(s scene) {
 		image.Rect(h.X-r.s(12), h.Y-r.s(12), h.X+r.s(12), h.Y+r.s(12)),
 	}
 	keep = append(keep, pills...)
+	// The foot's lines begin at the margin, or right of the small ring's field in the layout "command",
+	// which no town is put in either.
+	foot, washX := r.footStart(), 0
+	if commandOn() {
+		keep = append(keep, ringFieldFor(r.w, r.h))
+		washX = ringFieldFor(r.w, r.h).Max.X
+	}
 	if v.Note != "" {
 		// The note's line over the credits, as wide as the note draws.
-		room := r.weatherButton().Min.X - r.s(12) - r.margin
-		keep = append(keep, image.Rect(0, r.h-r.s(62), r.margin+r.width(r.tiny, clipText(r, r.tiny, v.Note, room))+r.s(10), r.h-r.s(34)))
+		room := r.weatherButton().Min.X - r.s(12) - foot
+		keep = append(keep, image.Rect(0, r.h-r.s(62), foot+r.width(r.tiny, clipText(r, r.tiny, v.Note, room))+r.s(10), r.h-r.s(34)))
 	}
 	drawPlaces(r.dst, r.tiny, v.Places, keep, func(b image.Rectangle) bool { return b.In(r.dst.Bounds()) }, 14)
 
@@ -567,15 +581,15 @@ func (r *renderer) radarPage(s scene) {
 	r.cornerClock(s)
 	r.drawAlertPills(s.alerts.Here, r.margin, pillY)
 
-	credit := clipText(r, r.tiny, v.Credit, r.w-2*r.margin)
-	shade(image.Rect(0, r.h-r.s(34), r.w, r.h))
-	r.text(r.tiny, credit, r.margin, r.h-r.s(10), dim)
+	credit := clipText(r, r.tiny, v.Credit, r.w-r.margin-foot)
+	shade(image.Rect(washX, r.h-r.s(34), r.w, r.h))
+	r.text(r.tiny, credit, foot, r.h-r.s(10), dim)
 	if v.Note != "" {
 		// Why the source is not the one chosen: a line of its own over the credits, clear of the button.
-		room := r.weatherButton().Min.X - r.s(12) - r.margin
+		room := r.weatherButton().Min.X - r.s(12) - foot
 		note := clipText(r, r.tiny, v.Note, room)
-		shade(image.Rect(0, r.h-r.s(62), r.margin+r.width(r.tiny, note)+r.s(10), r.h-r.s(34)))
-		r.text(r.tiny, note, r.margin, r.h-r.s(40), amber)
+		shade(image.Rect(washX, r.h-r.s(62), foot+r.width(r.tiny, note)+r.s(10), r.h-r.s(34)))
+		r.text(r.tiny, note, foot, r.h-r.s(40), amber)
 	}
 	r.weatherToggle(tr("ui_forecast"))
 }

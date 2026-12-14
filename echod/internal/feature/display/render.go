@@ -645,6 +645,12 @@ type renderer struct {
 	// the slideshow's.
 	show8Corner bool
 
+	// The small ring at rest in the layout "command" (visu_ring.go): its minute's picture, what the home
+	// screen's backdrop leaves for the end of the frame, and where this frame drew it.
+	restCache restTile
+	restPend  *restPlan
+	restNext  image.Rectangle
+
 	// base keeps the settings screen's unchanging part.
 	base    *image.RGBA
 	baseKey baseKey
@@ -761,6 +767,9 @@ func (r *renderer) draw(s scene) {
 	r.appsNext = false
 	defer func() { r.appsDrawn.Store(r.appsNext) }()
 	r.useFont()
+	// The small ring at rest is what a finger and the dock find where the finished frame drew it.
+	r.restPend, r.restNext = nil, image.Rectangle{}
+	defer func() { restSeenSet(r.restNext) }()
 	r.marked, r.footAt, r.lcarsDrawn = false, 0, false
 	r.press = s.press
 	// The button offered by the frame before is not this frame's, whatever this one does: every return
@@ -987,6 +996,7 @@ func (r *renderer) draw(s scene) {
 	}
 	if s.showCalendar {
 		r.calendarPage(s)
+		r.restPage(s)
 		if s.showVolume {
 			r.volumeBar(s)
 		}
@@ -1022,6 +1032,7 @@ func (r *renderer) draw(s scene) {
 	}
 	if s.showRadar {
 		r.radarPage(s)
+		r.restPage(s)
 		if s.showVolume {
 			r.volumeBar(s)
 		}
@@ -1031,7 +1042,8 @@ func (r *renderer) draw(s scene) {
 		r.weatherPageKept(s)
 		// The bolt strikes in the gap between today's reading and the five days.
 		r.sky(s.sky, s.now, r.dst.Rect, image.Rect(r.w/2-r.s(80), r.s(70), r.w/2-r.s(10), r.s(400)))
-		r.footer(s)
+		r.footerFrom(s, r.footStart())
+		r.restPage(s)
 		if s.showVolume {
 			r.volumeBar(s)
 		}
@@ -1175,6 +1187,7 @@ func (r *renderer) draw(s scene) {
 		if s.strip && s.phase == "idle" && s.sunrise == 0 {
 			r.musicStrip(s)
 		}
+		r.restHome() // the small ring, in whichever of its two fields the page has left (visu_ring.go)
 	})
 	if s.showDrawer {
 		r.drawer(s)
@@ -1197,20 +1210,29 @@ func (r *renderer) draw(s scene) {
 // volumeBar is the level, laid over the bottom of whatever is showing while it moves.
 func (r *renderer) volumeBar(s scene) {
 	top := r.h - r.s(volumeBarH)
-	draw.Draw(r.dst, image.Rect(0, top, r.w, r.h), image.NewUniform(walnut), image.Point{}, draw.Src)
+	// In the layout "command" the bar begins right of the small ring's field, which it leaves lit.
+	left, x0, right, wash := 0, r.margin, r.w-r.margin, r.w
+	if f := r.restNext; commandOn() && !f.Empty() {
+		if f.Min.X < r.w/2 {
+			left, x0 = f.Max.X, f.Max.X+r.s(16)
+		} else {
+			right, wash = f.Min.X-r.s(16), f.Min.X // the ring on the home screen's other side: the bar ends short of it
+		}
+	}
+	draw.Draw(r.dst, image.Rect(left, top, wash, r.h), image.NewUniform(walnut), image.Point{}, draw.Src)
 	label := tr("volume")
-	r.text(r.small, label, r.margin, top+r.s(38), dim)
-	full := r.w - 2*r.margin
+	r.text(r.small, label, x0, top+r.s(38), dim)
+	full := right - x0
 	y0, thick := top+r.s(56), r.s(14)
-	draw.Draw(r.dst, image.Rect(r.margin, y0, r.margin+full, y0+thick), image.NewUniform(ember), image.Point{}, draw.Src)
+	draw.Draw(r.dst, image.Rect(x0, y0, x0+full, y0+thick), image.NewUniform(ember), image.Point{}, draw.Src)
 	of := s.volumeOf
 	if of <= 0 {
 		of = media.VolumeSteps
 	}
 	fill := full * min(max(s.volume, 0), of) / of
-	draw.Draw(r.dst, image.Rect(r.margin, y0, r.margin+fill, y0+thick), image.NewUniform(amber), image.Point{}, draw.Src)
+	draw.Draw(r.dst, image.Rect(x0, y0, x0+fill, y0+thick), image.NewUniform(amber), image.Point{}, draw.Src)
 	pct := fmt.Sprintf("%d%%", s.volume*100/of)
-	r.text(r.small, pct, r.w-r.margin-r.width(r.small, pct), top+r.s(38), cream)
+	r.text(r.small, pct, right-r.width(r.small, pct), top+r.s(38), cream)
 }
 
 // volumeBarH is how tall the volume bar along the foot is, in the Show 5's pixels.
@@ -1887,21 +1909,25 @@ func (r *renderer) playingButton() image.Rectangle {
 //
 // The microphone used to be here. It moved to the header, because the footer is drawn by two of the
 // pages and the microphone is true on all of them.
-func (r *renderer) footer(s scene) {
+func (r *renderer) footer(s scene) { r.footerFrom(s, r.margin) }
+
+// footerFrom is footer with its left words starting at x: the margin, or right of the small ring's field
+// on a page that has it (footStart).
+func (r *renderer) footerFrom(s scene, x int) {
 	y := r.h - r.s(24)
 	switch {
 	case s.setupAsking && s.takes.Up() && s.takes.Run:
-		r.text(r.tiny, tr("record_wake_word"), r.margin, y, amber)
+		r.text(r.tiny, tr("record_wake_word"), x, y, amber)
 	case s.setupAsking && s.takes.Up():
-		r.text(r.tiny, tr("record_takes_of_a_word"), r.margin, y, amber)
+		r.text(r.tiny, tr("record_takes_of_a_word"), x, y, amber)
 	case s.setupAsking && s.join.Up():
-		r.text(r.tiny, tr("ui_house_word_offered"), r.margin, y, amber)
+		r.text(r.tiny, tr("ui_house_word_offered"), x, y, amber)
 	case s.setupAsking:
-		r.text(r.tiny, tr("ui_setup_footer_asking"), r.margin, y, amber)
+		r.text(r.tiny, tr("ui_setup_footer_asking"), x, y, amber)
 	case s.missed != "":
-		r.text(r.tiny, s.missed, r.margin, y, amber)
+		r.text(r.tiny, s.missed, x, y, amber)
 	case s.slideshowTrouble != "":
-		r.text(r.tiny, s.slideshowTrouble, r.margin, y, dim)
+		r.text(r.tiny, s.slideshowTrouble, x, y, dim)
 	}
 	right := playingWord(s)
 	if s.nowPlaying && (s.libraryWord != "" && !s.modernMusic || s.spoken) {

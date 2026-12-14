@@ -1894,6 +1894,15 @@ func (d *Display) gesture(g touch.Gesture) {
 		return
 	}
 
+	// The small ring (the layout "command"): a tap on it starts the listening, before any page has the
+	// tap: on the forecast and the rain map a tap anywhere else puts the page away, on the calendar it
+	// does nothing (visu_tap.go).
+	if g.Kind == touch.Tap && d.ringTapped(image.Pt(g.X, g.Y)) {
+		slog.Info("screen: listening by a tap on the ring")
+		ringStartListening()
+		return
+	}
+
 	// The alert page takes its own taps and swipes while it is up; it is drawn over the calendar, so it
 	// is asked first.
 	if d.alertUp() {

@@ -104,7 +104,8 @@ func (r *renderer) recordingStrip(s scene) {
 func announceBox(w, h int) image.Rectangle {
 	p := stripPaint(w, h)
 	bar, in := p.s(announceBar), p.s(announceInset)
-	return image.Rect(in, h-bar-in, w-in, h-in)
+	// In the layout "command" the strip begins right of the small ring's field.
+	return image.Rect(max(in, footStartFor(w, h)), h-bar-in, w-in, h-in)
 }
 
 // stripPaint scales the strip's height, inset and lines: by the panel's width, as the renderer scales

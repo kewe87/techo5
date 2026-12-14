@@ -27,16 +27,27 @@ func (r *renderer) jarvisBackdrop(s scene) {
 		return
 	}
 	cx, cy, R, gain := 0, 0, 0.0, jarvisBackdropGain
+	var plan *restPlan
 	switch s.style.style() {
 	case styleClassic, styleBig, styleFlip, styleLED, styleGlow, styleNixie, styleStack:
 		cx, cy, R = r.w/2, r.h/2, float64(r.h)*0.36
 	default:
-		if b := r.jarvisCornerAt(s); !b.Empty() {
+		if commandOn() {
+			// The ring's field is the bottom left, or the bottom right where the page has the first: the
+			// page is drawn first, and the ring comes at the end of the frame (restHome).
+			if r.jarvisCornerFree(s) {
+				plan = r.restPlanBegin(s)
+			}
+		} else if b := r.jarvisCornerAt(s); !b.Empty() {
 			cx, cy = (b.Min.X+b.Max.X)/2, (b.Min.Y+b.Max.Y)/2
 			R, gain = float64(b.Dx())/2/jarvisReach, 0.8
 		}
 	}
 	r.jarvisGrid(cx, cy, int(R*jarvisReach))
+	if plan != nil {
+		r.restPlanGrid(plan)
+	}
+	r.restPend = plan
 	if R > 0 {
 		jarvisAtRest(r, s.now, cx, cy, R, gain)
 	}
@@ -46,12 +57,8 @@ func (r *renderer) jarvisBackdrop(s scene) {
 // it.
 func jarvisAtRest(r *renderer, now time.Time, cx, cy int, R, gain float64) {
 	R = math.Round(max(R, 8))
-	m := float64(now.Unix() / 60)
 	line, hot, glows, _ := jarvisColors(false, 0, walnut) // walnut: the ground in force (theme.go)
-	j := jarvisRing{
-		px: 1 / R, rotO: frac(m * 0.0137), rotI: frac(0.37 - m*0.0219), sweepAt: frac(m * 0.0617), sweep: 0.35,
-		bright: 0.6, scale: true,
-	}
+	j := restRingOf(restStanceAt(now), R)
 	j.prepare()
 	j.paint(r.dst, jarvisGridFor(int(R)), cx, cy, line, hot, glows, gain)
 }
@@ -59,11 +66,15 @@ func jarvisAtRest(r *renderer, now time.Time, cx, cy int, R, gain float64) {
 // jarvisCornerAt is where the small ring goes beside a clock that is not in the middle: the HAL 9000
 // skin's eye's place (halEyeAt), with the same exceptions.
 func (r *renderer) jarvisCornerAt(s scene) image.Rectangle {
-	if len(s.alerts.Here) > 0 || s.style.style() == styleOverlap {
+	if !r.jarvisCornerFree(s) {
 		return image.Rectangle{}
 	}
-	d, right := 2*r.s(44), r.w-r.margin
-	return image.Rect(right-d, r.s(20), right, r.s(20)+d)
+	return r.ringCorner()
+}
+
+// jarvisCornerFree is whether the ring may be on the home screen at all, with the eye's exceptions.
+func (r *renderer) jarvisCornerFree(s scene) bool {
+	return len(s.alerts.Here) == 0 && s.style.style() != styleOverlap
 }
 
 // jarvisGrid is the display's faint grid over the screen, a little brighter where its lines cross,
