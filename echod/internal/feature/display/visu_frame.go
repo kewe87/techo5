@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 
 	"golang.org/x/image/font"
 )
@@ -70,15 +71,36 @@ func visuFrame(w, h int, col visuCol, foot bool, textPct int) visuAreas {
 	return visuAreas{Head: head, Column: column, Scale: scale, Board: board, Inner: board.Inset(s(15)), Foot: footer, Ring: ring}
 }
 
-// visuFootKey is the key at the right end of the wide frame's foot, a key 150 units wide and as tall as the
-// text size lets it be, in the foot's middle: Radar and Forecast, as Entwurf C has them.
-func visuFootKey(w, h, textPct int) image.Rectangle {
-	a := visuFrame(w, h, visuWide, true, textPct)
-	p := &paint{sNum: w, sDen: drawnFor}
-	k := min(max(textPct, 100), 200)
-	kh := min(p.s(42)*(100+k)/200, a.Foot.Dy())
+// The least width of a key, in units, by where it stands: in the head (the calendar's Done), in the foot (Radar,
+// Forecast) and in a window (a pop-up's keys). A key is as wide as its label and its padding need, and not
+// narrower than this; it grows to the left, and its tap area with it (visuKeyWidth).
+const (
+	visuHeadKeyMin   = 100
+	visuFootKeyMin   = 150
+	visuWindowKeyMin = 100
+)
+
+// visuKeyWidth is the width in pixels of a key h tall that has to show the longest of labels: the label in
+// the key's face, the slanted corners' room (a quarter of h on each side, as visuKey leaves them) and a
+// padding, and not less than min units.
+func (r *renderer) visuKeyWidth(h, least int, labels ...string) int {
+	most := 0
+	for _, l := range labels {
+		most = max(most, r.width(r.faces().button, l))
+	}
+	return max(r.s(least), most+h/2+2*r.s(12))
+}
+
+// visuFootKeyFor is the key at the right end of the wide frame's foot, as tall as the text size lets it be, in
+// the foot's middle: Radar and Forecast, as Entwurf C has them. As wide as the longest of labels needs (the
+// least is visuFootKeyMin units), growing to the left from the foot's right end, up to half of the foot.
+func (r *renderer) visuFootKeyFor(labels ...string) image.Rectangle {
+	a := visuFrame(r.w, r.h, visuWide, true, r.textSize)
+	k := min(max(r.textSize, 100), 200)
+	kh := min(r.s(42)*(100+k)/200, a.Foot.Dy())
 	y := a.Foot.Min.Y + (a.Foot.Dy()-kh)/2
-	return image.Rect(a.Foot.Max.X-p.s(150), y, a.Foot.Max.X, y+kh)
+	w := min(r.visuKeyWidth(kh, visuFootKeyMin, labels...), a.Foot.Dx()/2)
+	return image.Rect(a.Foot.Max.X-w, y, a.Foot.Max.X, y+kh)
 }
 
 // visuInk is the colors a page draws in: the skin in force's five (the ground, the accent, the text, the dim
@@ -92,6 +114,7 @@ type visuInk struct {
 	Hot    color.RGBA // the words that matter: the text color
 	Dim    color.RGBA // the words that wait
 	Warm   color.RGBA // what is on: the pack's "on" color, the accent where it has none
+	Alert  color.RGBA // the notes and the warnings' words: the warm by day, the text color (the brightest) by night
 	Panel  color.RGBA // the board's fill, a little lit
 	Key    color.RGBA // a key's fill
 }
@@ -106,13 +129,23 @@ func visuInks(night bool) visuInk {
 		Ground: walnut, Faint: ember, Line: lerp(ember, amber, 0.3), Accent: amber, Hot: cream, Dim: dim, Warm: warm,
 		Panel: lerp(walnut, amber, 0.05), Key: lerp(walnut, amber, 0.1),
 	}
+	in.Alert = in.Warm
 	if night {
 		for _, c := range []*color.RGBA{&in.Ground, &in.Faint, &in.Line, &in.Accent, &in.Hot, &in.Dim, &in.Warm, &in.Panel, &in.Key} {
 			*c = nightTone(*c)
 		}
+		// The words that wait are not dimmer than half of the text's brightness (they were unreadable in the
+		// night's red), and a note or a warning is in the brightest, the text's.
+		if 2*visuLum(in.Dim) < visuLum(in.Hot) {
+			in.Dim = color.RGBA{(in.Hot.R + 1) / 2, (in.Hot.G + 1) / 2, in.Hot.B / 2, 255}
+		}
+		in.Alert = in.Hot
 	}
 	return in
 }
+
+// visuLum is the brightness of c, in thousandths of 255.
+func visuLum(c color.RGBA) int { return 299*int(c.R) + 587*int(c.G) + 114*int(c.B) }
 
 // visuRole is which of the colors a word is in.
 type visuRole int
@@ -251,13 +284,111 @@ func (r *renderer) visuScaled(f font.Face, pct int) font.Face {
 // visuShrink is the first of f and its smaller sizes (visuSteps) that fits says; the smallest if none does,
 // for the text to be cut then.
 func (r *renderer) visuShrink(f font.Face, fits func(font.Face) bool) font.Face {
+	return r.visuShrinkWith(f, visuSteps, fits)
+}
+
+// visuStateSteps are the sizes a page's state (loading, not available) takes before its words are cut: down to
+// 60%, so a single long word is made smaller instead of losing its end.
+var visuStateSteps = []int{100, 92, 85, 78, 70, 65, 60}
+
+// visuShrinkWith is visuShrink over the sizes steps.
+func (r *renderer) visuShrinkWith(f font.Face, steps []int, fits func(font.Face) bool) font.Face {
 	g := f
-	for _, pct := range visuSteps {
+	for _, pct := range steps {
 		if g = r.visuScaled(f, pct); fits(g) {
 			return g
 		}
 	}
 	return g
+}
+
+// visuFaceIn is the first of faces, each taken down over steps, in which text is in w in at most most lines with
+// no word cut; the last, at its smallest, where none does, for the text to be cut then.
+func (r *renderer) visuFaceIn(steps []int, text string, w, most int, faces ...font.Face) font.Face {
+	text = strings.TrimSpace(text)
+	whole := func(g font.Face) bool {
+		lines := r.wrap(g, text, w)
+		if len(lines) > most {
+			return false
+		}
+		for _, l := range lines {
+			if r.width(g, l) > w {
+				return false
+			}
+		}
+		return true
+	}
+	var g font.Face
+	for _, f := range faces {
+		if g = r.visuShrinkWith(f, steps, whole); whole(g) {
+			return g
+		}
+	}
+	return g
+}
+
+// Clock writes the time at the head's right, on the title's line, in the text color: the same on every page.
+func (pg *visuPage) Clock(text string) {
+	r, h := pg.r, pg.F.Head
+	r.text(r.small, text, h.Max.X-r.width(r.small, text), h.Min.Y+(h.Dy()+capHeight(r.small))/2, pg.In.Hot)
+}
+
+// ---- the warning's chip, one for the forecast and the rain map
+
+// visuChipH is the height of a warning's chip: the same on every page.
+func (r *renderer) visuChipH() int { return max(r.s(34), capHeight(r.tiny)+r.s(18)) }
+
+// visuChipRoom is the width of a label in a chip w wide that has the badge "+more" at its right end (none for
+// more of 0): what is left after the indent, the slanted corner and the badge.
+func (r *renderer) visuChipRoom(w, more int) int {
+	room := w - r.s(12) - r.visuChipH()/4
+	if more > 0 {
+		room -= r.width(r.tiny, "+"+itoa(more)) + r.s(22)
+	}
+	return room
+}
+
+// visuChipFace is the face the labels of chips are set in, one for all: the smallest any of them needs to be
+// whole in room (the small face, down to 70%, then the smaller one); cut only past that.
+func (r *renderer) visuChipFace(room int, labels ...string) font.Face {
+	f := r.tiny
+	for _, l := range labels {
+		if g := r.visuFaceIn(visuSteps, l, room, 1, r.tiny, r.micro); g.Metrics().Height < f.Metrics().Height {
+			f = g
+		}
+	}
+	return f
+}
+
+// visuChipInks is the chip's fill and the ink of its words for a warning's color c: by day the color and the
+// ink that reads on it, by night a dark fill of the color's night tone and the brightest ink.
+func visuChipInks(c color.RGBA, in visuInk, night bool) (fill, ink color.RGBA) {
+	if !night {
+		return c, inkOn(c)
+	}
+	t := nightTone(c)
+	return color.RGBA{uint8(int(t.R) * 2 / 5), uint8(int(t.G) * 2 / 5), 0, 255}, in.Hot
+}
+
+// visuChip draws a warning's chip in b: the key's shape in fill, the label at its left in face f, and, where
+// there are more warnings than the chip shows, the badge "+more" at its right end, which is never cut: the
+// label gives way to it.
+func (r *renderer) visuChip(b image.Rectangle, f font.Face, label string, more int, fill, ink color.RGBA) {
+	if b.Empty() || r.over.record {
+		return
+	}
+	r.visuPoly(visuKeyShape(b, 0), fill, 1)
+	base := b.Min.Y + (b.Dy()+capHeight(f))/2
+	r.text(f, r.visuFit(f, label, r.visuChipRoom(b.Dx(), more)), b.Min.X+r.s(12), base, ink)
+	if more <= 0 {
+		return
+	}
+	t := "+" + itoa(more)
+	bw, bh := r.width(f, t)+r.s(14), b.Dy()-r.s(12)
+	x1 := b.Max.X - r.s(6) - b.Dy()/8
+	badge := image.Rect(x1-bw, b.Min.Y+(b.Dy()-bh)/2, x1, b.Min.Y+(b.Dy()+bh)/2)
+	r.visuFill(badge, color.RGBA{0, 0, 0, 255}, 0.35)
+	r.text(f, t, badge.Min.X+(bw-r.width(f, t))/2, base, ink)
 }
 
 // visuFill lays c over b with the opacity a.

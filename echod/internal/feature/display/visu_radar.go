@@ -3,10 +3,12 @@
 package display
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"image/draw"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 	"weak"
@@ -78,8 +80,12 @@ func (f radarFit) off() image.Point {
 const radarSmallMax = 8
 
 // radarSmallCache holds the pictures of the loop reduced for the board, each made once.
+//
+// By night the pictures held are the night's: each reduced and taken to the night's tone once, so the loop does not
+// do that again on every frame. A change between day and night lets them go and makes them again.
 type radarSmallCache struct {
 	fit     radarFit
+	night   bool
 	entries []radarSmall
 	made    int // how many pictures have been reduced so far (a test counts them)
 }
@@ -94,10 +100,10 @@ type radarSmall struct {
 
 // get is the reduction of frames[i] for fit: held from before, or made now. The pictures that are no longer
 // in the loop are let go first, and the whole cache when the fit is another (a larger text, a new board).
-func (c *radarSmallCache) get(frames []home.RadarFrame, i int, fit radarFit) *image.RGBA {
-	if c.fit != fit {
+func (c *radarSmallCache) get(frames []home.RadarFrame, i int, fit radarFit, night bool) *image.RGBA {
+	if c.fit != fit || c.night != night {
 		c.release()
-		c.fit = fit
+		c.fit, c.night = fit, night
 	}
 	keep := c.entries[:0]
 	for _, e := range c.entries {
@@ -118,6 +124,9 @@ func (c *radarSmallCache) get(frames []home.RadarFrame, i int, fit radarFit) *im
 		}
 	}
 	img := radarReduce(f.Image, fit)
+	if night {
+		radarNightMap(img)
+	}
 	c.made++
 	if len(c.entries) >= radarSmallMax {
 		copy(c.entries, c.entries[1:])
@@ -132,7 +141,7 @@ func (c *radarSmallCache) get(frames []home.RadarFrame, i int, fit radarFit) *im
 func (c *radarSmallCache) release() {
 	clear(c.entries)
 	c.entries = nil
-	c.fit = radarFit{}
+	c.fit, c.night = radarFit{}, false
 }
 
 // radarReduce is the part of src that fit says, reduced to the size of the board.
@@ -176,24 +185,36 @@ func radarWord(key string) string {
 	return key
 }
 
-// radarFace is the first of the faces in which text fits whole in a column w wide and at most most lines, each
-// taken down to 70% (visuTextFace) before the next, smaller one is tried; the last, shrunk, if none does, for
-// the text to be cut then. A word is never broken, so a long one gets a smaller face rather than losing its end.
-func (r *renderer) radarFace(text string, w, most int, faces ...font.Face) font.Face {
-	text = strings.TrimSpace(text)
-	var g font.Face
-	for _, f := range faces {
-		g = r.visuTextFace(f, text, w, most)
-		lines := r.wrap(g, text, w)
-		whole := len(lines) <= most
-		for _, l := range lines {
-			whole = whole && r.width(g, l) <= w
+// radarProblemClass says what kind of trouble the service's own text is about, by what such texts say, in the
+// order they are asked: the service did not answer in time, it answered with an error, there was no connection.
+var (
+	radarSilentText  = []string{"timeout", "timed out", "deadline exceeded"}
+	radarOfflineText = []string{"no such host", "connection refused", "connection reset", "unreachable", "no route", "dial tcp", "lookup ", "offline", "tls:"}
+	radarErrorStatus = regexp.MustCompile(`(?:^|[\s:])[45]\d\d [A-Za-z]`)
+)
+
+// radarGone is why there is no rain map, in the screen's language: the class of what went wrong (no connection,
+// the service does not answer, the service reports an error, or none of those), each with a literal key of its own.
+// The text the service or the network gave is for the log (fetchRadar writes it there), not for the screen.
+func radarGone(problem string) string {
+	p := strings.ToLower(problem)
+	has := func(words []string) bool {
+		for _, w := range words {
+			if strings.Contains(p, w) {
+				return true
+			}
 		}
-		if whole {
-			return g
-		}
+		return false
 	}
-	return g
+	switch {
+	case has(radarSilentText):
+		return tr("ui_radar_gone_silent")
+	case radarErrorStatus.MatchString(problem) || strings.Contains(p, "not found") || strings.Contains(p, "longer than"):
+		return tr("ui_radar_gone_error")
+	case has(radarOfflineText):
+		return tr("ui_radar_gone_offline")
+	}
+	return tr("ui_radar_gone_other")
 }
 
 // radarLineH is the height of one line of f, from its top to the foot of its descenders.
@@ -209,10 +230,7 @@ func (r *renderer) radarCommand(s scene) {
 	in, v := pg.In, s.radar
 	fillCanvas(r.dst, in.Ground)
 	pg.Head(tr("ui_radar"))
-	// The clock at the head's right, on the title's line, in the dim as the corner clock is.
-	t := clockText(s.now)
-	h := pg.F.Head
-	r.text(r.small, t, h.Max.X-r.width(r.small, t), h.Min.Y+(h.Dy()+capHeight(r.small))/2, in.Dim)
+	pg.Clock(clockText(s.now)) // as bright as the forecast's
 
 	key := r.weatherButton()
 	if len(v.Frames) == 0 {
@@ -237,21 +255,19 @@ func (r *renderer) radarCommand(s scene) {
 	if i == n-1 {
 		latest = tr("ui_radar_latest")
 	}
-	pg.Column("radar", []visuBlock{
-		radarTimeBlock(tr("ui_radar_asof"), label, latest),
-		radarLegendBlock(night),
-		radarWarningsBlock(s.alerts.Here, night, &rects, &idx),
-	})
+	pg.Column("radar", r.radarBlocks(pg, s.alerts.Here, night, label, latest, &rects, &idx))
 	r.alertMu.Lock()
 	r.pillsAt, r.pillsIdx = rects, idx
 	r.alertMu.Unlock()
 
-	// The board: the map, the warnings' shapes, home, the towns; at night all of it in the night's tone;
-	// the corners last, over the map.
+	// The board: the map (by night the night's, held), the warnings' shapes and the towns over it, taken to the
+	// night's tone where they are over it; then, in the page's own inks and so not taken again, home, the note's
+	// band and the corners.
 	plan := r.radarFootPlan(pg, v, n, key)
 	r.visuScale(pg.F.Scale, in)
 	board := fit.Dst
-	draw.Draw(r.dst, board, r.radarSmall.get(v.Frames, i, fit), image.Point{}, draw.Src)
+	small := r.radarSmall.get(v.Frames, i, fit, night)
+	draw.Draw(r.dst, board, small, image.Point{}, draw.Src)
 	alertShapes(r.dst.SubImage(board).(*image.RGBA), v, s.alerts.Near, fit.off(), fit.factor(), nil, &r.shapes)
 
 	arm := r.s(51) / 2
@@ -261,14 +277,18 @@ func (r *renderer) radarCommand(s scene) {
 		image.Rect(board.Min.X, board.Max.Y-arm, board.Min.X+arm, board.Max.Y),
 		image.Rect(board.Max.X-arm, board.Max.Y-arm, board.Max.X, board.Max.Y),
 	}
-	if hp := fit.at(v.Home); hp.In(board.Inset(r.s(10))) {
+	hp := fit.at(v.Home)
+	hasHome := hp.In(board.Inset(r.s(10)))
+	if hasHome {
 		spot := image.Rect(hp.X-r.s(24), hp.Y-r.s(24), hp.X+r.s(24), hp.Y+r.s(24)).Intersect(board)
-		r.radarHome(hp, in)
 		pg.Slot("radar.home", spot)
 		keep = append(keep, spot)
 	}
+	var band image.Rectangle
+	var noteFace font.Face
+	var noteText string
 	if plan.NoteOver != "" {
-		band := r.radarNoteOver(pg, plan.NoteOver, board)
+		noteFace, noteText, band = r.radarNoteBand(plan.NoteOver, board)
 		keep = append(keep, band)
 	}
 	places := make([]home.RadarPlace, 0, len(v.Places))
@@ -278,9 +298,15 @@ func (r *renderer) radarCommand(s scene) {
 		}
 	}
 	drawPlaces(r.dst, r.tiny, places, keep, func(b image.Rectangle) bool { return b.In(board) }, 14)
-	// By day the map is in its own colors; by night all of the board is in the night's.
+	// By day the map is in its own colors; by night what was laid over the night's map is taken to the night's.
 	if night {
-		r.radarNight(board)
+		r.radarNightOver(board, small)
+	}
+	if hasHome {
+		r.radarHome(hp, in)
+	}
+	if !band.Empty() {
+		r.radarNoteOver(pg, noteFace, noteText, band)
 	}
 	r.radarCorners(board, in)
 
@@ -305,16 +331,17 @@ func (r *renderer) radarKey(pg *visuPage, key image.Rectangle) {
 func (r *renderer) radarStateBlock(pg *visuPage, v home.RadarView) visuBlock {
 	title, reason := tr("loading_the_rain_map"), ""
 	if !v.Loading && v.Problem != "" {
-		title, reason = strings.TrimRight(tr("no_rain_map"), ": ： "), v.Problem
+		title, reason = strings.TrimRight(tr("no_rain_map"), ": ： "), radarGone(v.Problem) // by its class in the screen's language; the service's own words are in the log
 	}
 	room := pg.F.Column.Dy()
 	lines := func(r *renderer, w int) (hf font.Face, head []string, wf font.Face, why []string) {
-		hf = r.radarFace(title, w, 3, r.small, r.tiny)
+		// A single long word is made smaller, down to 60%, before it is cut.
+		hf = r.visuFaceIn(visuStateSteps, title, w, 3, r.small, r.tiny)
 		head = r.visuLines(hf, title, w, 3)
 		wf = r.tiny
 		most := max((room-len(head)*radarLineH(hf))/radarLineH(wf)-1, 0)
 		if reason != "" && most > 0 {
-			wf = r.visuTextFace(r.tiny, reason, w, most)
+			wf = r.visuFaceIn(visuStateSteps, reason, w, most, r.tiny)
 			why = r.visuLines(wf, reason, w, most)
 		}
 		return hf, head, wf, why
@@ -381,11 +408,52 @@ func radarTimeBlock(label, value, latest string) visuBlock {
 	}
 }
 
+// radarLegendColor is a step of the legend in the color it has on the page: by day the map's, by night the map's
+// at night (radarNightColor, the same the picture goes through), so the legend is the map's by day and by night.
+func radarLegendColor(c color.RGBA, night bool) color.RGBA {
+	if night {
+		return radarNightColor(c)
+	}
+	return c
+}
+
 // radarLegendBlock is the legend: a word over it, and a swatch in the map's color with its word for each step.
-func radarLegendBlock(night bool) visuBlock {
+// Where the column is short (compact) it is one row of three fields in the three colors, each with its word.
+func radarLegendBlock(night, compact bool) visuBlock {
 	rowH := func(r *renderer) int { return radarLineH(r.tiny) + r.s(3) }
+	if compact {
+		return visuBlock{
+			Name: "legend", Weight: 6, Keep: true,
+			Height: func(r *renderer, w int) int { return radarLineH(r.micro) + r.s(10) },
+			Draw: func(pg *visuPage, at image.Rectangle) {
+				r := pg.r
+				cell := (at.Dx() - 2*r.s(4)) / 3
+				words := make([]string, len(radarLegend))
+				for i, step := range radarLegend {
+					words[i] = radarWord(step.key)
+				}
+				f := r.micro
+				for _, w := range words {
+					if g := r.visuFaceIn(visuStateSteps, w, cell-r.s(8), 1, r.micro); g.Metrics().Height < f.Metrics().Height {
+						f = g
+					}
+				}
+				for i, step := range radarLegend {
+					b := image.Rect(at.Min.X+i*(cell+r.s(4)), at.Min.Y, at.Min.X+i*(cell+r.s(4))+cell, at.Max.Y)
+					fill := radarLegendColor(step.c, night)
+					ink := inkOn(fill)
+					if night {
+						ink = nightTone(ink)
+					}
+					r.visuFill(b, fill, 1)
+					text := r.visuFit(f, words[i], b.Dx()-r.s(8))
+					r.text(f, text, b.Min.X+(b.Dx()-r.width(f, text))/2, b.Min.Y+(b.Dy()+capHeight(f))/2, ink)
+				}
+			},
+		}
+	}
 	return visuBlock{
-		Name: "legend", Weight: 6,
+		Name: "legend", Weight: 6, Keep: true,
 		Height: func(r *renderer, w int) int { return radarLineH(r.tiny) + r.s(1) + len(radarLegend)*rowH(r) },
 		Draw: func(pg *visuPage, at image.Rectangle) {
 			r := pg.r
@@ -394,10 +462,7 @@ func radarLegendBlock(night bool) visuBlock {
 			y := at.Min.Y + radarLineH(r.tiny) + r.s(1)
 			sw, sh := r.s(26), r.s(15)
 			for _, step := range radarLegend {
-				c := step.c
-				if night {
-					c = nightTone(c)
-				}
+				c := radarLegendColor(step.c, night)
 				mid := y + radarLineH(r.tiny)/2
 				r.visuFill(image.Rect(at.Min.X, mid-sh/2, at.Min.X+sw, mid-sh/2+sh), c, 1)
 				x := at.Min.X + sw + r.s(10)
@@ -410,66 +475,81 @@ func radarLegendBlock(night bool) visuBlock {
 	}
 }
 
-// radarWarningsBlock is a pill for each kind of warning at home (three, and one for the rest), in the
-// warning's color, as wide as the column. Each is the place a tap opens that warning's page: where it was
-// drawn is handed back in rects and idx, as alertPills does for the old page.
-func radarWarningsBlock(here []home.Alert, night bool, rects *[]image.Rectangle, idx *[]int) visuBlock {
-	type pill struct {
-		label string
-		c     color.RGBA
-		idx   int
+// radarWarningsBlock is a chip for each kind of warning at home, up to most of them (the same chip the forecast
+// has), in the warning's color, as wide as the column; where there are more kinds than that the last chip
+// carries a badge with the number of the rest, which is never left out. Each chip is the place a tap opens that
+// warning's page: where it was drawn is handed back in rects and idx, as alertPills does for the old page.
+func radarWarningsBlock(here []home.Alert, most int, night bool, rects *[]image.Rectangle, idx *[]int) visuBlock {
+	kinds := alertKinds(here)
+	more := 0
+	if len(kinds) > most {
+		kinds, more = kinds[:most], len(kinds)-most
 	}
-	pills := func() []pill {
-		kinds := alertKinds(here)
-		var out []pill
-		for i, k := range kinds {
-			if i == 3 && len(kinds) > 4 {
-				out = append(out, pill{"+" + itoa(len(kinds)-i), color.RGBA{60, 56, 52, 255}, k.idx})
-				break
-			}
-			out = append(out, pill{k.event, k.color, k.idx})
+	badge := func(i int) int { // the badge is on the last chip only
+		if i == len(kinds)-1 {
+			return more
 		}
-		return out
-	}()
-	pillH := func(r *renderer) int { return max(r.s(34), capHeight(r.tiny)+r.s(18)) }
+		return 0
+	}
+	gap := func(r *renderer) int { return r.s(6) }
 	return visuBlock{
 		Name: "warnings", Weight: 8, Keep: true,
 		Height: func(r *renderer, w int) int {
-			if len(pills) == 0 {
+			if len(kinds) == 0 {
 				return 0
 			}
-			return len(pills)*pillH(r) + (len(pills)-1)*r.s(6)
+			return len(kinds)*r.visuChipH() + (len(kinds)-1)*gap(r)
 		},
 		Draw: func(pg *visuPage, at image.Rectangle) {
 			r := pg.r
 			y := at.Min.Y
-			// One face for all the pills: the smallest any of them needs.
-			pad := r.s(8)
-			room := at.Dx() - 2*pad - pillH(r)/4
-			pf := r.tiny
-			for _, p := range pills {
-				if g := r.radarFace(p.label, room, 1, r.tiny, r.micro); g.Metrics().Height < pf.Metrics().Height {
-					pf = g
+			// One face for all the chips: the smallest any of them needs.
+			f := r.tiny
+			for i, k := range kinds {
+				if g := r.visuChipFace(r.visuChipRoom(at.Dx(), badge(i)), k.event); g.Metrics().Height < f.Metrics().Height {
+					f = g
 				}
 			}
-			for _, p := range pills {
-				b := image.Rect(at.Min.X, y, at.Max.X, y+pillH(r))
-				c := p.c
-				if night {
-					c = nightTone(c)
-				}
-				ink := inkOn(c)
-				if night {
-					ink = nightTone(ink)
-				}
-				r.visuPoly(visuKeyShape(b, 0), c, 1)
-				text := r.visuFit(pf, p.label, room)
-				r.text(pf, text, b.Min.X+pad+b.Dy()/6, b.Min.Y+(b.Dy()+capHeight(pf))/2, ink)
-				*rects, *idx = append(*rects, b), append(*idx, p.idx)
-				y += pillH(r) + r.s(6)
+			for i, k := range kinds {
+				b := image.Rect(at.Min.X, y, at.Max.X, y+r.visuChipH())
+				fill, ink := visuChipInks(k.color, pg.In, night)
+				r.visuChip(b, f, k.event, badge(i), fill, ink)
+				*rects, *idx = append(*rects, b), append(*idx, k.idx)
+				y += r.visuChipH() + gap(r)
 			}
 		},
 	}
+}
+
+// radarBlocks are the column's blocks as the column is tall: the time of the picture, the legend and the warnings;
+// where they do not all fit, the warnings are condensed to one chip with the badge of the rest, then the legend to
+// one row, and then the time is what gives way: the legend, in the map's colors, is always there.
+func (r *renderer) radarBlocks(pg *visuPage, here []home.Alert, night bool, label, latest string, rects *[]image.Rectangle, idx *[]int) []visuBlock {
+	clock := radarTimeBlock(tr("ui_radar_asof"), label, latest)
+	w, room, gap := pg.F.Column.Dx(), pg.F.Column.Dy(), r.s(14)
+	tall := func(blocks ...visuBlock) bool {
+		total, n := 0, 0
+		for _, b := range blocks {
+			if h := b.Height(r, w); h > 0 {
+				total += h
+				n++
+			}
+		}
+		return total+max(n-1, 0)*gap <= room
+	}
+	var blocks []visuBlock
+	for _, try := range []struct {
+		warn    int
+		compact bool
+	}{{3, false}, {1, false}, {1, true}} {
+		*rects, *idx = nil, nil
+		blocks = []visuBlock{clock, radarLegendBlock(night, try.compact), radarWarningsBlock(here, try.warn, night, rects, idx)}
+		if tall(blocks...) {
+			return blocks
+		}
+	}
+	// The time gives way, by its weight; the legend and the warnings are Keep.
+	return blocks
 }
 
 // radarFootPlan is what goes under the board, laid out: the credit (which is always shown, whole), the note
@@ -490,9 +570,9 @@ func (r *renderer) radarFootPlan(pg *visuPage, v home.RadarView, n int, key imag
 	foot := pg.F.Foot
 	area := image.Rect(foot.Min.X, foot.Min.Y, max(key.Min.X-r.s(16), foot.Min.X+r.s(40)), foot.Max.Y)
 	// One face for the foot's lines: the largest, down to 70%, in which the credit is in two lines at most
-	// and the note in one; only past that are they cut.
+	// (broken only between its entries) and the note in one; only past that are they cut.
 	face := r.visuShrink(r.micro, func(g font.Face) bool {
-		lines := r.wrap(g, strings.TrimSpace(v.Credit), area.Dx())
+		lines := radarCreditLines(r, g, v.Credit, area.Dx())
 		if len(lines) > 2 || v.Note != "" && r.width(g, v.Note) > area.Dx() {
 			return false
 		}
@@ -503,31 +583,57 @@ func (r *renderer) radarFootPlan(pg *visuPage, v home.RadarView, n int, key imag
 		}
 		return true
 	})
-	p := radarFootPlan{Area: area, Face: face, Step: face.Metrics().Height.Ceil()}
+	p := radarFootPlan{Area: area, Face: face, Step: face.Metrics().Height.Ceil(), Top: area.Min.Y}
+	// The loop's bars stand at one place, the foot's bottom, whatever the lines above them are.
 	barsH := 0
 	if n > 1 {
-		barsH = r.s(8) + r.s(6)
+		barsH = r.s(6) + r.s(6)
+		p.Bars = image.Rect(area.Min.X, area.Max.Y-r.s(6), area.Max.X, area.Max.Y)
 	}
 	lines := max((area.Dy()-barsH)/p.Step, 1)
 	if v.Credit != "" {
-		p.Credit = r.visuLines(p.Face, v.Credit, area.Dx(), min(lines, 3))
+		p.Credit = radarCreditLines(r, p.Face, v.Credit, area.Dx())
+		if m := min(lines, 3); len(p.Credit) > m {
+			p.Credit = append(p.Credit[:m-1], strings.Join(p.Credit[m-1:], " · "))
+		}
 	}
-	used := len(p.Credit)
 	if v.Note != "" {
-		if used < lines {
+		if len(p.Credit) < lines {
 			p.Note = r.visuFit(p.Face, v.Note, area.Dx())
-			used++
 		} else {
 			p.NoteOver = v.Note
 		}
 	}
-	total := used*p.Step + barsH
-	p.Top = area.Min.Y + max((area.Dy()-total)/2, 0)
-	if n > 1 {
-		y := p.Top + used*p.Step + r.s(8)
-		p.Bars = image.Rect(area.Min.X, y, area.Max.X, y+r.s(6))
-	}
 	return p
+}
+
+// radarCreditLines is the credit in lines no wider than w in face f, broken only between its entries (the
+// parts that a "·" sets apart: a name is not split), each line as many entries as hold. A credit of one entry is
+// broken at its words.
+func radarCreditLines(r *renderer, f font.Face, credit string, w int) []string {
+	var entries []string
+	for _, e := range strings.Split(credit, "·") {
+		if e = strings.TrimSpace(e); e != "" {
+			entries = append(entries, e)
+		}
+	}
+	if len(entries) < 2 {
+		return r.wrap(f, strings.TrimSpace(credit), w)
+	}
+	var lines []string
+	cur := ""
+	for _, e := range entries {
+		next := e
+		if cur != "" {
+			next = cur + " · " + e
+		}
+		if cur != "" && r.width(f, next) > w {
+			lines, cur = append(lines, cur), e
+			continue
+		}
+		cur = next
+	}
+	return append(lines, cur)
 }
 
 // radarFootDraw writes the foot as it was planned: the note, the credit, and the loop with picture i of n lit.
@@ -536,11 +642,11 @@ func (r *renderer) radarFootDraw(pg *visuPage, p radarFootPlan, i, n int) {
 	asc := p.Face.Metrics().Ascent.Ceil()
 	y := p.Top
 	if p.Note != "" {
-		r.text(p.Face, p.Note, p.Area.Min.X, y+asc, in.Warm)
+		r.text(p.Face, p.Note, p.Area.Min.X, y+asc, in.Alert)
 		y += p.Step
 	}
 	for _, l := range p.Credit {
-		r.text(p.Face, l, p.Area.Min.X, y+asc, in.Dim)
+		r.text(p.Face, r.visuFit(p.Face, l, p.Area.Dx()), p.Area.Min.X, y+asc, in.Dim)
 		y += p.Step
 	}
 	if p.Bars.Empty() || n < 2 {
@@ -559,22 +665,28 @@ func (r *renderer) radarFootDraw(pg *visuPage, p radarFootPlan, i, n int) {
 	}
 }
 
-// radarNoteOver writes the note over the bottom of the map, on a dark band, and says where the band is.
-func (r *renderer) radarNoteOver(pg *visuPage, note string, board image.Rectangle) image.Rectangle {
+// radarNoteBand is where the note stands over the bottom of the map, in what face and cut to what: it draws nothing
+// (the places are kept off it first), radarNoteOver does, after the map is in its tone.
+func (r *renderer) radarNoteBand(note string, board image.Rectangle) (f font.Face, text string, band image.Rectangle) {
 	pad := r.s(8)
-	f := r.visuTextFace(r.micro, note, board.Dx()-2*pad, 1)
-	text := r.visuFit(f, note, board.Dx()-2*pad)
-	band := image.Rect(board.Min.X, board.Max.Y-radarLineH(f)-2*pad, board.Min.X+r.width(f, text)+2*pad, board.Max.Y)
-	washOver(r.dst, band, color.RGBA{0, 0, 0, 170})
-	r.text(f, text, band.Min.X+pad, band.Min.Y+pad+f.Metrics().Ascent.Ceil(), pg.In.Warm)
-	return band
+	f = r.visuTextFace(r.micro, note, board.Dx()-2*pad, 1)
+	text = r.visuFit(f, note, board.Dx()-2*pad)
+	band = image.Rect(board.Min.X, board.Max.Y-radarLineH(f)-2*pad, board.Min.X+r.width(f, text)+2*pad, board.Max.Y)
+	return f, text, band
 }
 
-// radarHome is the home marker: a ring in the warm color with a dark edge and a dark core, readable over rain
-// and map alike.
+// radarNoteOver writes the note on its dark band, in the page's own ink (by night the brightest).
+func (r *renderer) radarNoteOver(pg *visuPage, f font.Face, text string, band image.Rectangle) {
+	washOver(r.dst, band, color.RGBA{0, 0, 0, 170})
+	pad := r.s(8)
+	r.text(f, text, band.Min.X+pad, band.Min.Y+pad+f.Metrics().Ascent.Ceil(), pg.In.Alert)
+}
+
+// radarHome is the home marker: a ring in the bright color (by day the warm, by night the brightest) with a dark
+// edge and a dark core, readable over rain and map alike.
 func (r *renderer) radarHome(c image.Point, in visuInk) {
 	r.radarDisc(c, float64(r.s(11)), in.Ground, 0.9)
-	r.radarDisc(c, float64(r.s(10)), in.Warm, 1)
+	r.radarDisc(c, float64(r.s(10)), in.Alert, 1)
 	r.radarDisc(c, float64(r.s(7)), in.Ground, 1)
 }
 
@@ -610,15 +722,90 @@ func (r *renderer) radarCorners(b image.Rectangle, in visuInk) {
 	}
 }
 
-// radarNight takes b to the night's tone, pixel by pixel: the map, what stands on it and the words over it.
-func (r *renderer) radarNight(b image.Rectangle) {
+// The rain by night. The night's tone is a brightness, and the rain map's colors have their brightness the wrong
+// way round for it: the red of heavy rain is darker than the green of light rain. So the rain is given a
+// brightness of its own, by its color: the greens the dimmest, the yellow and the orange brighter, the red and
+// the hail's magenta the brightest. The legend takes its colors through the same (radarNightColor), so the map and
+// the legend are one, and the heavier the rain the brighter it is.
+
+// radarNightAnchors are the hues, in degrees, of the rain map's colors (rainRamp in feature/home/radar_look.go)
+// from the green of light rain down to the red, and the brightness, of 255, the night gives each.
+var radarNightAnchors = [...]struct{ hue, lum float64 }{{155, 60}, {138, 110}, {55, 180}, {32, 215}, {3, 255}}
+
+// radarNightLum is the brightness, of 255, a pixel of the rain map has by night: that of its own color where it
+// is not rain (the ground, the sea, the land), and that of its rain where it is, by its hue. A color is rain by
+// how far it is from grey, and in between the two are mixed, so the edge of the rain is as soft as by day.
+func radarNightLum(c color.RGBA) int {
+	r, g, b := int(c.R), int(c.G), int(c.B)
+	plain := (299*r + 587*g + 114*b) / 1000
+	mx, mn := max(r, g, b), min(r, g, b)
+	sat := mx - mn
+	if sat < 60 {
+		return plain
+	}
+	d := float64(sat)
+	var h float64
+	switch mx {
+	case r:
+		h = 60 * (float64(g-b) / d)
+	case g:
+		h = 60 * (2 + float64(b-r)/d)
+	default:
+		h = 60 * (4 + float64(r-g)/d)
+	}
+	if h < 0 {
+		h += 360
+	}
+	var rain float64
+	switch {
+	case h >= 295 || h <= radarNightAnchors[len(radarNightAnchors)-1].hue:
+		rain = radarNightAnchors[len(radarNightAnchors)-1].lum // the red and the magenta
+	case h > radarNightAnchors[0].hue:
+		return plain // blue, cyan: the sea, not rain
+	default:
+		for i := 1; i < len(radarNightAnchors); i++ {
+			lo, hi := radarNightAnchors[i-1], radarNightAnchors[i]
+			if h >= hi.hue {
+				rain = lo.lum + (hi.lum-lo.lum)*(lo.hue-h)/(lo.hue-hi.hue)
+				break
+			}
+		}
+	}
+	w := math.Min(1, float64(sat-60)/50)
+	return int(math.Round(float64(plain)*(1-w) + rain*w))
+}
+
+// radarNightColor is a color of the rain map as the night shows it.
+func radarNightColor(c color.RGBA) color.RGBA {
+	l := uint8(radarNightLum(c))
+	return nightTone(color.RGBA{l, l, l, 255})
+}
+
+// radarNightMap takes a reduced picture to the night's tone, pixel by pixel, in place.
+func radarNightMap(img *image.RGBA) {
+	for i := 0; i+3 < len(img.Pix); i += 4 {
+		c := radarNightColor(color.RGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], 255})
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, 0, 255
+	}
+}
+
+// radarNightOver takes to the night's tone what was drawn over the night's map in b since it was laid there:
+// the pixels that are not the map's, the warnings' shapes and the names of the places. The map is not done again.
+func (r *renderer) radarNightOver(b image.Rectangle, small *image.RGBA) {
 	b = b.Intersect(r.dst.Rect)
+	n := b.Dx() * 4
 	for y := b.Min.Y; y < b.Max.Y; y++ {
-		row := r.dst.Pix[r.dst.PixOffset(b.Min.X, y):]
-		for x := 0; x < b.Dx(); x++ {
-			p := row[x*4 : x*4+4 : x*4+4]
-			c := nightTone(color.RGBA{p[0], p[1], p[2], 255})
-			p[0], p[1], p[2], p[3] = c.R, c.G, 0, 255
+		row := r.dst.Pix[r.dst.PixOffset(b.Min.X, y):][:n:n]
+		was := small.Pix[small.PixOffset(small.Rect.Min.X, small.Rect.Min.Y+y-b.Min.Y):][:n:n]
+		if bytes.Equal(row, was) {
+			continue
+		}
+		for x := 0; x+3 < len(row); x += 4 {
+			if row[x] == was[x] && row[x+1] == was[x+1] && row[x+2] == was[x+2] {
+				continue
+			}
+			c := nightTone(color.RGBA{row[x], row[x+1], row[x+2], 255})
+			row[x], row[x+1], row[x+2], row[x+3] = c.R, c.G, 0, 255
 		}
 	}
 }

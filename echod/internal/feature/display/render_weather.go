@@ -491,12 +491,32 @@ const radarStep = 600 * time.Millisecond
 
 // weatherButton is the button at the foot of the weather page that turns between the forecast and
 // the rain map. In the layout "command" it is the key at the right end of the wide frame's foot
-// (visuFootKey), where Entwurf C has Radar.
+// (visuFootKeyFor), where Entwurf C has Radar: as wide as the longest of its labels needs (Radar, Forecast and
+// the alert page's Close), so it is one key on every page that has it, and the tap finds what is drawn.
 func (r *renderer) weatherButton() image.Rectangle {
 	if commandOn() {
-		return visuFootKey(r.w, r.h, r.textSize)
+		return r.visuFootKeyFor(tr("ui_radar"), tr("ui_forecast"), tr("close"))
 	}
 	return image.Rect(r.w-r.margin-r.s(150), r.h-r.s(100), r.w-r.margin, r.h-r.s(52))
+}
+
+// weatherSkyOver lays the forecast page's moving sky (rain, snow, the bolt) over the page just drawn. In the layout
+// "command" the sky is over the ground only: the head (the title and the clock), the column of today and the board
+// of the days are put back as the page drew them, so that no drop, flake or flash crosses a word or a number. In
+// the other layouts it is what it always was.
+func (r *renderer) weatherSkyOver(s scene) {
+	r.sky(s.sky, s.now, r.dst.Rect, image.Rect(r.w/2-r.s(80), r.s(70), r.w/2-r.s(10), r.s(400))) // the bolt strikes in the gap between today's reading and the five days
+	if !commandOn() || s.sky == fxNone || len(r.weatherKept) != len(r.dst.Pix) {
+		return
+	}
+	a := visuFrame(r.w, r.h, visuWide, true, r.textSize)
+	for _, b := range []image.Rectangle{a.Head, a.Column, a.Board} {
+		b = b.Intersect(r.dst.Rect)
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			from, to := r.dst.PixOffset(b.Min.X, y), r.dst.PixOffset(b.Max.X, y)
+			copy(r.dst.Pix[from:to], r.weatherKept[from:to])
+		}
+	}
 }
 
 // weatherToggle is that button drawn, with its label centered in it. The box is scaled along with the

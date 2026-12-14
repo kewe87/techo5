@@ -561,8 +561,8 @@ func TestRadarPageStaysInItsAreas(t *testing.T) {
 				r.alertMu.Lock()
 				pills := slices.Clone(r.pillsAt)
 				r.alertMu.Unlock()
-				if want := map[bool]int{true: 3, false: 0}[name == "rain"]; len(pills) != want {
-					t.Errorf("%s: %d pills, want %d", what, len(pills), want)
+				if n := len(pills); name == "rain" && n != 3 && n != 1 || name != "rain" && n != 0 { // three chips, or one with the badge where the column is short
+					t.Errorf("%s: %d pills", what, n)
 				}
 				for _, p := range pills {
 					if !p.In(a.Column) || p.Overlaps(a.Ring) {
@@ -605,7 +605,7 @@ func TestRadarFootKeepsTheCreditWhole(t *testing.T) {
 		s := radarScene(radarFrames(6, show8Wide, show8High, nil), true, home.AlertView{})
 		pg := newVisuPage(r, visuWide, true, c.night)
 		p := r.radarFootPlan(pg, s.radar, 6, r.weatherButton())
-		if got := strings.Join(p.Credit, " "); got != s.radar.Credit {
+		if got := strings.Join(p.Credit, " · "); got != s.radar.Credit {
 			t.Errorf("%s: the credit shows as %q", c, got)
 		}
 		if p.Note == "" && p.NoteOver == "" || p.Note != "" && p.NoteOver != "" {
