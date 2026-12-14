@@ -517,10 +517,10 @@ func radarStates() map[string]scene {
 	gone.radar.Problem = "the service answered 503 Service Unavailable for every one of the pictures asked for, twice"
 	gone.radar.Credit = ""
 	return map[string]scene{
-		"rain":     radarScene(frames, true, radarWarnings()),
+		"rain":      radarScene(frames, true, radarWarnings()),
 		"rain-bare": radarScene(frames, false, home.AlertView{}),
-		"loading":  loading,
-		"gone":     gone,
+		"loading":   loading,
+		"gone":      gone,
 	}
 }
 
@@ -798,6 +798,15 @@ func BenchmarkRadarPage(b *testing.B) {
 				r.draw(s)
 			}
 		})
+	}
+}
+
+// BenchmarkRadarReduce is the one-time cost of reducing a picture for the board.
+func BenchmarkRadarReduce(b *testing.B) {
+	src := radarFrames(1, show8Wide, show8High, radarSampleMap)[0].Image
+	fit := radarFitFor(visuFrame(show8Wide, show8High, visuWide, true, 0).Board, show8Wide, show8High)
+	for i := 0; i < b.N; i++ {
+		radarReduce(src, fit)
 	}
 }
 
