@@ -22,5 +22,8 @@
   },
   "on": {
     "style": "glow"
+  },
+  "pages": {
+    "layout": "command"
   }
 }

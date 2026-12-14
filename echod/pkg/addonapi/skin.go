@@ -102,11 +102,29 @@ func ValidSkinPack(pack []byte, files map[string][]byte) ([]string, error) {
 	if used > MaxSkinBudget {
 		return nil, tooLarge("a skin pack's pictures take %d bytes decoded; at most %d", used, MaxSkinBudget)
 	}
+	if err := skinPackPagesRefused(pack); err != nil {
+		return nil, err
+	}
 	_, warnings, err := skinpack.Parse(pack, files, skinpack.Options{})
 	if err != nil {
 		return warnings, bad("the skin pack is refused: %v", err)
 	}
 	return warnings, nil
+}
+
+// skinPackPagesRefused says why a pack with a "pages" part is refused: that part (the layout of the
+// device's pages, such as the forecast and the calendar) is the built-in skins' own, and the format is
+// not open to add-ons yet. The device refuses the pack too (it is an unknown field to the format), but
+// with less of a reason.
+func skinPackPagesRefused(pack []byte) error {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(pack, &top) != nil {
+		return nil // not JSON, or not an object: Parse says what is wrong
+	}
+	if _, ok := top["pages"]; ok {
+		return bad("the skin pack is refused: its \"pages\" part is for the device's own skins and is not open to add-ons yet; leave it out")
+	}
+	return nil
 }
 
 // PutSkinFile gives the device one picture of the add-on's skin pack, by the name the pack gives it;
@@ -127,6 +145,9 @@ func (c *Client) PutSkinFile(ctx context.Context, name string, b []byte) (ImageB
 func (c *Client) SetSkinPack(ctx context.Context, pack []byte) ([]string, error) {
 	if !json.Valid(pack) {
 		return nil, bad("a skin pack is JSON")
+	}
+	if err := skinPackPagesRefused(pack); err != nil {
+		return nil, err
 	}
 	var out SkinResult
 	err := c.Call(ctx, OpSkinPack, SkinPack{Pack: pack}, &out)

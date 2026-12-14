@@ -1411,6 +1411,12 @@ func TestTheSkinFits(t *testing.T) {
 }
 ```
 
+**No `pages` part.** The device's own skins can name how the pages are laid out (`"pages": {"layout":
+"command"}`, which puts the small Jarvis ring at the bottom left of the Show 8 and keeps it there after a
+talk). That format is not open to add-ons yet: a pack with a `pages` part is refused. `ValidSkinPack` and
+`SetSkinPack` in Go say why (`its "pages" part is for the device's own skins and is not open to add-ons
+yet; leave it out`); the device itself refuses it as an unknown field.
+
 ### skin.clear
 
 Arguments: `{}`. Lets the add-on's skin pack and every file it put go; the screen wears no skin until
