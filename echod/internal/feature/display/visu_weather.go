@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	"math"
 	"strconv"
+	"strings"
 
 	"golang.org/x/image/font"
 
@@ -254,7 +255,7 @@ func (r *renderer) visuIcon(cond string, box image.Rectangle, night bool) {
 	if !ok {
 		b = visuIconBox["cloudy"] // weatherIcon's own default
 	}
-	w := min(float64(box.Dx())/(b[1]-b[0]), float64(box.Dy())/(b[3]-b[2]))
+	w := min(float64(box.Dx()-2)/(b[1]-b[0]), float64(box.Dy()-2)/(b[3]-b[2])) // a pixel to spare for the soft edge
 	cx := float64(box.Min.X+box.Max.X)/2 - (b[0]+b[1])/2*w
 	cy := float64(box.Min.Y+box.Max.Y)/2 - (b[2]+b[3])/2*w
 	var before *image.RGBA
@@ -542,7 +543,7 @@ func (r *renderer) visuWeatherPage(s scene) {
 // visuWeatherPress shows the key under the finger: the kept copy of the page has it as it stands, and a press
 // on it is drawn over the copy, as the tap finds it (the button's own rectangle).
 func (r *renderer) visuWeatherPress(s scene) {
-	if !commandOn() || !r.press.on || r.press.shown || !r.press.at.In(r.weatherButton()) {
+	if !r.press.on || r.press.shown || !commandOn() || !r.press.at.In(r.weatherButton()) {
 		return
 	}
 	in := visuInks(nightNow(s.now))
@@ -552,11 +553,28 @@ func (r *renderer) visuWeatherPress(s scene) {
 	r.press.shown = true
 }
 
+// visuWeatherSlotsKnown is whether the kept copy of the page may be shown as it is: the renderer still has the
+// places the page named (a frame of another page since then has taken them: the page is then drawn again), or
+// the page has none.
+func (r *renderer) visuWeatherSlotsKnown(s scene, cond string, command bool) bool {
+	if !command || cond == "" && len(s.forecast) < 2 {
+		return true
+	}
+	r.visu.mu.Lock()
+	defer r.visu.mu.Unlock()
+	for _, sl := range r.visu.seen {
+		if strings.HasPrefix(sl.Name, "weather.") {
+			return true
+		}
+	}
+	return false
+}
+
 // visuWeatherSig is what the command layout's page shows that the kept copy's key does not have: whether it
 // is night, the skin (the pack's colors and its blocks), and the alerts in force with their colors. A number,
 // so a frame that is kept allocates nothing to compare it.
-func visuWeatherSig(s scene) uint64 {
-	if !commandOn() {
+func visuWeatherSig(s scene, command bool) uint64 {
+	if !command {
 		return 0
 	}
 	h := uint64(14695981039346656037)

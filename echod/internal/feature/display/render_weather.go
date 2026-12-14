@@ -105,7 +105,8 @@ func (r *renderer) weatherPageKept(s scene) {
 	defer r.visuWeatherPress(s)
 	cond := weatherNow(s.weather, s.forecast, s.now)
 	// The drifting cloud is the other layouts' background; the layout "command" has none behind its rows.
-	drifting := s.sky == fxCloudy && !commandOn()
+	command := commandOn()
+	drifting := s.sky == fxCloudy && !command
 	tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sunPlaced, s.sky)
 	tintStep := uint8(math.Round(tintW * 64))
 	key := weatherCacheKey{
@@ -114,13 +115,16 @@ func (r *renderer) weatherPageKept(s scene) {
 		walnut: walnut, cream: cream, amber: amber, dim: dim, ember: ember,
 		lang: screenLang(), font: r.font, fontGen: r.fontGen, textSize: r.textSize,
 		cond: cond, drifting: drifting, tintColor: tintCol, tintStep: tintStep,
-		visu: visuWeatherSig(s),
+		visu: visuWeatherSig(s, command),
 	}
 	ready := len(r.weatherKept) == len(r.dst.Pix) &&
 		(!drifting || (len(r.weatherBg) == len(r.dst.Pix) && len(r.weatherSky) == r.h &&
 			len(r.weatherTrans) == len(r.dst.Pix)/4 && r.weatherCloud != nil))
-	if key == r.weatherKey && forecastDaysEqual(r.weatherDays, s.forecast) && ready {
+	if key == r.weatherKey && forecastDaysEqual(r.weatherDays, s.forecast) && ready && r.visuWeatherSlotsKnown(s, cond, command) {
 		copy(r.dst.Pix, r.weatherKept)
+		if command {
+			r.visuSlotsHold() // the copy has the places of the page it copies
+		}
 		if drifting {
 			r.drawDriftingCloud(s.now)
 		}

@@ -436,7 +436,16 @@ func TestVisuTheStripsBeginRightOfTheField(t *testing.T) {
 		}
 	}
 	// It is there, along the foot.
-	if plain.RGBAAt(show8Wide/2, show8High-30) == loud.RGBAAt(show8Wide/2, show8High-30) {
+	// (Not at one pixel: what the page has behind the bar is its own, and the forecast's has nothing there.)
+	along := 0
+	for y := show8High - 150; y < show8High; y++ {
+		for x := field.Max.X; x < show8Wide; x++ {
+			if plain.RGBAAt(x, y) != loud.RGBAAt(x, y) {
+				along++
+			}
+		}
+	}
+	if along == 0 {
 		t.Error("no volume bar")
 	}
 
