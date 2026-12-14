@@ -349,6 +349,12 @@ type jarvisOverlayIn struct {
 	band  image.Rectangle
 	// tag is what the GPU counts the frames under (fxStatsTag).
 	tag uint32
+
+	// rest is how far the ring is on its way to the ring at rest, or from it (visu_ring.go): 0 for a ring
+	// that is not, 1 for the CPU's ring at its stand. cornerR, where it is not 0, is the scale of the
+	// ring in the corner, which the corner's size says otherwise.
+	rest    float64
+	cornerR float64
 }
 
 // jarvisScrim is how dark the shade behind the ring in the corner goes over a page.
@@ -399,7 +405,11 @@ func jarvisGPUOverlay(in jarvisOverlayIn) *gpu.Overlay {
 	}
 	p[17] = [4]float32{float32(in.ground.R) / 255, float32(in.ground.G) / 255, float32(in.ground.B) / 255, layer}
 	cc := in.corner
-	p[18] = [4]float32{float32(cc.Min.X+cc.Max.X) / 2, float32(cc.Min.Y+cc.Max.Y) / 2, float32(float64(cc.Dx()) / 2 / jarvisReach), jarvisScrim}
+	cornerR := float64(cc.Dx()) / 2 / jarvisReach
+	if in.cornerR > 0 {
+		cornerR = in.cornerR
+	}
+	p[18] = [4]float32{float32(cc.Min.X+cc.Max.X) / 2, float32(cc.Min.Y+cc.Max.Y) / 2, float32(cornerR), jarvisScrim}
 	p[22] = [4]float32{ePrev, 0, jarvisVoiceTau, 0}
 
 	o := &gpu.Overlay{
@@ -425,6 +435,7 @@ func jarvisGPUOverlay(in jarvisOverlayIn) *gpu.Overlay {
 		p[28], p[29], p[30] = rgb(name), rgb(word), rgb(wordHot)
 		o.Textures = []gpu.FxTexture{{Slot: 0, W: s.w, H: s.h, Pix: s.pix, Gen: s.gen}}
 	}
+	jarvisRestMix(p, in.rest, now)
 	return o
 }
 

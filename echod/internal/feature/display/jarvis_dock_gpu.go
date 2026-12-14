@@ -20,13 +20,9 @@ import (
 // texture path does not work on a device (it has not run on one before the dock).
 var jarvisHUDTexture = true
 
-// dockCorner is the square the small ring takes in the corner, whatever page is up: from the margin along
-// the right and the top, as the Jarvis skin's ring at rest has it, with no exceptions.
-func (r *renderer) dockCorner() image.Rectangle {
-	d := 2 * r.s(44)
-	right := r.w - r.margin
-	return image.Rect(right-d, r.s(20), right, r.s(20)+d)
-}
+// dockCorner is the square the small ring takes in the corner, whatever page is up: the one the Jarvis
+// skin's ring at rest has (ringCorner), with no exceptions.
+func (r *renderer) dockCorner() image.Rectangle { return r.ringCorner() }
 
 // settledSprings are the springs of the ring in the middle with all of it there and nothing docking.
 func settledSprings() [3]dockSpringParams {
@@ -107,12 +103,21 @@ func (r *renderer) jarvisCompose(s scene, v *eqView, band image.Rectangle, groun
 	t := float64(s.now.UnixMilli()%(1<<40)) / 1000
 	jarvisNow(jarvisFor(v.phase, failed), v.phase, s.now, t)
 	st := &jarvisState
-	line, hot, glows, gain := jarvisColors(v.night, st.look.warn, ground)
+	// How far the ring is on its way to the ring at rest, or from it (dockOut.Rest): 0 for a ring that is not.
+	rest := 0.0
+	if s.dock.out.Overlay {
+		rest = s.dock.out.Rest
+	}
+	line, hot, glows, gain := jarvisColors(v.night, st.look.warn*(1-rest), ground)
 	R := max(math.Round(float64(keptBand(band).Dy())*jarvisBandOf), 8)
 	cx, cy := (band.Min.X+band.Max.X)/2, (band.Min.Y+band.Max.Y)/2
 	in := jarvisOverlayIn{
 		cx: cx, cy: cy, R: R, corner: r.dockCorner(), v: v, line: line, hot: hot, gain: gain, ground: ground,
 		failed: failed, now: s.now, springs: c.springs, layer: c.layer, keep: c.keep, band: band, tag: c.tag,
+		rest: rest,
+	}
+	if commandOn() {
+		in.cornerR = restScale(in.corner) // the ring at rest has a whole pixel's scale
 	}
 	if jarvisHUDTexture {
 		in.strip = r.jarvisStripFor(jarvisWord(v.phase, failed, s.now), glows)

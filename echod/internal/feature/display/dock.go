@@ -64,6 +64,12 @@ const (
 	// dockTapAt is how far into the corner the ring is when a finger on the page is the page's (before
 	// that the buttons are half there: a tap is the turn screen's, a tap on the assistant).
 	dockTapAt = 0.9
+	// dockRestF is how much of the ring is there once the talk is over, in the layout "command": the ring
+	// stays at rest in the corner (dockIn.Rest). The GPU's ring in the corner is lit to 0.8 whatever it
+	// was in the middle, which is the ring at rest's gain over its brightness (jarvisRestGain,
+	// jarvisRestBright): f of that light is the CPU ring's own, whatever the night's gain is, and the
+	// frame that takes the page over from the GPU shows the same ring (visu_ring.go).
+	dockRestF = jarvisRestBright
 )
 
 // dockIn is everything the machine is told in a step, from the voice, the screen and the display.
@@ -94,6 +100,11 @@ type dockIn struct {
 	// ground.
 	Want  string
 	Drawn string
+
+	// Rest: the layout is "command": after a talk with a page the ring does not go out, it goes to rest in
+	// the corner and stays, the CPU's from there on. RestShown: the last frame drew the CPU's ring at rest
+	// in the corner (a page or the home screen), so that a talk begins from it and not from the middle.
+	Rest, RestShown bool
 }
 
 // dockRelease is what the display is to do with the page, once, in the step that says it.
@@ -122,6 +133,9 @@ type dockOut struct {
 	K, V, F, PV, Reveal float64
 	// KDraw is K for a screen that cannot slide: 0 or 1.
 	KDraw float64
+	// Rest is how far the ring is to the ring at rest: 1 once it is there (it stands, or is handed over to
+	// the CPU's), 0 for a ring that is not on its way to it or from it.
+	Rest float64
 
 	// Page is the page the canvas is to hold, "" for the ground. Swap says it is not the page of the last
 	// step: the display draws it into the canvas with this request. The machine only changes it when none
@@ -155,6 +169,7 @@ type dockMachine struct {
 
 	k, f, pv dockSpring
 	intent   bool   // the page is to stand and the ring to be in the corner
+	rest     bool   // the ring is at rest or on its way to it or from it (dockRestF)
 	page     string // the page the canvas holds ("" the ground), whatever it shows of it
 
 	active  bool
@@ -181,9 +196,18 @@ func (m *dockMachine) start() {
 	m.pv = dockSpring{x: 1, target: 1, omega: dockOmegaPage}
 }
 
+// startRest takes the screen for a talk from the ring at rest in the corner, which the CPU drew: the
+// ring is there at rest and grows from it, to the middle.
+func (m *dockMachine) startRest() {
+	m.start()
+	m.k = dockSpring{x: 1, omega: dockOmega}
+	m.f = dockSpring{x: dockRestF, target: 1, omega: dockOmega}
+	m.rest = true
+}
+
 // cut is the machine let go of at once: nothing of it is left, and nothing is slid.
 func (m *dockMachine) cut() {
-	m.engaged, m.intent, m.page = false, false, ""
+	m.engaged, m.intent, m.rest, m.page = false, false, false, ""
 	m.k, m.f, m.pv = dockSpring{}, dockSpring{}, dockSpring{}
 }
 
@@ -204,12 +228,31 @@ func (m *dockMachine) state(want string) string {
 		return dockDocking
 	case m.f.target == 1:
 		return dockDocked
+	case m.resting():
+		// The ring is on its way to rest, or there: it stands once it is as dim as it stays.
+		if m.f.x != m.f.target {
+			return dockFading
+		}
+		if m.pv.x >= dockArrived && m.page == want {
+			return dockStanding
+		}
 	case m.f.x > dockGone:
 		return dockFading
 	case m.pv.x >= dockArrived && m.page == want:
 		return dockStanding
 	}
 	return dockDocking // the page is changing under a ring that is out
+}
+
+// resting is whether the ring is going to rest (or is at it) rather than out.
+func (m *dockMachine) resting() bool { return m.rest && m.f.target == dockRestF }
+
+// restWeight is how far the ring is to the ring at rest (dockOut.Rest): from its full light to the rest's.
+func (m *dockMachine) restWeight() float64 {
+	if !m.rest {
+		return 0
+	}
+	return clamp01((1 - m.f.x) / (1 - dockRestF))
 }
 
 // Step moves the machine on to now with what it is told, and says where it is. A time before the last
@@ -253,14 +296,20 @@ func (m *dockMachine) Step(now time.Time, in dockIn) dockOut {
 	switch {
 	case !m.engaged && active:
 		m.start()
+		if in.Rest && in.RestShown {
+			m.startRest() // the ring at rest is there on the screen: it grows from it
+		}
 		if rising && want != "" && want == before {
 			// A page nobody has put away from the talk before: this talk uses it up. One that came
 			// with the talk's first step is this talk's.
 			want, release, why = "", dockConsumed, "new talk"
 		}
 	case m.engaged && rising:
-		// The microphones are open: the ring is all there at once, not coming back by a spring.
-		m.f.jump(1)
+		// The microphones are open: the ring is all there at once, not coming back by a spring. (The ring at
+		// rest is there already and comes up to its light, the way the rest has it.)
+		if !m.rest {
+			m.f.jump(1)
+		}
 		if m.intent && now.Sub(m.endedAt) >= dockFollow {
 			m.intent, want, release, why = false, "", dockConsumed, "new talk"
 		}
@@ -296,7 +345,17 @@ func (m *dockMachine) Step(now time.Time, in dockIn) dockOut {
 		}
 	}
 	m.k.retarget(b2f(m.intent))
-	m.f.retarget(b2f(active || in.Failed))
+	switch {
+	case in.Rest && !active && !in.Failed && (m.intent || want != ""):
+		// The talk is over and a page is up or on its way: the ring does not go out, it goes to rest.
+		m.rest = true
+		m.f.retarget(dockRestF)
+	default:
+		if m.rest && (!active || m.f.x == 1) {
+			m.rest = false // out the way it always went, or back to its full light
+		}
+		m.f.retarget(b2f(active || in.Failed))
+	}
 
 	if m.page != want {
 		if m.state(want) == dockStanding {
@@ -339,7 +398,11 @@ func (m *dockMachine) out(now time.Time, in dockIn, active bool, want string, re
 	o.Overlay = o.State != dockStanding
 	o.K, o.V = m.k.x, m.k.v
 	o.F, o.PV = m.f.x, m.pv.x
+	if m.rest && o.F < dockRestF {
+		o.F = dockRestF // a spring that was turned round on its way may swing under it: the ring is never dimmer than at rest
+	}
 	o.Reveal = dockReveal(o.K, o.PV)
+	o.Rest = m.restWeight()
 	o.KDraw = b2f(o.K >= 0.5)
 	if in.GPU {
 		o.KDraw = o.K

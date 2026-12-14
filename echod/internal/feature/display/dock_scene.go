@@ -182,12 +182,17 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	}
 	blocked := dk.blocked || s.call.Phase != phone.Idle || s.ring.any()
 	before := dk.out
+	rest, restShown := commandOn(), false
+	if rest && d.r != nil {
+		// The ring at rest the last frame drew in its field: a talk begins from it (visu_ring.go).
+		restShown = restSeenAt() == ringFieldFor(d.r.w, d.r.h)
+	}
 	d.mu.Unlock()
 
 	out := dk.m.Step(now, dockIn{
 		Enabled: enabled, Blocked: blocked, GPU: true, Night: nightNow(now),
 		Phase: phase, Audio: view.Audio, GapLeft: turnGapLeft(now, at), Failed: view.Failed != "",
-		Want: want, Drawn: drawn,
+		Want: want, Drawn: drawn, Rest: rest, RestShown: restShown,
 	})
 
 	// The canvas is the page's layer while the machine has a page in it, whether it is wanted or on its way
