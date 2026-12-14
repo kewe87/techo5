@@ -512,8 +512,7 @@ func radarWarningsBlock(here []home.Alert, most int, night bool, rects *[]image.
 			}
 			for i, k := range kinds {
 				b := image.Rect(at.Min.X, y, at.Max.X, y+r.visuChipH())
-				fill, ink := visuChipInks(k.color, pg.In, night)
-				r.visuChip(b, f, k.event, badge(i), fill, ink)
+				r.visuChip(b, f, k.event, badge(i), visuChipInks(k.color, pg.In, night))
 				*rects, *idx = append(*rects, b), append(*idx, k.idx)
 				y += r.visuChipH() + gap(r)
 			}

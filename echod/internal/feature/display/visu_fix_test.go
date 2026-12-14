@@ -63,9 +63,11 @@ func boxOf(img *image.RGBA, b image.Rectangle, c color.RGBA, d int) image.Rectan
 	return out
 }
 
-// darkened is c under the chip's badge: black over it at 35%.
+// darkened is c under the chip's badge: the day's ground over it at half.
 func darkened(c color.RGBA) color.RGBA {
-	return color.RGBA{uint8(float64(c.R) * 0.65), uint8(float64(c.G) * 0.65), uint8(float64(c.B) * 0.65), 255}
+	g, a := visuInks(false).Ground, 128.0/255
+	mix := func(c, g uint8) uint8 { return uint8(float64(c)*(1-a) + float64(g)*a) }
+	return color.RGBA{mix(c.R, g.R), mix(c.G, g.G), mix(c.B, g.B), 255}
 }
 
 // radarBands is a map with a stripe of each of the legend's three colors, light, moderate and heavy, left to right.
