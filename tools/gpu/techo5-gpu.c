@@ -108,7 +108,11 @@ enum {
 				// request, its times moving on; a[6] the texture slots it reads, a bit each,
 				// ADDON_TEX0 and the three above only; fd: ADDON_FLOATS floats (see struct
 				// addon_in), passed when the buffer is new. The reply's a[0], a[1] are the every
-				// and the for it was drawn with.
+				// and the for it was drawn with, and a[2] what the meter has seen of the program
+				// (ADDON_F_* in the low byte, its last draw in microseconds above them): a
+				// program it let go for being slow is unloaded, and a request for it is refused
+				// with ECANCELED until the slot is given a program again (see "the meter of an
+				// add-on's draws").
 	OP_LIFT = 9,		// the gain every present from now draws its pixels with, for a backlight turned down
 				// by as much (echod's screen/lift.go): a[0] the gain in 1/65536, 0 or 65536 and
 				// under being none; a[1] bit 0: draw the last canvas again with it now, which is
@@ -496,6 +500,30 @@ static const char *fs_planar =
 #define ADDON_PARAMS 16
 #define ADDON_AGE_MAX 3600.0f	// seconds: time and the ages of the beat and the flash wrap or stop here
 
+// How long an add-on's program may keep the GPU, as this process holds it to once it is drawing (see "the
+// meter of an add-on's draws"). Proposals, none measured on a device yet: they are to be set from what the
+// Show 8 does, and they are all here and nowhere else.
+#define ADDON_BUDGET_US 8000		// a draw (the program's own, glFinish to glFinish) over this is a slow one
+#define ADDON_SLOW_COUNT 5		// the soft threshold: this many slow draws among
+#define ADDON_SLOW_WINDOW 30		// the last this many of a program's draws, and it is let go
+#define ADDON_HARD_US 100000		// the hard threshold: one draw over this, and it is let go at once
+
+// A reply to OP_FX_ADDON carries, in its a[2], what this process has seen of the program asked for: these
+// flags in the low byte and the program's last draw in microseconds above them (ADDON_LAST_SHIFT, at most
+// 2^24 - 1).
+#define ADDON_F_SLOW 1			// the soft threshold was reached: the program is unloaded
+#define ADDON_F_HARD 2			// the hard threshold was reached: unloaded, and the GPU answered a probe
+#define ADDON_LAST_SHIFT 8
+
+// What the meter of one program has seen. One per program slot, and a program's own: another program's
+// draws neither count against it nor are counted for it. It begins again when its slot is given a program.
+struct addon_meter {
+	uint32_t draws;		// drawn since it was loaded
+	uint32_t slow;		// bit i (0 the latest): the i'th latest counted draw was a slow one
+	uint32_t last_us;	// the latest draw's time, saturated
+	uint32_t flags;		// ADDON_F_*, kept until the slot is given another program
+};
+
 // addon_in is OP_FX_ADDON's buffer, floats, as the program is given them (see "add-on looks").
 struct addon_in {
 	float time, level, phase, fade;
@@ -574,6 +602,7 @@ static struct {
 	double ad_t0;
 	int ad_live;
 	GLuint ad_dummy;
+	struct addon_meter ad_meter[FX_PROGRAMS]; // a program's draws, by its slot (see "the meter ...")
 
 	// effects: each program's source and its variants (by V_LIFT and V_TONE), the textures and their
 	// pixels, the parameters' buffer, and the frame in hand: its program, its parameters as they were
@@ -1355,6 +1384,7 @@ static int fx_set_program(struct req *r, int *fd, struct rep *out)
 	free(g.fx_src[slot]);
 	g.fx_src[slot] = src;
 	g.fx_pass[slot] = r->a[1] <= 3 ? r->a[1] : 0;
+	memset(&g.ad_meter[slot], 0, sizeof(g.ad_meter[slot])); // a program of its own is not judged by the last one's draws
 	// Compiled now, so that a shader this GPU's compiler will not take is refused here, with what
 	// the compiler said, and not at the first frame it is wanted for.
 	gl_log[0] = 0;
@@ -2223,32 +2253,17 @@ static int addon_in_ok(struct addon_in *in)
 	return 1;
 }
 
-// addon_draw draws the canvas as it is, then the look in hand over its rectangle, and shows it.
-static int addon_draw(void)
+// addon_bind makes prog, an add-on's program, ready to draw the look in hand (g.ad_in over the rectangle g.ad_x0
+// to g.ad_y1, and the pictures g.ad_reads) at the times tm, sb and sf: its numbers and its pictures, and
+// nothing of the canvas.
+static void addon_bind(GLuint prog, float tm, float sb, float sf)
 {
-	if (panel())
-		return -EIO;
-	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
-		return -EINVAL;
-	GLuint prog = fx_program(g.ad_slot);
-	if (!prog || g.fx_pass[g.ad_slot] != 3)
-		return -EINVAL;
 	if (!g.ad_dummy) {
 		static const uint8_t clear[4];
 		g.ad_dummy = texture();
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, clear);
 	}
 	const struct addon_in *in = &g.ad_in;
-	// The numbers' times go on from the request, a self-drawn look's clock; never far (it is drawn
-	// again for ADDON_FOR_MAX ms at most), so one turn round the hour is all it can need.
-	float el = (float)((now_ms() - g.ad_t0) / 1000);
-	el = el < 0 ? 0 : el > 1 ? 1 : el;
-	float tm = in->time + el;
-	if (tm >= ADDON_AGE_MAX)
-		tm -= ADDON_AGE_MAX;
-	float sb = in->since_beat + el, sf = in->since_flash + el;
-	sb = sb > ADDON_AGE_MAX ? ADDON_AGE_MAX : sb;
-	sf = sf > ADDON_AGE_MAX ? ADDON_AGE_MAX : sf;
 	glUseProgram(prog);
 	// Nothing of the canvas is bound: unit 0 and each of the program's pictures it does not read are one
 	// clear pixel.
@@ -2276,6 +2291,147 @@ static int addon_draw(void)
 	glUniform4f(glGetUniformLocation(prog, "prm1"), in->prm[4], in->prm[5], in->prm[6], in->prm[7]);
 	glUniform4f(glGetUniformLocation(prog, "prm2"), in->prm[8], in->prm[9], in->prm[10], in->prm[11]);
 	glUniform4f(glGetUniformLocation(prog, "prm3"), in->prm[12], in->prm[13], in->prm[14], in->prm[15]);
+}
+
+// ---- the meter of an add-on's draws ----
+//
+// A program is let to draw as long as it keeps to what the Show 8 can spare (echod's own canvas, the clock and
+// an alarm are drawn by the same GPU, in the same process), and this is where it is held to that, whatever the
+// check of its shader found: its draw is timed, glFinish to glFinish, each time it is drawn,
+// by this process, not echod. Two thresholds, each its program's own (struct addon_meter):
+//
+//   - soft: ADDON_SLOW_COUNT of its last ADDON_SLOW_WINDOW draws took more than ADDON_BUDGET_US;
+//   - hard: one draw took more than ADDON_HARD_US. The GPU is then asked for a 1x1 picture of a color known
+//     beforehand (alive_probe), and should it not give it, this process ends (70, as the kbase patch does),
+//     which echod sees and draws on the cores for.
+//
+// Either way the program is unloaded, and no longer drawn by itself: the reply of the request that did it
+// says so (ADDON_F_*), and so does that of any that asks for the program after, which is refused (ECANCELED).
+// A program's first draw is timed and told but counts for neither: the driver builds the draw's own state
+// then, which says nothing of the program (the check of the shader ran it before, and the kernel's own job
+// timeout is behind this).
+//
+// Test builds only (-DTECHO5_GPU_TEST): TECHO5_GPU_SLOW=<us>[@<time>] has each draw of a program wait that many
+// microseconds more, inside the timed part, when the program's time is at least <time> seconds (0: all);
+// TECHO5_GPU_PROBE_FAIL set has alive_probe say the GPU did not answer.
+
+#ifdef TECHO5_GPU_TEST
+static void test_slow(float tm)
+{
+	const char *s = getenv("TECHO5_GPU_SLOW");
+	if (!s)
+		return;
+	char *at = NULL;
+	double us = strtod(s, &at), from = *at == '@' ? strtod(at + 1, NULL) : 0;
+	if (us > 0 && tm >= from)
+		usleep((useconds_t)us);
+}
+#define TEST_SLOW(tm) test_slow(tm)
+#else
+#define TEST_SLOW(tm) ((void)0)
+#endif
+
+// meter_note takes one draw of m's program, us microseconds, and says which thresholds it reached now.
+static uint32_t meter_note(struct addon_meter *m, double us)
+{
+	m->last_us = us >= (1 << 24) - 1 ? (1 << 24) - 1 : us < 0 ? 0 : (uint32_t)us;
+	if (m->draws++ == 0)
+		return 0;
+	m->slow = (m->slow << 1 | (us > ADDON_BUDGET_US)) & (uint32_t)((1ull << ADDON_SLOW_WINDOW) - 1);
+	uint32_t f = 0;
+	if (us > ADDON_HARD_US)
+		f |= ADDON_F_HARD;
+	else if (__builtin_popcount(m->slow) >= ADDON_SLOW_COUNT)
+		f |= ADDON_F_SLOW;
+	m->flags |= f;
+	return f;
+}
+
+// meter_word is what a reply's a[2] says of m.
+static uint32_t meter_word(const struct addon_meter *m)
+{
+	return m->flags | m->last_us << ADDON_LAST_SHIFT;
+}
+
+static const char *fs_probe =
+	"precision mediump float;\n"
+	"void main() { gl_FragColor = vec4(0.25, 0.5, 0.75, 1.0); }\n";
+
+// alive_probe is whether the GPU still draws: a 1x1 picture of a color it is read back as. It makes the
+// context's framebuffer something else, so the caller makes the panel its target again.
+static int alive_probe(void)
+{
+#ifdef TECHO5_GPU_TEST
+	if (getenv("TECHO5_GPU_PROBE_FAIL"))
+		return 0;
+#endif
+	GLuint prog = program(vs_quad, "", fs_probe), tex, fbo;
+	if (!prog)
+		return 0;
+	glGenTextures(1, &tex);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+	glGenFramebuffers(1, &fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	uint8_t px[4] = { 0 };
+	int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+	if (ok) {
+		glViewport(0, 0, 1, 1);
+		glDisable(GL_SCISSOR_TEST);
+		glDisable(GL_BLEND);
+		glUseProgram(prog);
+		glUniform1f(glGetUniformLocation(prog, "flip"), 0);
+		quad();
+		glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+		ok = glGetError() == GL_NO_ERROR && abs(px[0] - 64) <= 2 && abs(px[1] - 128) <= 2 && abs(px[2] - 191) <= 2 && px[3] == 255;
+	}
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glDeleteFramebuffers(1, &fbo);
+	glDeleteTextures(1, &tex);
+	glDeleteProgram(prog);
+	return ok;
+}
+
+// addon_unload lets slot's program go: its source and everything built of it. A look in hand that was its
+// is not drawn again.
+static void addon_unload(uint32_t slot)
+{
+	for (int v = 0; v < 4; v++)
+		if (g.fx_prog[slot][v]) {
+			glDeleteProgram(g.fx_prog[slot][v]);
+			g.fx_prog[slot][v] = 0;
+		}
+	free(g.fx_src[slot]);
+	g.fx_src[slot] = NULL;
+	if (g.ad_slot == slot) {
+		g.ad_live = 0;
+		g.fx_every = 0;
+	}
+}
+
+// addon_draw draws the canvas as it is, then the look in hand over its rectangle, and shows it.
+static int addon_draw(void)
+{
+	if (panel())
+		return -EIO;
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
+	GLuint prog = fx_program(g.ad_slot);
+	if (!prog || g.fx_pass[g.ad_slot] != 3)
+		return -EINVAL;
+	const struct addon_in *in = &g.ad_in;
+	// The numbers' times go on from the request, a self-drawn look's clock; never far (it is drawn
+	// again for ADDON_FOR_MAX ms at most), so one turn round the hour is all it can need.
+	float el = (float)((now_ms() - g.ad_t0) / 1000);
+	el = el < 0 ? 0 : el > 1 ? 1 : el;
+	float tm = in->time + el;
+	if (tm >= ADDON_AGE_MAX)
+		tm -= ADDON_AGE_MAX;
+	float sb = in->since_beat + el, sf = in->since_flash + el;
+	sb = sb > ADDON_AGE_MAX ? ADDON_AGE_MAX : sb;
+	sf = sf > ADDON_AGE_MAX ? ADDON_AGE_MAX : sf;
+	addon_bind(prog, tm, sb, sf);
 	// The rectangle in the panel's pixels, for the scissor: GL counts the window's rows from the bottom
 	// where the panel's top is the window's (DRM), and from the top on the framebuffer's page.
 	uint32_t px0 = g.ad_x0, px1 = g.ad_x1, py0 = g.ad_y0, py1 = g.ad_y1;
@@ -2291,11 +2447,32 @@ static int addon_draw(void)
 	glScissor(px0, g.fb >= 0 ? py0 : g.ph - py1, px1 - px0, py1 - py0);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	// The draw alone is timed, not the page flip after it (which waits for the panel's vblank): what was
+	// queued before it is finished first, so that it is not charged to this program.
+	glFinish();
+	double t0 = now_ms();
 	quad();
+	glFinish();
+	TEST_SLOW(tm);
+	double us = (now_ms() - t0) * 1000;
 	glDisable(GL_BLEND);
 	glDisable(GL_SCISSOR_TEST);
 	if (glGetError() != GL_NO_ERROR)
 		return -EIO;
+	uint32_t slot = g.ad_slot, tripped = meter_note(&g.ad_meter[slot], us);
+	if (tripped) {
+		say("add-on program %u unloaded: a draw took %.1f ms, %s", slot, us / 1000,
+		    tripped & ADDON_F_HARD ? "over the hard threshold" : "the soft threshold was reached");
+		addon_unload(slot);
+		if (tripped & ADDON_F_HARD) {
+			if (!alive_probe()) {
+				say("the GPU did not answer after a draw of %.1f ms: ending", us / 1000);
+				_exit(70);
+			}
+			if (panel())
+				return -EIO;
+		}
+	}
 	return show();
 }
 
@@ -2310,6 +2487,11 @@ static int addon_present(struct req *r, int *fd, struct rep *out)
 	uint32_t x0 = r->a[2] & 0xffff, y0 = r->a[2] >> 16, x1 = r->a[3] & 0xffff, y1 = r->a[3] >> 16;
 	if (!g.open)
 		return -ENODEV;
+	if (slot >= ADDON_SLOT0 && slot < FX_PROGRAMS && !g.fx_src[slot] && g.ad_meter[slot].flags) {
+		// The program was let go for being slow (see the meter): said so, with what the meter saw.
+		out->a[2] = meter_word(&g.ad_meter[slot]);
+		return -ECANCELED;
+	}
 	if ((flags & ~1u) || slot < ADDON_SLOT0 || slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] != 3)
 		return -EINVAL;
 	if (reads & ~(((1u << ADDON_TEXS) - 1) << ADDON_TEX0))
@@ -2351,10 +2533,10 @@ static int addon_present(struct req *r, int *fd, struct rep *out)
 	err = addon_draw();
 	if (err)
 		g.fx_every = 0; // refused: it is not drawn again by itself either
+	out->a[2] = meter_word(&g.ad_meter[slot]);
 	return err;
 }
 // ---- end of add-on looks ----
-
 // fx_draw_with draws prog over the viewport as it is set, with the textures in reads, the canvas and
 // n parameters.
 static void fx_draw_with(GLuint prog, uint32_t reads, uint32_t n, const float *params)

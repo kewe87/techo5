@@ -20,7 +20,18 @@
 //     600 a side, slots, texture slots and their sizes and sum, numbers that are numbers, the phase, the
 //     numbers meant to be 0), by the helper itself, and a number over its range is put in range;
 //   - every and for are clamped, a look that moves is drawn again by the helper and stops by itself;
-//   - the lift and the color matrix reach the look as they do an item.
+//   - the lift and the color matrix reach the look as they do an item;
+//   - with --guard <a helper built with -DTECHO5_GPU_TEST>, which makes each add-on draw take as long as
+//     TECHO5_GPU_SLOW says: the meter of a program's draws (see "the meter of an add-on's draws" in techo5-gpu.c):
+//     a fast program is never let go; the soft threshold, 5 slow draws among the last 30, with each side of it
+//     (slow ones at 2, 10, 18, 26, 34 are no more than 4 in any 30; the next is the 5th); the hard threshold, one
+//     draw over 100 ms, and 90 ms is only the soft one; a GPU that does not answer the probe ends the helper (70);
+//     a look that moves is let go by its own redraws; two programs are two meters.
+//
+//	./test_addon /path/to/techo5-gpu --transcript <file>
+//
+// writes down what the helper does with no add-on at all (each request, its reply, the page it leaves, as numbers),
+// for a helper before a change and after it to be compared with cmp.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -84,6 +95,8 @@ static double now_ms(void)
 
 static int sock = -1;
 static pid_t pid;
+static const char *slow_env; // TECHO5_GPU_SLOW for the next helper started, or NULL
+static int probe_fail;       // TECHO5_GPU_PROBE_FAIL for it
 static char fbpath[256];
 static unsigned PW, PH, CW, CH;
 static int rotated;
@@ -114,6 +127,10 @@ static int start(const char *helper, unsigned cw, unsigned ch, int rot)
 		setenv("TECHO5_GPU_FB_TEST", spec, 1);
 		setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
 		setenv("TECHO5_GPU_CLOCK", "off", 1);
+		if (slow_env)
+			setenv("TECHO5_GPU_SLOW", slow_env, 1); // a test build's, which makes each add-on draw take longer
+		if (probe_fail)
+			setenv("TECHO5_GPU_PROBE_FAIL", "1", 1);
 		execl(helper, helper, (char *)NULL);
 		_exit(127);
 	}
@@ -724,18 +741,339 @@ static void fresh(const char *helper)
 	unlink(fbpath);
 }
 
+// ---- the meter of an add-on's draws (a test build's TECHO5_GPU_SLOW makes each draw take longer) ----
+
+#define F_SLOW 1 // ADDON_F_SLOW
+#define F_HARD 2 // ADDON_F_HARD
+#define FLAGS(rep) ((rep).a[2] & 0xff)
+#define LASTUS(rep) ((rep).a[2] >> 8)
+
+static const char *RED = "vec4 shade(vec2 p) { return vec4(1.0, 0.0, 0.0, 1.0); }\n";
+
+// boot starts a helper with a small canvas open and the numbers' buffer made, as the sessions above do.
+static uint8_t *boot_canvas;
+static void boot(const char *helper, const char *slow, int fail)
+{
+	slow_env = slow, probe_fail = fail;
+	numsgiven = 0;
+	if (start(helper, 128, 96, 0)) {
+		check(0, "the helper did not start");
+		exit(1);
+	}
+	slow_env = NULL, probe_fail = 0;
+	struct rep rep;
+	status(OP_HELLO, NULL, NULL, 0, &rep);
+	int cfd = memfd_create("canvas", 0);
+	if (cfd < 0 || ftruncate(cfd, 128 * 96 * 4))
+		exit(2);
+	boot_canvas = mmap(NULL, 128 * 96 * 4, PROT_READ | PROT_WRITE, MAP_SHARED, cfd, 0);
+	for (size_t i = 0; i < 128 * 96; i++)
+		boot_canvas[i * 4] = 10, boot_canvas[i * 4 + 1] = 20, boot_canvas[i * 4 + 2] = 30, boot_canvas[i * 4 + 3] = 255;
+	uint32_t oa[7] = { 128, 96, 0 };
+	check(status(OP_DISPLAY_OPEN, oa, &cfd, 1, &rep) == 0, "display open: %d", rep.status);
+	numsfd = memfd_create("nums", 0);
+	if (numsfd < 0 || ftruncate(numsfd, NFLOATS * sizeof(float)))
+		exit(2);
+	nums = mmap(NULL, NFLOATS * sizeof(float), PROT_READ | PROT_WRITE, MAP_SHARED, numsfd, 0);
+	nums_reset();
+	check(plain() == 0, "plain present");
+}
+
+// finish ends the helper by closing its socket, and says how it ended: its exit status.
+static int finish(void)
+{
+	close(sock);
+	int ws;
+	waitpid(pid, &ws, 0);
+	munmap(boot_canvas, 128 * 96 * 4);
+	unlink(fbpath);
+	return WIFEXITED(ws) ? WEXITSTATUS(ws) : 1000 + WTERMSIG(ws);
+}
+
+// draw is one draw, once, of slot's program in a rectangle of 16 x 16, at time t.
+static int draw(uint32_t slot, float t, struct rep *rep)
+{
+	nums_reset();
+	nums[F_TIME] = t;
+	return show(slot, 10, 10, 26, 26, 0, 0, 0, 0, rep);
+}
+
+static void guard(const char *slowb)
+{
+	struct rep rep;
+	fprintf(stderr, "== the meter: a program that is fast is never let go\n");
+	boot(slowb, NULL, 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	int flagged = 0, timed = 0;
+	uint32_t worst = 0;
+	for (int i = 0; i < 60; i++) {
+		int st = draw(SLOT0, 0, &rep);
+		flagged += st != 0 || FLAGS(rep) != 0;
+		timed += LASTUS(rep) > 0;
+		worst = LASTUS(rep) > worst ? LASTUS(rep) : worst;
+	}
+	check(!flagged, "60 draws of a fast program: %d of them flagged or refused", flagged);
+	check(timed > 50, "and the reply says how long the draw took: %d of 60 did (worst %u us)", timed, worst);
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== the soft threshold: 5 slow draws among the last 30, the first draw of a program not counted\n");
+	boot(slowb, "12000", 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	for (int i = 1; i <= 6; i++) {
+		int st = draw(SLOT0, 0, &rep);
+		uint32_t want = i == 6 ? F_SLOW : 0;
+		check(st == 0 && FLAGS(rep) == want, "draw %d of a program that takes 12 ms: status %d, flags %u, want %u", i, st, FLAGS(rep), want);
+		check(i == 1 || LASTUS(rep) >= 12000, "and says how long: %u us", LASTUS(rep));
+	}
+	int st = draw(SLOT0, 0, &rep);
+	check(st == NEG(ECANCELED) && FLAGS(rep) == F_SLOW && LASTUS(rep) >= 12000, "after it is let go it is refused, ECANCELED, with the flag: %d, flags %u, last %u", st,
+	      FLAGS(rep), LASTUS(rep));
+	check(plain() == 0, "a plain present still works");
+	check(load(SLOT0, 3, RED, &rep) == 0, "loaded again");
+	st = draw(SLOT0, 0, &rep);
+	check(st == 0 && FLAGS(rep) == 0, "a program loaded again begins with nothing counted against it: %d, flags %u", st, FLAGS(rep));
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== 5 slow draws among 30, not 5 in all: slow ones at 2, 10, 18, 26, 34 do not trip it, a 35th does\n");
+	boot(slowb, "12000@5", 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	int tripped_early = 0;
+	for (int i = 1; i <= 35; i++) {
+		int slow = i == 2 || i == 10 || i == 18 || i == 26 || i == 34 || i == 35;
+		st = draw(SLOT0, slow ? 10 : 0, &rep);
+		if (i < 35 && (st || FLAGS(rep)))
+			tripped_early++;
+		if (i == 35)
+			check(st == 0 && FLAGS(rep) == F_SLOW, "the 5th slow among the last 30 trips it: status %d, flags %u", st, FLAGS(rep));
+	}
+	check(!tripped_early, "no draw before it was flagged: %d were", tripped_early);
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== the same, four slow draws and then 40 fast and four slow again never trip it\n");
+	boot(slowb, "12000@5", 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	int any = 0;
+	for (int i = 1; i <= 100; i++) {
+		int slow = (i >= 2 && i <= 5) || (i >= 46 && i <= 49);
+		st = draw(SLOT0, slow ? 10 : 0, &rep);
+		any += st || FLAGS(rep);
+	}
+	check(!any, "100 draws, 8 of them slow, in two groups of 4: %d flagged", any);
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== the hard threshold: one draw over 100 ms, and the GPU is asked if it is alive\n");
+	boot(slowb, "120000", 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	st = draw(SLOT0, 0, &rep);
+	check(st == 0 && FLAGS(rep) == 0, "the first draw takes 120 ms and counts for nothing: status %d, flags %u", st, FLAGS(rep));
+	st = draw(SLOT0, 0, &rep);
+	check(st == 0 && FLAGS(rep) == F_HARD && LASTUS(rep) >= 120000, "the second is over the hard threshold, and only that: status %d, flags %u, last %u", st, FLAGS(rep), LASTUS(rep));
+	st = draw(SLOT0, 0, &rep);
+	check(st == NEG(ECANCELED) && FLAGS(rep) == F_HARD, "it is let go: %d, flags %u", st, FLAGS(rep));
+	check(plain() == 0, "and the helper, which saw the GPU answer, goes on");
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== a draw of 90 ms is over the soft threshold and under the hard one\n");
+	boot(slowb, "90000", 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	uint32_t last = 0;
+	for (int i = 1; i <= 6; i++) {
+		st = draw(SLOT0, 0, &rep);
+		last = FLAGS(rep);
+		if (i < 6)
+			check(st == 0 && last == 0, "draw %d of 90 ms: flags %u", i, last);
+	}
+	check(last == F_SLOW, "the 6th trips the soft threshold and not the hard one: flags %u", last);
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== a GPU that does not answer the probe ends the helper (70)\n");
+	boot(slowb, "120000", 1);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load");
+	draw(SLOT0, 0, &rep);
+	uint32_t a[7] = { 0, SLOT0, 10 | 10 << 16, 26 | 26 << 16 };
+	nums_reset();
+	nums[F_TIME] = 0;
+	int got = call(OP_FX_ADDON, a, NULL, 0, &rep);
+	check(got != 0, "a draw over the hard threshold gets no answer from a helper whose GPU does not answer");
+	int code = finish();
+	check(code == 70, "the helper ended with status %d, want 70", code);
+
+	fprintf(stderr, "== a look that moves is drawn again by the helper, and let go there too\n");
+	boot(slowb, "12000", 0);
+	check(load(SLOT0, 3, "vec4 shade(vec2 p) { return vec4(time * 0.1, 0.0, 0.0, 1.0); }\n", &rep) == 0, "load");
+	nums_reset();
+	st = show(SLOT0, 10, 10, 26, 26, 0, 40, 300, 0, &rep);
+	check(st == 0 && FLAGS(rep) == 0, "the request that starts it: %d, flags %u", st, FLAGS(rep));
+	usleep(900 * 1000);
+	nums_reset();
+	st = show(SLOT0, 10, 10, 26, 26, 0, 40, 300, 0, &rep);
+	check(st == NEG(ECANCELED) && FLAGS(rep) == F_SLOW, "it was let go by its own redraws: %d, flags %u", st, FLAGS(rep));
+	check(finish() == 0, "the helper exits cleanly");
+
+	fprintf(stderr, "== each program is its own: one's slow draws are not counted against another\n");
+	boot(slowb, "12000@5", 0);
+	check(load(SLOT0, 3, RED, &rep) == 0, "load A");
+	check(load(SLOT0 + 1, 3, "vec4 shade(vec2 p) { return vec4(0.0, 1.0, 0.0, 1.0); }\n", &rep) == 0, "load B");
+	check(draw(SLOT0, 0, &rep) == 0 && FLAGS(rep) == 0, "A's first draw");
+	check(draw(SLOT0 + 1, 0, &rep) == 0 && FLAGS(rep) == 0, "B's first draw");
+	int cross = 0;
+	for (int i = 0; i < 3; i++) {
+		st = draw(SLOT0, 10, &rep);
+		cross += st || FLAGS(rep);
+		st = draw(SLOT0 + 1, 10, &rep);
+		cross += st || FLAGS(rep);
+	}
+	check(!cross, "3 slow draws each of two programs, 6 in the helper: %d flagged", cross);
+	st = draw(SLOT0, 10, &rep);
+	check(st == 0 && FLAGS(rep) == 0, "A's 4th slow draw: %d, flags %u", st, FLAGS(rep));
+	st = draw(SLOT0, 10, &rep);
+	check(st == 0 && FLAGS(rep) == F_SLOW, "A's 5th trips A: %d, flags %u", st, FLAGS(rep));
+	st = draw(SLOT0 + 1, 0, &rep);
+	check(st == 0 && FLAGS(rep) == 0, "and B, which is the other program, draws on, with nothing against it: %d, flags %u", st, FLAGS(rep));
+	st = draw(SLOT0, 0, &rep);
+	check(st == NEG(ECANCELED) && FLAGS(rep) == F_SLOW, "A is refused: %d, flags %u", st, FLAGS(rep));
+	check(finish() == 0, "the helper exits cleanly");
+}
+
+// ---- what a helper does with no add-on at all, written down, for a helper before this change and one after it to be compared
+//
+// Every request that is not an add-on's, once, with the reply (status, a[0..2], the text) and the page it leaves
+// each as a line of numbers: the files of two builds are the same if the helper's drawing and its protocol are.
+
+static uint64_t fnv(const void *p, size_t n, uint64_t h)
+{
+	const uint8_t *b = p;
+	for (size_t i = 0; i < n; i++)
+		h = (h ^ b[i]) * 1099511628211ull;
+	return h;
+}
+
+static void note(FILE *out, const char *what, int st, const struct rep *rep)
+{
+	uint8_t *b = snap();
+	fprintf(out, "%-14s status %d a %u %u %u text %016llx page %016llx\n", what, st, rep->a[0], rep->a[1], rep->a[2],
+		(unsigned long long)fnv(rep->text, sizeof(rep->text), 14695981039346656037ull),
+		(unsigned long long)fnv(b, (size_t)PW * PH * 4, 14695981039346656037ull));
+	free(b);
+}
+
+static void transcript(const char *helper, const char *path)
+{
+	FILE *out = fopen(path, "w");
+	if (!out)
+		exit(2);
+	if (start(helper, 320, 200, 1)) {
+		check(0, "the helper did not start");
+		exit(1);
+	}
+	struct rep rep;
+	int st = status(OP_HELLO, NULL, NULL, 0, &rep);
+	fprintf(out, "hello          status %d text %s\n", st, rep.text);
+	int cfd = memfd_create("canvas", 0);
+	if (cfd < 0 || ftruncate(cfd, 320 * 200 * 4))
+		exit(2);
+	uint8_t *canvas = mmap(NULL, 320 * 200 * 4, PROT_READ | PROT_WRITE, MAP_SHARED, cfd, 0);
+	for (size_t i = 0; i < 320 * 200; i++) {
+		unsigned x = i % 320, y = i / 320;
+		canvas[i * 4] = x, canvas[i * 4 + 1] = y, canvas[i * 4 + 2] = (x * y) >> 4, canvas[i * 4 + 3] = 255;
+	}
+	uint32_t oa[7] = { 320, 200, 1 };
+	st = status(OP_DISPLAY_OPEN, oa, &cfd, 1, &rep);
+	note(out, "open", st, &rep);
+	st = plain();
+	memset(&rep, 0, sizeof(rep));
+	note(out, "present", st, &rep);
+	uint32_t ma[7] = { 1 };
+	st = status(OP_PRESENT, ma, NULL, 0, &rep);
+	note(out, "present+measure", st, &rep);
+	uint32_t la[7] = { (uint32_t)(1.5 * 65536), 1 };
+	st = status(OP_LIFT, la, NULL, 0, &rep);
+	note(out, "lift 1.5", st, &rep);
+	la[0] = 0, la[1] = 0;
+	st = status(OP_LIFT, la, NULL, 0, &rep);
+	note(out, "lift off", st, &rep);
+	{
+		int32_t m[9] = { 0, 0, 65536, 0, 65536, 0, 65536, 0, 0 };
+		uint8_t colbuf[9 * 4 + 3 * 256 * 2] = { 0 };
+		memcpy(colbuf, m, sizeof(m));
+		int fd = memfd("color", colbuf, sizeof(colbuf));
+		uint32_t ca[7] = { 1 };
+		st = status(OP_COLOR, ca, &fd, 1, &rep);
+		close(fd);
+		note(out, "color", st, &rep);
+		st = plain();
+		memset(&rep, 0, sizeof(rep));
+		note(out, "present, color", st, &rep);
+		uint32_t cb[7] = { 0 };
+		st = status(OP_COLOR, cb, NULL, 0, &rep);
+		note(out, "color off", st, &rep);
+	}
+	// effects: a program, a texture one reads, a frame drawn through each, a program the compiler refuses
+	st = load(0, 0, "vec3 fx(vec2 c) { return page(c).bgr; }\n", &rep);
+	note(out, "fx program", st, &rep);
+	uint32_t fa[7] = { 0, 0, 0, 0, 0, 0 };
+	st = status(OP_FX_PRESENT, fa, NULL, 0, &rep);
+	note(out, "fx present", st, &rep);
+	uint8_t pix[4 * 4 * 4];
+	for (size_t i = 0; i < sizeof(pix); i++)
+		pix[i] = (uint8_t)(i * 37);
+	int tfd = memfd("tex", pix, sizeof(pix));
+	uint32_t ta[7] = { 1, 4, 4, 1, 0, 0 };
+	st = status(OP_FX_TEXTURE, ta, &tfd, 1, &rep);
+	close(tfd);
+	note(out, "fx texture", st, &rep);
+	st = load(1, 0, "vec3 fx(vec2 c) { return texture2D(t1, c / csize).rgb; }\n", &rep);
+	note(out, "fx program t1", st, &rep);
+	uint32_t fb[7] = { 0, 1, 0, 1 << 1, 0, 0 };
+	st = status(OP_FX_PRESENT, fb, NULL, 0, &rep);
+	note(out, "fx present t1", st, &rep);
+	st = load(2, 0, "vec3 fx(vec2 c) { return vec3(1.0) * undeclared; }\n", &rep);
+	fprintf(out, "fx refused     status %d text %s\n", st, rep.text);
+	st = status(99, NULL, NULL, 0, &rep);
+	note(out, "unknown op", st, &rep);
+	uint32_t bad[7] = { 0, 0, 0 };
+	st = status(OP_DISPLAY_OPEN, bad, NULL, 0, &rep);
+	note(out, "open, no size", st, &rep);
+	st = plain();
+	memset(&rep, 0, sizeof(rep));
+	note(out, "present again", st, &rep);
+	close(sock);
+	waitpid(pid, NULL, 0);
+	unlink(fbpath);
+	fclose(out);
+}
+
 int main(int argc, char **argv)
 {
-	if (argc < 2 || argc > 3) {
-		fprintf(stderr, "usage: %s <techo5-gpu> [corpus directory, default shader-corpus]\n", argv[0]);
+	const char *guardb = NULL, *trans = NULL, *pos[2];
+	int npos = 0;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--guard") && i + 1 < argc)
+			guardb = argv[++i];
+		else if (!strcmp(argv[i], "--transcript") && i + 1 < argc)
+			trans = argv[++i];
+		else if (npos < 2)
+			pos[npos++] = argv[i];
+		else
+			npos = 3;
+	}
+	if (npos < 1 || npos > 2) {
+		fprintf(stderr, "usage: %s <techo5-gpu> [corpus directory, default shader-corpus] [--guard <techo5-gpu built with -DTECHO5_GPU_TEST>]\n"
+				"       %s <techo5-gpu> --transcript <file>   (what it does with no add-on, written down)\n", argv[0], argv[0]);
 		return 2;
 	}
-	if (argc == 3)
-		corpus_dir = argv[2];
+	if (trans) {
+		transcript(pos[0], trans);
+		return failures ? 1 : 0;
+	}
+	if (npos == 2)
+		corpus_dir = pos[1];
 	// 1280x800 turned onto a portrait panel is the Show 8's; 640x360 as it is, a landscape one.
-	session(argv[1], 1280, 800, 1);
-	session(argv[1], 640, 360, 0);
-	fresh(argv[1]);
+	session(pos[0], 1280, 800, 1);
+	session(pos[0], 640, 360, 0);
+	fresh(pos[0]);
+	if (guardb)
+		guard(guardb);
 	fprintf(stderr, "%d checks, %d failed\n", checks, failures);
 	return failures ? 1 : 0;
 }
