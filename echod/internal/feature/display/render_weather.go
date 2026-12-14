@@ -53,6 +53,7 @@ type weatherCacheKey struct {
 	drifting     bool
 	tintColor    color.RGBA
 	tintStep     uint8
+	visu         uint64 // what the layout "command" shows beyond the above (visuWeatherSig), 0 for any other
 }
 
 // weatherCloudKey identifies the cached big cloud alpha mask for a panel size and condition.
@@ -100,8 +101,11 @@ func (r *renderer) dropWeather() {
 // several times a second. When the sky is cloudy with weather animation on, the big cloud behind the
 // forecast drifts each frame using the kept background and transmittance with zero allocations.
 func (r *renderer) weatherPageKept(s scene) {
+	// A finger on the layout "command"'s key is drawn over the page, kept or not.
+	defer r.visuWeatherPress(s)
 	cond := weatherNow(s.weather, s.forecast, s.now)
-	drifting := s.sky == fxCloudy
+	// The drifting cloud is the other layouts' background; the layout "command" has none behind its rows.
+	drifting := s.sky == fxCloudy && !commandOn()
 	tintCol, tintW := skySunTint(s.now, s.sunRise, s.sunSet, s.sunOK, s.sunPlaced, s.sky)
 	tintStep := uint8(math.Round(tintW * 64))
 	key := weatherCacheKey{
@@ -110,6 +114,7 @@ func (r *renderer) weatherPageKept(s scene) {
 		walnut: walnut, cream: cream, amber: amber, dim: dim, ember: ember,
 		lang: screenLang(), font: r.font, fontGen: r.fontGen, textSize: r.textSize,
 		cond: cond, drifting: drifting, tintColor: tintCol, tintStep: tintStep,
+		visu: visuWeatherSig(s),
 	}
 	ready := len(r.weatherKept) == len(r.dst.Pix) &&
 		(!drifting || (len(r.weatherBg) == len(r.dst.Pix) && len(r.weatherSky) == r.h &&
@@ -366,13 +371,6 @@ func (r *renderer) weatherLayout(colW int) weatherSpots {
 	at.low = at.high + g(38)
 	at.perc = at.low + g(38)
 	at.boxFoot = at.perc + g(22)
-	// The ring at the bottom left (layout "command") has its field to itself: at larger words today's
-	// lines, which are the lowest on the page, move up to clear it.
-	if commandOn() {
-		if over := at.rain + r.s(16) - ringFieldFor(r.w, r.h).Min.Y; over > 0 {
-			at.cond, at.rng, at.rain = at.cond-over, at.rng-over, at.rain-over
-		}
-	}
 	// Larger words make the boxes taller: they stop short of the Radar button, their figures moving up.
 	if over := at.boxFoot - (r.weatherButton().Min.Y - r.s(10)); over > 0 {
 		at.dayIcon -= over / 2
@@ -382,6 +380,10 @@ func (r *renderer) weatherLayout(colW int) weatherSpots {
 }
 
 func (r *renderer) weatherPage(s scene) {
+	if commandOn() {
+		r.visuWeatherPage(s) // the layout "command" draws the page of visu_weather.go
+		return
+	}
 	r.cornerClock(s)
 	r.text(r.small, tr("weather"), r.margin, r.margin+r.s(26), amber)
 

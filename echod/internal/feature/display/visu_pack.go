@@ -33,7 +33,7 @@ const (
 // needs one more adds it to its line here, and to nothing else.
 var visuPageBlocks = map[string][]string{
 	// The forecast's column.
-	"weather": {"now", "condition", "range", "rain", "warnings"},
+	"weather": {"now", "temp", "condition", "range", "rain", "warnings"},
 
 	// The rain map's.
 	"radar": {"time", "legend", "warnings"},
