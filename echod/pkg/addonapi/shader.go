@@ -542,6 +542,7 @@ func (f *shaderFunc) defined() bool { return f.open >= 0 }
 type shaderLoop struct {
 	at, open, end, iters int
 	v                    string
+	bound                string // the const that bounds it, "" for a number
 }
 
 // checkShader holds a clean list of tokens to the rules, adding every reason it finds to is, and fills in
@@ -552,9 +553,9 @@ func checkShader(toks []shaderTok, is *shaderIssues, c *Cost) {
 		return
 	}
 	checkShaderWords(toks, is, c)
-	funcs, consts := shaderTopLevel(toks, match)
+	funcs, consts, constAt := shaderTopLevel(toks, match)
 	checkShaderFuncs(funcs, is, c)
-	weights, loops := checkShaderLoops(toks, match, consts, is)
+	weights, loops := checkShaderLoops(toks, match, consts, constAt, is)
 	c.Loops = int(min(loops, maxFinalCost))
 	if loops > MaxShaderLoopWeight {
 		is.add(toks[0].line, "the loops weigh %d, and at most %d is allowed: each counts its runs times those of the loops round it", loops, MaxShaderLoopWeight)
@@ -672,20 +673,31 @@ func checkShaderWords(toks []shaderTok, is *shaderIssues, c *Cost) {
 
 // shaderTopLevel finds what stands outside any function body: the functions, defined or only declared,
 // and the global constant integers (const int N = 8;) a loop may be bounded by.
-func shaderTopLevel(toks []shaderTok, match []int) ([]*shaderFunc, map[string]int) {
+func shaderTopLevel(toks []shaderTok, match []int) ([]*shaderFunc, map[string]int, map[string]int) {
 	var funcs []*shaderFunc
 	consts := map[string]int{}
+	constAt := map[string]int{} // where the first declaration of each stands
 	for i := 0; i < len(toks); {
 		t := toks[i]
 		switch {
 		case t.text == "const" && i+5 < len(toks) && toks[i+1].text == "int" && toks[i+2].kind == tkIdent &&
 			toks[i+3].text == "=" && toks[i+4].kind == tkNum && toks[i+4].intVal >= 0 && toks[i+5].text == ";":
-			consts[toks[i+2].text] = toks[i+4].intVal
+			if _, again := consts[toks[i+2].text]; !again {
+				consts[toks[i+2].text] = toks[i+4].intVal
+				constAt[toks[i+2].text] = i + 2
+			}
 			i += 6
-		case t.kind == tkIdent && i+2 < len(toks) && toks[i+1].kind == tkIdent && toks[i+2].text == "(" &&
-			match[i+2]+1 < len(toks) && (toks[match[i+2]+1].text == "{" || toks[match[i+2]+1].text == ";"):
-			cl := match[i+2]
-			f := &shaderFunc{name: toks[i+1].text, ret: t.text, line: toks[i+1].line, open: -1, close: -1, params: toks[i+3 : cl]}
+		case t.kind == tkIdent && i+1 < len(toks) && toks[i+1].text == "(" &&
+			match[i+1]+1 < len(toks) && (toks[match[i+1]+1].text == "{" || toks[match[i+1]+1].text == ";"):
+			// A name, its parameters and a body or a semicolon: whatever stands before the name (a struct's
+			// closing brace, in a definition that is also a function's return type) the body is a function's
+			// and is costed as one.
+			cl := match[i+1]
+			ret := ""
+			if i > 0 {
+				ret = toks[i-1].text
+			}
+			f := &shaderFunc{name: t.text, ret: ret, line: t.line, open: -1, close: -1, params: toks[i+2 : cl]}
 			if toks[cl+1].text == "{" {
 				f.open, f.close = cl+1, match[cl+1]
 				i = f.close + 1
@@ -699,7 +711,7 @@ func shaderTopLevel(toks []shaderTok, match []int) ([]*shaderFunc, map[string]in
 			i++
 		}
 	}
-	return funcs, consts
+	return funcs, consts, constAt
 }
 
 // checkShaderFuncs holds the functions to their count and the one shade to its place: exactly one
@@ -741,7 +753,7 @@ func checkShaderFuncs(funcs []*shaderFunc, is *shaderIssues, c *Cost) {
 // global const int as the bound (or <= and += 2), a loop body in braces, and a loop variable the body
 // leaves alone, and weighs them. It answers each token's weight, the runs of the loops round it, and the
 // weight of all the loops together.
-func checkShaderLoops(toks []shaderTok, match []int, consts map[string]int, is *shaderIssues) ([]int64, int64) {
+func checkShaderLoops(toks []shaderTok, match []int, consts, constAt map[string]int, is *shaderIssues) ([]int64, int64) {
 	weights := make([]int64, len(toks))
 	for i := range weights {
 		weights[i] = 1
@@ -761,11 +773,9 @@ func checkShaderLoops(toks []shaderTok, match []int, consts map[string]int, is *
 	for _, l := range loops {
 		for k := l.open + 1; k < l.end; k++ {
 			weights[k] = satMul(weights[k], int64(l.iters))
-			if t := toks[k]; t.kind == tkIdent && t.text == l.v && changesLoopVar(toks, k) {
-				is.add(t.line, "the loop variable %q is changed inside its loop", l.v)
-			}
 		}
 	}
+	checkLoopNames(toks, loops, constAt, is)
 	var total int64
 	for _, l := range loops {
 		total = satAdd(total, satMul(weights[l.at], int64(l.iters)))
@@ -773,18 +783,83 @@ func checkShaderLoops(toks []shaderTok, match []int, consts map[string]int, is *
 	return weights, total
 }
 
-// changesLoopVar is whether the name at toks[k] is assigned to, or counted up or down.
-func changesLoopVar(toks []shaderTok, k int) bool {
-	if k > 0 && (toks[k-1].text == "++" || toks[k-1].text == "--") {
-		return true
+// The names a loop depends on are read only, and that is what is checked, as a list of what may stand
+// either side of one rather than a list of the ways to change a name. In a loop's body its variable, and
+// anywhere in the source a constant that bounds a loop (which is declared once, at the top), may stand only
+// where the value is read. Before such a name may stand an operator, an opening bracket, a comma in a
+// call's arguments (in a declaration list a comma would be one name declared beside another), a semicolon
+// or a block's brace, or return; after it an operator that does not set, a closing bracket, a comma or a
+// semicolon. A name beside a type is a new variable of that name, one beside ++ or = is a change, a name
+// with a . is a field, and a lone (name) is allowed only as a call's argument, where it is no place to
+// assign to (a function takes no out or inout).
+var (
+	shaderBeforeRead = map[string]bool{"(": true, "[": true, ",": true, "+": true, "-": true, "*": true, "/": true, "%": true,
+		"<": true, ">": true, "<=": true, ">=": true, "==": true, "!=": true, "&&": true, "||": true, "^^": true, "?": true,
+		":": true, "=": true, "+=": true, "-=": true, "*=": true, "/=": true, "%=": true, ";": true, "{": true, "}": true, "return": true}
+	shaderAfterRead = map[string]bool{"+": true, "-": true, "*": true, "/": true, "%": true, "<": true, ">": true, "<=": true,
+		">=": true, "==": true, "!=": true, "&&": true, "||": true, "^^": true, "?": true, ":": true, ";": true, ",": true,
+		")": true, "]": true}
+	shaderKeywords = map[string]bool{"if": true, "else": true, "for": true, "while": true, "do": true, "return": true, "switch": true}
+)
+
+// readOnlyUse is whether the name at toks[k] stands where its value is read and nowhere it could be set or
+// declared. inner[k] is the bracket round it, -1 for none.
+func readOnlyUse(toks []shaderTok, inner []int, k int) bool {
+	if k == 0 || k+1 >= len(toks) {
+		return false
 	}
-	if k+1 < len(toks) {
-		switch toks[k+1].text {
-		case "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "|=", "^=", "++", "--":
-			return true
+	prev, next := toks[k-1], toks[k+1]
+	if !shaderBeforeRead[prev.text] || !shaderAfterRead[next.text] || prev.kind == tkIdent && prev.text != "return" {
+		return false
+	}
+	if prev.text == "," && (inner[k] < 0 || toks[inner[k]].text != "(" || next.text == ";") {
+		return false
+	}
+	if prev.text == "(" && next.text == ")" {
+		if k < 2 || toks[k-2].kind != tkIdent || shaderKeywords[toks[k-2].text] {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// checkLoopNames holds every loop's variable to its body and every constant that bounds a loop to the one
+// place it is declared, as the comment above says.
+func checkLoopNames(toks []shaderTok, loops []shaderLoop, constAt map[string]int, is *shaderIssues) {
+	inner := make([]int, len(toks)) // the bracket each token is in
+	var stack []int
+	for i, t := range toks {
+		if t.kind == tkPunct && (t.text == ")" || t.text == "]" || t.text == "}") && len(stack) > 0 {
+			stack = stack[:len(stack)-1]
+		}
+		inner[i] = -1
+		if len(stack) > 0 {
+			inner[i] = stack[len(stack)-1]
+		}
+		if t.kind == tkPunct && (t.text == "(" || t.text == "[" || t.text == "{") {
+			stack = append(stack, i)
+		}
+	}
+	for _, l := range loops {
+		for k := l.open + 1; k < l.end; k++ {
+			if t := toks[k]; t.kind == tkIdent && t.text == l.v && !readOnlyUse(toks, inner, k) {
+				is.add(t.line, "the loop variable %q is changed or declared again inside its loop", l.v)
+			}
+		}
+	}
+	done := map[string]bool{}
+	for _, l := range loops {
+		name := l.bound
+		if name == "" || done[name] {
+			continue
+		}
+		done[name] = true
+		for k, t := range toks {
+			if t.kind == tkIdent && t.text == name && k != constAt[name] && !readOnlyUse(toks, inner, k) {
+				is.add(t.line, "the constant %q bounds a loop, so it is declared once at the top and only read; it is set or declared again here", name)
+			}
+		}
+	}
 }
 
 const shaderForForm = "a for loop is for (int i = 0; i < 8; i++), with a whole number or a global const int as its bound (or <=, or i += 2), and its body in braces"
@@ -805,12 +880,13 @@ func parseShaderFor(toks []shaderTok, match []int, consts map[string]int, i int)
 		return none, shaderForForm
 	}
 	bound := -1
+	boundName := ""
 	switch {
 	case h[7].kind == tkNum && h[7].intVal >= 0:
 		bound = h[7].intVal
 	case h[7].kind == tkIdent:
 		if b, ok := consts[h[7].text]; ok {
-			bound = b
+			bound, boundName = b, h[7].text
 		}
 	}
 	step := 1
@@ -838,7 +914,7 @@ func parseShaderFor(toks []shaderTok, match []int, consts map[string]int, i int)
 	if iters > MaxShaderLoop {
 		return none, fmt.Sprintf("this loop runs %d times, and at most %d is allowed", iters, MaxShaderLoop)
 	}
-	return shaderLoop{at: i, open: cl + 1, end: match[cl+1], iters: max(iters, 1), v: v}, ""
+	return shaderLoop{at: i, open: cl + 1, end: match[cl+1], iters: max(iters, 1), v: v, bound: boundName}, ""
 }
 
 // shaderCost estimates what the functions cost, a call of one counting what its body costs.
@@ -888,6 +964,13 @@ func (cc *shaderCost) cost(f *shaderFunc) int64 {
 			switch {
 			case len(cc.defs[t.text]) > 0:
 				unit = cc.call(t.text)
+				// A function of a built-in's name (an overload of it, which GLSL allows) does not make a call of
+				// the built-in cheaper than it is.
+				if t.text == "texture2D" {
+					unit = max(unit, costTexture)
+				} else if shaderHeavy[t.text] {
+					unit = max(unit, costHeavyCall)
+				}
 			case t.text == "texture2D":
 				unit = costTexture
 			case shaderHeavy[t.text]:

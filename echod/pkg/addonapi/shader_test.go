@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -501,6 +503,14 @@ func FuzzValidTurnShader(f *testing.F) {
 	} {
 		f.Add(s)
 	}
+	// The corpus the two checkers share is where the fuzzer begins: every way round the loops it knows.
+	if files, err := filepath.Glob(shaderCorpusDir + "/*.glsl"); err == nil {
+		for _, name := range files {
+			if b, err := os.ReadFile(name); err == nil {
+				f.Add(string(b))
+			}
+		}
+	}
 	f.Fuzz(func(t *testing.T, src string) {
 		c, err := ValidTurnShader(src)
 		if err != nil {
@@ -520,6 +530,9 @@ func FuzzValidTurnShader(f *testing.F) {
 		}
 		if again, err2 := ValidTurnShader(src); err2 != nil || again != c {
 			t.Fatalf("a second check says %+v %v, the first %+v", again, err2, c)
+		}
+		if why := oracleLoops(src); why != "" {
+			t.Fatalf("taken, with %s:\n%s", why, src)
 		}
 	})
 }
