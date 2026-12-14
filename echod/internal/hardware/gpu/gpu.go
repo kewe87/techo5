@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -100,6 +101,9 @@ type helper struct {
 	sock int
 	name string
 	done chan struct{} // closed once the process has exited
+
+	killed atomic.Bool // stop was called: the process ended because this side ended it
+	lost   atomic.Bool // the hook (OnHelperLost) has been told of this helper
 }
 
 var (
@@ -203,7 +207,13 @@ func ensure() (*helper, error) {
 	}
 	child.Close()
 	h := &helper{cmd: cmd, sock: fds[0], done: make(chan struct{})}
-	go func() { _ = cmd.Wait(); close(h.done) }()
+	go func() {
+		err := cmd.Wait()
+		close(h.done)
+		if !h.killed.Load() {
+			h.tellLost(fmt.Errorf("gpu: the helper exited by itself: %v", err))
+		}
+	}()
 	r, err := h.callWait(request{op: opHello}, nil, helloWait)
 	if err != nil {
 		h.stop()
@@ -217,6 +227,7 @@ func ensure() (*helper, error) {
 }
 
 func (h *helper) stop() {
+	h.killed.Store(true)
 	unix.Close(h.sock)
 	if h.cmd != nil && h.cmd.Process != nil {
 		_ = h.cmd.Process.Kill()
@@ -252,9 +263,47 @@ func ResetColor() error {
 // resetWait bounds ResetColor: a few DRM calls.
 const resetWait = 3 * time.Second
 
-// drop is called with mu held when a call failed in a way that leaves the helper unusable. Its process
-// is killed, which gives the panel back to the kernel's console framebuffer.
+// hookLost is what OnHelperLost set.
+var hookLost atomic.Pointer[func(error)]
+
+// OnHelperLost has f called once for each helper that is lost: one that died or went silent, or that a call
+// found broken. A helper this side ends on purpose (Release, Stop, SetYielded) is not lost, and one that was
+// told of once is not told of again. The hook is how the guard of an add-on's shader learns that the helper
+// went while a program of an add-on was in it.
+//
+// f may be called from any goroutine, and from inside a call of this package with its lock held: it must
+// return soon, and must not call into this package. nil takes the hook off.
+func OnHelperLost(f func(err error)) {
+	if f == nil {
+		hookLost.Store(nil)
+		return
+	}
+	hookLost.Store(&f)
+}
+
+// tellLost tells the hook of h, once.
+func (h *helper) tellLost(err error) {
+	if !h.lost.CompareAndSwap(false, true) {
+		return
+	}
+	if f := hookLost.Load(); f != nil {
+		(*f)(err)
+	}
+}
+
+// drop is called with mu held when a call failed in a way that leaves the helper unusable: the helper is
+// lost, as OnHelperLost says. Its process is killed, which gives the panel back to the kernel's console
+// framebuffer.
 func drop(err error) {
+	h := running
+	retire(err)
+	if h != nil {
+		h.tellLost(err)
+	}
+}
+
+// retire is drop for a helper that is ended on purpose (mu held): the hook is not told.
+func retire(err error) {
 	if running == nil {
 		return
 	}
@@ -271,7 +320,7 @@ func drop(err error) {
 func Stop(reason error) {
 	mu.Lock()
 	defer mu.Unlock()
-	drop(reason)
+	retire(reason)
 }
 
 // call sends one request, with fds attached, and waits for its reply. A reply carrying a descriptor
@@ -496,7 +545,7 @@ func (d *Display) Open() error { return d.open(d.canvas, true) }
 func (d *Display) Release(reason error) {
 	mu.Lock()
 	defer mu.Unlock()
-	drop(reason)
+	retire(reason)
 	d.shown = nil
 	// The screen's lift goes back to none with the helper; a gain kept here would be given to the
 	// next helper, drawing the panel too bright at the backlight asked.
