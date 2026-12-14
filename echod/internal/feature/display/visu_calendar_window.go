@@ -4,6 +4,8 @@ package display
 
 import (
 	"image"
+	"image/color"
+	"math"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 )
@@ -25,18 +27,31 @@ func (c *visuCal) window(outside calHitKind, wide, high int) image.Rectangle {
 	w, h := min(board.Dx()*88/100, wide), min(board.Dy()*88/100, high)
 	card := image.Rect(board.Min.X+(board.Dx()-w)/2, board.Min.Y+(board.Dy()-h)/2, board.Min.X+(board.Dx()+w)/2, board.Min.Y+(board.Dy()+h)/2)
 	in := c.pg.In
-	lw := c.r.sk() * 1.1
-	c.r.visuPoly(visuCardShape(card, float64(r.s(22)), 0), lerp(in.Ground, in.Accent, 0.1), 1)
-	c.r.visuPolyEdge(visuCardShape(card, float64(r.s(22)), lw/2), lw, in.Accent)
-	c.r.calHitAdd(calHit{r: card, kind: calInside})
+	r.visuCard(card, r.s(22), lerp(in.Ground, in.Accent, 0.1), in.Accent, r.sk()*1.1)
+	r.calHitAdd(calHit{r: card, kind: calInside})
 	return card
 }
 
-// visuCardShape is the window's six corners in b drawn in by in: the key's shape, with its two corners cut by
-// c where the key's are a quarter of its height.
-func visuCardShape(b image.Rectangle, c, in float64) []visuPt {
-	x0, y0, x1, y1 := float64(b.Min.X)+in, float64(b.Min.Y)+in, float64(b.Max.X)-in, float64(b.Max.Y)-in
-	return []visuPt{{x0 + c, y0}, {x1, y0}, {x1, y1 - c}, {x1 - c, y1}, {x0, y1}, {x0, y0 + c}}
+// visuCard draws the window's card: the key's shape (two opposite corners cut by cut) filled with fill and
+// edged lw wide in edge. The straight parts are rectangles and only the two cuts are smoothed shapes, so a
+// card as large as the board costs no more than a rectangle (the shape's own fill and outline would run
+// over every pixel of its box).
+func (r *renderer) visuCard(b image.Rectangle, cut int, fill, edge color.RGBA, lw float64) {
+	x0, y0, x1, y1 := b.Min.X, b.Min.Y, b.Max.X, b.Max.Y
+	r.visuFill(image.Rect(x0+cut, y0, x1, y0+cut), fill, 1)
+	r.visuFill(image.Rect(x0, y0+cut, x1, y1-cut), fill, 1)
+	r.visuFill(image.Rect(x0, y1-cut, x1-cut, y1), fill, 1)
+	fx0, fy0, fx1, fy1, fc := float64(x0), float64(y0), float64(x1), float64(y1), float64(cut)
+	r.visuPoly([]visuPt{{fx0, fy0 + fc}, {fx0 + fc, fy0}, {fx0 + fc, fy0 + fc}}, fill, 1)
+	r.visuPoly([]visuPt{{fx1, fy1 - fc}, {fx1 - fc, fy1}, {fx1 - fc, fy1 - fc}}, fill, 1)
+	t := max(1, int(math.Round(lw)))
+	r.visuFill(image.Rect(x0+cut, y0, x1, y0+t), edge, 1)
+	r.visuFill(image.Rect(x1-t, y0, x1, y1-cut), edge, 1)
+	r.visuFill(image.Rect(x0, y1-t, x1-cut, y1), edge, 1)
+	r.visuFill(image.Rect(x0, y0+cut, x0+t, y1), edge, 1)
+	h := lw / 2
+	r.visuPolyEdge([]visuPt{{fx0 + h, fy0 + fc + h}, {fx0 + fc + h, fy0 + h}}, lw, edge)
+	r.visuPolyEdge([]visuPt{{fx1 - h, fy1 - fc - h}, {fx1 - fc - h, fy1 - h}}, lw, edge)
 }
 
 // windowKey is the window's own key at the card's bottom right (or its top right): size is how tall it is.
