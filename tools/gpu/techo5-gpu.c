@@ -1478,263 +1478,628 @@ static const char *fs_addon_tail =
 	"  gl_FragColor = c;\n"
 	"}\n";
 
-// addon_source_ok says whether the text is made of what a program of an add-on's may be: ASCII with no
-// preprocessor (nothing after a # or a backslash could be told from the program's own lines), no loop that
-// is not a for, nothing of the compiler's own names. Comments are skipped as the compiler skips them. It
-// fills why when it says no.
-static int addon_loops_ok(const char *src, size_t len, char *why, size_t room);
+// ---- the check of an add-on's source ----
+//
+// An add-on's source is held to what a program of its kind may be before it goes near the compiler, and
+// nothing here takes it as read that echod checked it: this is a second writing of addonapi.ValidTurnShader
+// (echod/pkg/addonapi/shader.go), made to refuse all that one refuses and, where it is simpler, more.
+// tools/gpu/shader-corpus/ is the set of sources both are tested with. A tokenizer and a few passes over
+// its tokens, none of them recursive but the cost's, which goes no deeper than ADDON_FUNCS levels:
+//
+//   - the bytes: ASCII, no preprocessor (nothing after a # or a backslash could be told from the program's
+//     own lines), no NUL, no carriage return that is not before a line feed; comments are left out as the
+//     compiler leaves them out;
+//   - the words: no while or do, no uniform, out or inout, none of the compiler's own names (gl_), a
+//     picture is read as texture2D(t0, uv) only;
+//   - one function vec4 shade(vec2 p), at most ADDON_FUNCS defined, and no recursion;
+//   - the loops. A for is held to one form, for (int i = 0; i < 8; i++): a whole number to start, < or <= and a
+//     whole number or a global const int as its bound, ++ or += a whole number, at most ADDON_LOOP_MAX runs
+//     and a body in braces. The compiler holds a loop to nothing of the kind (Mesa takes a bound that is a
+//     variable), so the names a loop depends on are held to a list of what may stand beside them rather than
+//     to a list of the ways to change a name: in the loop's body its variable, and anywhere in the source a
+//     const that bounds a loop (which is declared once, at the top), may stand only where the value is
+//     read (ac_read_only). The runs of all the loops together, each times those of the loops round it, are
+//     at most ADDON_LOOP_WEIGHT;
+//   - the cost: each operator and call counts 1, the dear built-ins 4, texture2D 8, a call of the source's
+//     own function what its body costs, all times the runs of the loops round it, at most ADDON_COST_MAX.
+//     That is what holds a chain of functions that call one another in loops, or a fan of calls with no
+//     loop at all, to the same bound as one loop.
+//
+// The sums are 64 bits wide and a product stops at a cap: this runs on 32-bit ARM, where long is 32 bits.
+#define ADDON_LOOP_MAX 32
+#define ADDON_LOOP_WEIGHT 256
+#define ADDON_COST_MAX 2000
+#define ADDON_TOKENS 3000
+#define ADDON_LOOPS 256
+#define ADDON_FUNCS 16		// defined; more may be declared, up to ADDON_DECLS
+#define ADDON_DECLS 128
+#define ADDON_CONSTS 64
+#define ADDON_NAME_MAX 32
+#define ADDON_PARENS 16		// ( and [ nested
+#define ADDON_BLOCKS 8		// { nested
+#define ADDON_COST_CAP ((int64_t)1 << 40)
 
+enum { TK_IDENT, TK_NUM, TK_OP, TK_PUNCT };
+
+struct addon_tok {
+	int kind, line, num; // num: the value of a whole number of up to six digits, else -1
+	size_t at, len;
+};
+
+struct addon_fn {
+	int name, ret, open, close, pfrom, pto; // tokens; open is -1 for a declaration; the parameters are pfrom to pto - 1
+	int busy, done;
+	int64_t cost;
+};
+
+struct addon_loop {
+	int at, open, end, iters, var, bound; // tokens; bound is the const that bounds it (an index in k), or -1
+};
+
+struct addon_const {
+	int at, val; // the token of the name at its first declaration, and its value
+};
+
+static struct addon_chk {
+	const char *src;
+	size_t bytes;
+	char *why;
+	size_t room;
+	int failed;
+	char reason[96];
+	int n, nf, nk, nl;
+	struct addon_tok t[ADDON_TOKENS];
+	int match[ADDON_TOKENS], inner[ADDON_TOKENS];
+	int64_t weight[ADDON_TOKENS];
+	struct addon_fn f[ADDON_DECLS];
+	struct addon_const k[ADDON_CONSTS];
+	struct addon_loop l[ADDON_LOOPS];
+} ac;
+
+// ac_no keeps the first reason of a source, with its line, in why, and answers 0: return ac_no(line, "...").
+static int ac_refuse(int line, int unused)
+{
+	(void)unused;
+	if (!ac.failed)
+		snprintf(ac.why, ac.room, "line %d: %s", line, ac.reason);
+	ac.failed = 1;
+	return 0;
+}
+#define ac_no(line, ...) ac_refuse(line, snprintf(ac.reason, sizeof(ac.reason), __VA_ARGS__))
+
+static int ac_idstart(int c) { return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int ac_digit(int c) { return c >= '0' && c <= '9'; }
+static int ac_idchar(int c) { return ac_idstart(c) || ac_digit(c); }
+
+// ac_is is whether the token's text is s; ac_same whether two tokens' texts are the same; ac_in whether
+// the token's text is one of a list that ends in NULL.
+static int ac_is(const struct addon_tok *t, const char *s)
+{
+	size_t n = strlen(s);
+	return t->len == n && !strncmp(ac.src + t->at, s, n);
+}
+
+static int ac_same(const struct addon_tok *a, const struct addon_tok *b)
+{
+	return a->len == b->len && !strncmp(ac.src + a->at, ac.src + b->at, a->len);
+}
+
+static int ac_in(const struct addon_tok *t, const char *const *list)
+{
+	for (; *list; list++)
+		if (ac_is(t, *list))
+			return 1;
+	return 0;
+}
+
+// ac_width is how much of a token's text a message names, as the width for %.*s.
+static int ac_width(const struct addon_tok *t) { return t->len > ADDON_NAME_MAX ? ADDON_NAME_MAX : (int)t->len; }
+
+// ac_raw refuses the bytes no program needs, anywhere in the text, comments too.
+static int ac_raw(void)
+{
+	int line = 1;
+	for (size_t i = 0; i < ac.bytes; i++) {
+		unsigned char c = ac.src[i];
+		if (c == '\n')
+			line++;
+		else if (c == '\r' && (i + 1 >= ac.bytes || ac.src[i + 1] != '\n'))
+			return ac_no(line, "a carriage return that is not before a line feed is not allowed");
+		else if (c == '#')
+			return ac_no(line, "\"#\" is not allowed: there is no preprocessor");
+		else if (c == '\\')
+			return ac_no(line, "a backslash is not allowed");
+		else if ((c < 0x20 && c != '\n' && c != '\t' && c != '\r') || c >= 0x7f)
+			return ac_no(line, "the byte 0x%02x is not allowed: a shader is ASCII", c);
+	}
+	return 1;
+}
+
+// ac_number reads the number at src[i] as GLSL ES 1.00 writes them: decimal, octal or hex integers and
+// floats, none with a suffix. It answers where the text it read ends and, in *ok, whether it was a number
+// (not "1x", "1.0f", "0x", an octal with an 8); *num is the value of a decimal whole number of up to six
+// digits, which is all that a bound or a step may be, else -1.
+static size_t ac_number(size_t i, int *num, int *ok)
+{
+	const char *s = ac.src;
+	size_t n = ac.bytes, j = i;
+	int fl = 0, hex = 0;
+	*num = -1;
+	*ok = 1;
+	if (s[j] == '0' && j + 1 < n && (s[j + 1] == 'x' || s[j + 1] == 'X')) {
+		hex = 1;
+		j += 2;
+		while (j < n && (ac_digit(s[j]) || (s[j] >= 'a' && s[j] <= 'f') || (s[j] >= 'A' && s[j] <= 'F')))
+			j++;
+		if (j == i + 2) {
+			*ok = 0;
+			return j;
+		}
+	} else {
+		while (j < n && ac_digit(s[j]))
+			j++;
+		if (j < n && s[j] == '.') {
+			fl = 1;
+			j++;
+			while (j < n && ac_digit(s[j]))
+				j++;
+		}
+		if (j < n && (s[j] == 'e' || s[j] == 'E')) {
+			size_t q = j + 1;
+			if (q < n && (s[q] == '+' || s[q] == '-'))
+				q++;
+			if (q < n && ac_digit(s[q])) {
+				while (q < n && ac_digit(s[q]))
+					q++;
+				fl = 1;
+				j = q;
+			}
+		}
+	}
+	if (j < n && ac_idchar(s[j])) {
+		while (j < n && ac_idchar(s[j]))
+			j++;
+		*ok = 0;
+		return j;
+	}
+	if (!fl && !hex) {
+		int whole = 1, v = 0;
+		for (size_t q = i; q < j; q++)
+			whole &= ac_digit(s[q]);
+		if (whole && j - i > 1 && s[i] == '0') {
+			for (size_t q = i; q < j; q++)
+				if (s[q] == '8' || s[q] == '9')
+					*ok = 0; // an octal: no 8 or 9 in it, and it is not a decimal whole number
+		} else if (whole && j - i <= 6) {
+			for (size_t q = i; q < j; q++)
+				v = v * 10 + (s[q] - '0');
+			*num = v;
+		}
+	}
+	return j;
+}
+
+static int ac_push(int kind, size_t at, size_t len, int line, int num)
+{
+	if (ac.n >= ADDON_TOKENS)
+		return ac_no(line, "more than %d tokens", ADDON_TOKENS);
+	ac.t[ac.n++] = (struct addon_tok){ kind, line, num, at, len };
+	return 1;
+}
+
+// ac_lex cuts the text into tokens, comments left out as a compiler leaves them out (// to the end of the
+// line, /* to the next */), and refuses what is not a token of the language.
+static int ac_lex(void)
+{
+	static const char *const ops3[] = { "<<=", ">>=", NULL };
+	static const char *const ops2[] = { "++", "--", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "&&",
+					    "||", "^^", "<<", ">>", "&=", "|=", "^=", NULL };
+	const char *s = ac.src;
+	size_t n = ac.bytes;
+	int line = 1;
+	for (size_t i = 0; i < n;) {
+		unsigned char c = s[i];
+		if (c == '\n') {
+			line++;
+			i++;
+		} else if (c == ' ' || c == '\t' || c == '\r') {
+			i++;
+		} else if (c == '/' && i + 1 < n && s[i + 1] == '/') {
+			while (i < n && s[i] != '\n')
+				i++;
+		} else if (c == '/' && i + 1 < n && s[i + 1] == '*') {
+			size_t j = i + 2;
+			while (j + 1 < n && !(s[j] == '*' && s[j + 1] == '/'))
+				j++;
+			if (j + 1 >= n)
+				return ac_no(line, "a comment is never closed");
+			for (size_t q = i; q < j; q++)
+				line += s[q] == '\n';
+			i = j + 2;
+		} else if (ac_idstart(c)) {
+			size_t j = i + 1;
+			while (j < n && ac_idchar(s[j]))
+				j++;
+			if (!ac_push(TK_IDENT, i, j - i, line, -1))
+				return 0;
+			i = j;
+		} else if (ac_digit(c) || (c == '.' && i + 1 < n && ac_digit(s[i + 1]))) {
+			int num, ok;
+			size_t j = ac_number(i, &num, &ok);
+			if (!ok)
+				return ac_no(line, "\"%.*s\" is not a number", (int)(j - i > 12 ? 12 : j - i), s + i);
+			if (!ac_push(TK_NUM, i, j - i, line, num))
+				return 0;
+			i = j;
+		} else {
+			size_t len = 0;
+			for (int q = 0; ops3[q]; q++)
+				if (!len && i + 3 <= n && !strncmp(s + i, ops3[q], 3))
+					len = 3;
+			for (int q = 0; ops2[q]; q++)
+				if (!len && i + 2 <= n && !strncmp(s + i, ops2[q], 2))
+					len = 2;
+			if (!len && strchr("+-*/%<>=!&|^~?:", c))
+				len = 1;
+			if (len) {
+				if (!ac_push(TK_OP, i, len, line, -1))
+					return 0;
+			} else if (strchr("()[]{},;.", c)) {
+				len = 1;
+				if (!ac_push(TK_PUNCT, i, 1, line, -1))
+					return 0;
+			} else {
+				return ac_no(line, "\"%c\" is not part of the language", c);
+			}
+			i += len;
+		}
+	}
+	return 1;
+}
+
+// ac_match pairs every bracket with its partner, and holds the nesting to its limits.
+static int ac_match(void)
+{
+	int stack[ADDON_PARENS + ADDON_BLOCKS + 1], sp = 0, paren = 0, block = 0;
+	if (!ac.n)
+		return ac_no(1, "the source is empty");
+	for (int i = 0; i < ac.n; i++) {
+		const struct addon_tok *t = &ac.t[i];
+		char c = t->kind == TK_PUNCT ? ac.src[t->at] : 0;
+		ac.match[i] = -1;
+		if (c == '(' || c == '[' || c == '{') {
+			if (c == '{' ? ++block > ADDON_BLOCKS : ++paren > ADDON_PARENS)
+				return ac_no(t->line, "brackets are nested more than %d deep", c == '{' ? ADDON_BLOCKS : ADDON_PARENS);
+			stack[sp++] = i;
+		} else if (c == ')' || c == ']' || c == '}') {
+			if (!sp)
+				return ac_no(t->line, "\"%c\" closes nothing", c);
+			int o = stack[--sp];
+			char oc = ac.src[ac.t[o].at];
+			if ((oc == '(' ? ')' : oc == '[' ? ']' : '}') != c)
+				return ac_no(t->line, "\"%c\" does not close the \"%c\" of line %d", c, oc, ac.t[o].line);
+			ac.match[o] = i, ac.match[i] = o;
+			if (c == '}')
+				block--;
+			else
+				paren--;
+		}
+	}
+	if (sp)
+		return ac_no(ac.t[stack[sp - 1]].line, "\"%c\" is never closed", ac.src[ac.t[stack[sp - 1]].at]);
+	return 1;
+}
+
+// ac_words holds each word to the rules that need no structure: the words that are not allowed, the length
+// of names, and how pictures are read.
+static int ac_words(void)
+{
+	static const char *const banned[] = {
+		"while", "do", "uniform", "attribute", "varying", "precision", "main", "out", "inout", "canvas", "csize", "page",
+		"texture2DProj", "texture2DLod", "texture2DProjLod", "texture2DGrad", "texture2DProjGrad", "textureCube",
+		"textureCubeLod", "textureCubeProj", "textureCubeGrad", "texture3D", "texture3DLod", "texture3DProj", "texture",
+		"textureLod", "textureProj", "textureGrad", "textureOffset", "textureSize", "texelFetch", "dFdx", "dFdy", "fwidth",
+		"dock", "fade", NULL, // dock and fade are kept for a later level of the API
+	};
+	for (int i = 0; i < ac.n; i++) {
+		const struct addon_tok *t = &ac.t[i];
+		if (t->kind != TK_IDENT)
+			continue;
+		if (ac_in(t, banned) || (t->len >= 3 && !strncmp(ac.src + t->at, "gl_", 3)))
+			return ac_no(t->line, "\"%.*s\" is not allowed", ac_width(t), ac.src + t->at);
+		if (t->len > ADDON_NAME_MAX)
+			return ac_no(t->line, "the name \"%.*s\"... is longer than %d characters", ADDON_NAME_MAX, ac.src + t->at, ADDON_NAME_MAX);
+		if (ac_is(t, "texture2D") &&
+		    !(i + 3 < ac.n && ac_is(&ac.t[i + 1], "(") && ac.t[i + 2].len == 2 && ac.src[ac.t[i + 2].at] == 't' &&
+		      ac.src[ac.t[i + 2].at + 1] >= '0' && ac.src[ac.t[i + 2].at + 1] <= '3' && ac_is(&ac.t[i + 3], ",")))
+			return ac_no(t->line, "texture2D reads one of t0 to t3 only: texture2D(t0, uv)");
+	}
+	return 1;
+}
+
+// ac_top finds what stands outside any function body: the functions, defined or only declared, and the
+// global constant integers (const int N = 8;) a loop may be bounded by. A const of a name already declared
+// is not entered: it is the first that a bound reads, and the second is found by ac_names.
+static int ac_top(void)
+{
+	for (int i = 0; i < ac.n;) {
+		const struct addon_tok *t = &ac.t[i];
+		if (ac_is(t, "const") && i + 5 < ac.n && ac_is(&ac.t[i + 1], "int") && ac.t[i + 2].kind == TK_IDENT &&
+		    ac_is(&ac.t[i + 3], "=") && ac.t[i + 4].kind == TK_NUM && ac.t[i + 4].num >= 0 && ac_is(&ac.t[i + 5], ";")) {
+			int again = 0;
+			for (int q = 0; q < ac.nk; q++)
+				again |= ac_same(&ac.t[ac.k[q].at], &ac.t[i + 2]);
+			if (!again) {
+				if (ac.nk >= ADDON_CONSTS)
+					return ac_no(t->line, "more than %d consts", ADDON_CONSTS);
+				ac.k[ac.nk].at = i + 2, ac.k[ac.nk++].val = ac.t[i + 4].num;
+			}
+			i += 6;
+		} else if (t->kind == TK_IDENT && i + 1 < ac.n && ac_is(&ac.t[i + 1], "(") && ac.match[i + 1] + 1 < ac.n &&
+			   (ac_is(&ac.t[ac.match[i + 1] + 1], "{") || ac_is(&ac.t[ac.match[i + 1] + 1], ";"))) {
+			// A name, its parameters and a body or a semicolon: whatever stands before the name (a struct's
+			// closing brace, in a definition that is also a function's return type) the body is a function's
+			// and is costed as one.
+			int cl = ac.match[i + 1];
+			if (ac.nf >= ADDON_DECLS)
+				return ac_no(t->line, "more than %d functions are declared", ADDON_DECLS);
+			struct addon_fn *f = &ac.f[ac.nf++];
+			f->ret = i - 1, f->name = i, f->pfrom = i + 2, f->pto = cl, f->open = f->close = -1;
+			if (ac_is(&ac.t[cl + 1], "{")) {
+				f->open = cl + 1, f->close = ac.match[cl + 1];
+				i = f->close + 1;
+			} else {
+				i = cl + 2;
+			}
+		} else if (ac_is(t, "{")) {
+			i = ac.match[i] + 1;
+		} else {
+			i++;
+		}
+	}
+	return 1;
+}
+
+// ac_funcs holds the functions to their count and the one shade to its place: exactly one definition of
+// vec4 shade(vec2 p).
+static int ac_funcs(void)
+{
+	int defs = 0, shades = 0, defined = 0, first = 0;
+	for (int q = 0; q < ac.nf; q++) {
+		const struct addon_fn *f = &ac.f[q];
+		if (f->open >= 0 && ++defs > ADDON_FUNCS)
+			return ac_no(ac.t[f->name].line, "more than %d functions are defined", ADDON_FUNCS);
+		if (!ac_is(&ac.t[f->name], "shade"))
+			continue;
+		if (!shades++)
+			first = ac.t[f->name].line;
+		if (f->open >= 0 && ++defined > 1)
+			return ac_no(ac.t[f->name].line, "shade is defined twice");
+		if (f->ret < 0 || !ac_is(&ac.t[f->ret], "vec4") || f->pto - f->pfrom != 2 || !ac_is(&ac.t[f->pfrom], "vec2") ||
+		    ac.t[f->pfrom + 1].kind != TK_IDENT)
+			return ac_no(ac.t[f->name].line, "shade is vec4 shade(vec2 p): it takes the pixel and returns the colour");
+	}
+	if (!shades)
+		return ac_no(1, "no function vec4 shade(vec2 p) is defined");
+	if (!defined)
+		return ac_no(first, "shade is only declared, never defined");
+	return 1;
+}
+
+// ac_for reads the for at token i into the loops, or says why not.
+static int ac_for(int i)
+{
+	const int line = ac.t[i].line;
+	const char form[] = "a for loop is for (int i = 0; i < 8; i++), a whole number or a global const int for its bound, its body in braces";
+	if (i + 1 >= ac.n || !ac_is(&ac.t[i + 1], "("))
+		return ac_no(line, "%s", form);
+	const int cl = ac.match[i + 1], hn = cl - (i + 2);
+	const struct addon_tok *h = &ac.t[i + 2];
+	if (hn < 11 || !ac_is(&h[0], "int") || h[1].kind != TK_IDENT || !ac_is(&h[2], "=") || h[3].num < 0 || !ac_is(&h[4], ";") ||
+	    !ac_same(&h[5], &h[1]) || (!ac_is(&h[6], "<") && !ac_is(&h[6], "<=")) || !ac_is(&h[8], ";") || !ac_same(&h[9], &h[1]))
+		return ac_no(line, "%s", form);
+	int bound = -1, bconst = -1, step = 1;
+	if (h[7].kind == TK_NUM && h[7].num >= 0) {
+		bound = h[7].num;
+	} else if (h[7].kind == TK_IDENT) {
+		for (int q = 0; q < ac.nk && bconst < 0; q++)
+			if (ac_same(&ac.t[ac.k[q].at], &h[7]))
+				bound = ac.k[q].val, bconst = q;
+	}
+	if (hn == 11 && ac_is(&h[10], "++")) {
+	} else if (hn == 12 && ac_is(&h[10], "+=") && h[11].num >= 1) {
+		step = h[11].num;
+	} else {
+		return ac_no(line, "%s", form);
+	}
+	if (bound < 0 || cl + 1 >= ac.n || !ac_is(&ac.t[cl + 1], "{"))
+		return ac_no(line, "%s", form);
+	const int from = h[3].num;
+	int iters = 0;
+	if (ac_is(&h[6], "<") && bound > from)
+		iters = (bound - from + step - 1) / step;
+	else if (ac_is(&h[6], "<=") && bound >= from)
+		iters = (bound - from) / step + 1;
+	if (iters > ADDON_LOOP_MAX)
+		return ac_no(line, "this loop runs %d times, and at most %d is allowed", iters, ADDON_LOOP_MAX);
+	if (ac.nl >= ADDON_LOOPS)
+		return ac_no(line, "more than %d loops", ADDON_LOOPS);
+	struct addon_loop *l = &ac.l[ac.nl++];
+	l->at = i, l->open = cl + 1, l->end = ac.match[cl + 1], l->iters = iters > 1 ? iters : 1, l->var = i + 3, l->bound = bconst;
+	return 1;
+}
+
+static int64_t ac_add(int64_t a, int64_t b) { return a + b < ADDON_COST_CAP ? a + b : ADDON_COST_CAP; }
+static int64_t ac_mul(int64_t a, int64_t b)
+{
+	if (a <= 0 || b <= 0)
+		return 0;
+	return a > ADDON_COST_CAP / b ? ADDON_COST_CAP : a * b;
+}
+
+// ac_read_only is whether the name at token k stands where its value is read and nowhere it could be set
+// or declared. It is a list of what may stand either side of the name, not a list of the ways to change a
+// name: before it an operator, an opening bracket, a comma in a call's arguments (in a declaration a comma
+// would be one name declared beside another), a semicolon or a block's brace, or return; after it an
+// operator that does not set, a closing bracket, a comma or a semicolon. A name beside a type is a new
+// variable of that name, one beside ++ or = is a change, a name with a . is a field, and a lone (name) is
+// allowed only as a call's argument, where it is no place to assign to (a function takes no out or inout).
+static int ac_read_only(int k)
+{
+	static const char *const before[] = { "(", "[", ",", "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||",
+					      "^^", "?", ":", "=", "+=", "-=", "*=", "/=", "%=", ";", "{", "}", "return", NULL };
+	static const char *const after[] = { "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "^^", "?", ":",
+					     ";", ",", ")", "]", NULL };
+	static const char *const keywords[] = { "if", "else", "for", "while", "do", "return", "switch", NULL };
+	if (k == 0 || k + 1 >= ac.n)
+		return 0;
+	const struct addon_tok *prev = &ac.t[k - 1], *next = &ac.t[k + 1];
+	if (!ac_in(prev, before) || !ac_in(next, after) || (prev->kind == TK_IDENT && !ac_is(prev, "return")))
+		return 0;
+	if (ac_is(prev, ",") && (ac.inner[k] < 0 || !ac_is(&ac.t[ac.inner[k]], "(") || ac_is(next, ";")))
+		return 0;
+	if (ac_is(prev, "(") && ac_is(next, ")") && (k < 2 || ac.t[k - 2].kind != TK_IDENT || ac_in(&ac.t[k - 2], keywords)))
+		return 0;
+	return 1;
+}
+
+// ac_names holds every loop's variable to its body and every const that bounds a loop to the one place it
+// is declared, as ac_read_only says.
+static int ac_names(void)
+{
+	int stack[ADDON_PARENS + ADDON_BLOCKS + 1], sp = 0, done[ADDON_CONSTS] = { 0 };
+	for (int i = 0; i < ac.n; i++) { // ac.inner[i] is the bracket round token i, -1 for none
+		char c = ac.t[i].kind == TK_PUNCT ? ac.src[ac.t[i].at] : 0;
+		if ((c == ')' || c == ']' || c == '}') && sp > 0)
+			sp--;
+		ac.inner[i] = sp > 0 ? stack[sp - 1] : -1;
+		if (c == '(' || c == '[' || c == '{')
+			stack[sp++] = i;
+	}
+	for (int a = 0; a < ac.nl; a++) {
+		const struct addon_loop *l = &ac.l[a];
+		for (int k = l->open + 1; k < l->end; k++)
+			if (ac.t[k].kind == TK_IDENT && ac_same(&ac.t[k], &ac.t[l->var]) && !ac_read_only(k))
+				return ac_no(ac.t[k].line, "the loop variable \"%.*s\" is changed or declared again inside its loop",
+					     ac_width(&ac.t[k]), ac.src + ac.t[k].at);
+	}
+	for (int a = 0; a < ac.nl; a++) {
+		const int b = ac.l[a].bound;
+		if (b < 0 || done[b])
+			continue;
+		done[b] = 1;
+		for (int k = 0; k < ac.n; k++)
+			if (ac.t[k].kind == TK_IDENT && k != ac.k[b].at && ac_same(&ac.t[k], &ac.t[ac.k[b].at]) && !ac_read_only(k))
+				return ac_no(ac.t[k].line, "the const \"%.*s\" bounds a loop, so it is declared once at the top and only read",
+					     ac_width(&ac.t[k]), ac.src + ac.t[k].at);
+	}
+	return 1;
+}
+
+// ac_loops holds each for loop to its one form, weighs them, and sets ac.weight, which is how many times
+// each token runs for the loops round it.
+static int ac_loops(void)
+{
+	for (int i = 0; i < ac.n; i++)
+		ac.weight[i] = 1;
+	for (int i = 0; i < ac.n; i++)
+		if (ac.t[i].kind == TK_IDENT && ac_is(&ac.t[i], "for") && !ac_for(i))
+			return 0;
+	for (int a = 0; a < ac.nl; a++)
+		for (int k = ac.l[a].open + 1; k < ac.l[a].end; k++)
+			ac.weight[k] = ac_mul(ac.weight[k], ac.l[a].iters);
+	if (!ac_names())
+		return 0;
+	int64_t total = 0;
+	for (int a = 0; a < ac.nl; a++)
+		total = ac_add(total, ac_mul(ac.weight[ac.l[a].at], ac.l[a].iters));
+	if (total > ADDON_LOOP_WEIGHT)
+		return ac_no(ac.t[0].line, "the loops weigh %lld, and at most %d is allowed", (long long)total, ADDON_LOOP_WEIGHT);
+	return 1;
+}
+
+static int64_t ac_fn_cost(struct addon_fn *f);
+
+// ac_defined is whether a function of that name is defined; ac_call what a call of it costs, the dearest
+// of its definitions if it is overloaded.
+static int ac_defined(const struct addon_tok *name)
+{
+	for (int q = 0; q < ac.nf; q++)
+		if (ac.f[q].open >= 0 && ac_same(&ac.t[ac.f[q].name], name))
+			return 1;
+	return 0;
+}
+
+static int64_t ac_call(const struct addon_tok *name)
+{
+	int64_t worst = 0;
+	for (int q = 0; q < ac.nf; q++)
+		if (ac.f[q].open >= 0 && ac_same(&ac.t[ac.f[q].name], name)) {
+			int64_t c = ac_fn_cost(&ac.f[q]);
+			worst = c > worst ? c : worst;
+		}
+	return worst;
+}
+
+// ac_fn_cost is what a call of the function costs, as the comment at the top of the section says.
+static int64_t ac_fn_cost(struct addon_fn *f)
+{
+	static const char *const heavy[] = { "sin", "cos", "tan", "asin", "acos", "atan", "pow", "exp", "exp2", "log", "log2",
+					     "sqrt", "inversesqrt", "normalize", "length", "distance", "mod", NULL };
+	static const char *const notcall[] = { "if", "for", "while", "return", "switch", NULL };
+	if (f->done)
+		return f->cost;
+	if (f->busy) {
+		ac_no(ac.t[f->name].line, "%.*s calls itself, directly or through another function; recursion is not allowed",
+		      ac_width(&ac.t[f->name]), ac.src + ac.t[f->name].at);
+		return 0;
+	}
+	f->busy = 1;
+	int64_t sum = 0;
+	for (int k = f->open + 1; k < f->close; k++) {
+		const struct addon_tok *t = &ac.t[k];
+		if (t->kind == TK_OP) {
+			sum = ac_add(sum, ac.weight[k]);
+		} else if (t->kind == TK_IDENT && k + 1 < ac.n && ac_is(&ac.t[k + 1], "(") && !ac_in(t, notcall)) {
+			int64_t unit = 1, builtin = ac_is(t, "texture2D") ? 8 : ac_in(t, heavy) ? 4 : 1;
+			if (ac_defined(t)) { // an overload of a built-in's name does not make a call of the built-in cheaper
+				unit = ac_call(t);
+				unit = builtin > 1 && unit < builtin ? builtin : unit;
+			} else {
+				unit = builtin;
+			}
+			sum = ac_add(sum, ac_mul(unit, ac.weight[k]));
+		}
+	}
+	f->busy = 0, f->done = 1, f->cost = sum;
+	return sum;
+}
+
+static int ac_cost(void)
+{
+	for (int q = 0; q < ac.nf; q++)
+		if (ac.f[q].open >= 0 && ac_is(&ac.t[ac.f[q].name], "shade")) {
+			int64_t total = ac_fn_cost(&ac.f[q]);
+			if (ac.failed)
+				return 0;
+			if (total > ADDON_COST_MAX)
+				return ac_no(ac.t[ac.f[q].name].line, "the estimated cost is %lld, and at most %d is allowed", (long long)total,
+					     ADDON_COST_MAX);
+		}
+	return 1;
+}
+
+// addon_source_ok says whether the text is made of what a program of an add-on's may be, as the comment at
+// the top of the section says. It fills why, with a line, when it says no.
 static int addon_source_ok(const char *src, size_t n, char *why, size_t room)
 {
 	if (n > ADDON_SRC_MAX) {
 		snprintf(why, room, "the source is over %d bytes", ADDON_SRC_MAX);
 		return 0;
 	}
-	for (size_t i = 0; i < n; i++) {
-		unsigned char c = src[i];
-		if (c == '#' || c == '\\' || (c < 0x20 && c != '\n' && c != '\t' && c != '\r') || c >= 0x7f) {
-			snprintf(why, room, "byte 0x%02x at %zu is not allowed", c, i);
-			return 0;
-		}
-	}
-	for (size_t i = 0; i < n;) {
-		unsigned char c = src[i];
-		if (c == '/' && i + 1 < n && src[i + 1] == '/') {
-			while (i < n && src[i] != '\n')
-				i++;
-		} else if (c == '/' && i + 1 < n && src[i + 1] == '*') {
-			i += 2;
-			while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/'))
-				i++;
-			i += 2;
-		} else if (c >= '0' && c <= '9') {
-			while (i < n && (src[i] == '.' || src[i] == '_' || (src[i] >= '0' && src[i] <= '9') ||
-					 (src[i] >= 'a' && src[i] <= 'z') || (src[i] >= 'A' && src[i] <= 'Z')))
-				i++;
-		} else if (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-			size_t j = i;
-			while (j < n && (src[j] == '_' || (src[j] >= '0' && src[j] <= '9') || (src[j] >= 'a' && src[j] <= 'z') ||
-					 (src[j] >= 'A' && src[j] <= 'Z')))
-				j++;
-			size_t len = j - i;
-			if ((len == 5 && !strncmp(src + i, "while", 5)) || (len == 2 && !strncmp(src + i, "do", 2)) ||
-			    (len >= 3 && !strncmp(src + i, "gl_", 3))) {
-				snprintf(why, room, "\"%.*s\" is not allowed", len > 20 ? 20 : (int)len, src + i);
-				return 0;
-			}
-			i = j;
-		} else {
-			i++;
-		}
-	}
-	return addon_loops_ok(src, n, why, room);
-}
-
-// The loops. Every for of the source is held to one form, for (int i = 0; i < 8; i++): a whole number to start,
-// < or <= and a whole number or a global const int as its bound, ++ or += a whole number, no more than
-// ADDON_LOOP_MAX runs, its body in braces and the variable left alone in it; and the runs of all the loops
-// together, each counted times those of the loops it is in, are no more than ADDON_LOOP_WEIGHT. The compiler
-// holds a loop to nothing of the kind (Mesa takes a bound that is a variable). The words are cut as the
-// compiler cuts them, comments left out; the text is ASCII, which addon_source_ok has seen to.
-#define ADDON_LOOP_MAX 32
-#define ADDON_LOOP_WEIGHT 256
-#define ADDON_TOKENS 4000
-#define ADDON_LOOPS 64
-
-struct tok {
-	size_t at, len;
-	long num; // the value of a whole number, else -1
-};
-
-// addon_tokens cuts src into words, numbers and operators; the count, or -1 when there are too many.
-static int addon_tokens(const char *src, size_t n, struct tok *t)
-{
-	int k = 0;
-	for (size_t i = 0; i < n;) {
-		unsigned char c = src[i];
-		size_t j = i + 1;
-		long num = -1;
-		if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-			i++;
-			continue;
-		} else if (c == '/' && i + 1 < n && src[i + 1] == '/') {
-			while (i < n && src[i] != '\n')
-				i++;
-			continue;
-		} else if (c == '/' && i + 1 < n && src[i + 1] == '*') {
-			i += 2;
-			while (i + 1 < n && !(src[i] == '*' && src[i + 1] == '/'))
-				i++;
-			i += 2;
-			continue;
-		} else if ((c >= '0' && c <= '9') || (c == '.' && i + 1 < n && src[i + 1] >= '0' && src[i + 1] <= '9')) {
-			// Digits, letters, dots and the sign after an exponent, which is one number; a whole
-			// number is all digits.
-			int whole = 1, hex = c == '0' && i + 1 < n && (src[i + 1] == 'x' || src[i + 1] == 'X');
-			long v = 0;
-			for (j = i; j < n; j++) {
-				char d = src[j];
-				int digit = d >= '0' && d <= '9', word = d == '.' || d == '_' || (d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z');
-				int sign = (d == '+' || d == '-') && j > i && !hex && (src[j - 1] == 'e' || src[j - 1] == 'E');
-				if (!digit && !word && !sign)
-					break;
-				if (digit && v < 100000)
-					v = v * 10 + (d - '0');
-				else
-					whole = 0; // a letter, a dot, or past any bound there is
-			}
-			num = whole ? v : -1;
-		} else if (c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-			for (j = i; j < n && (src[j] == '_' || (src[j] >= '0' && src[j] <= '9') || (src[j] >= 'a' && src[j] <= 'z') ||
-					      (src[j] >= 'A' && src[j] <= 'Z')); j++)
-				;
-		} else {
-			static const char *const two[] = { "++", "--", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "&&",
-							   "||", "^^", "<<", ">>", "&=", "|=", "^=" };
-			if (i + 2 < n && (!strncmp(src + i, "<<=", 3) || !strncmp(src + i, ">>=", 3)))
-				j = i + 3;
-			else
-				for (size_t q = 0; q < sizeof(two) / sizeof(two[0]); q++)
-					if (i + 1 < n && !strncmp(src + i, two[q], 2))
-						j = i + 2;
-		}
-		if (k >= ADDON_TOKENS)
-			return -1;
-		t[k].at = i, t[k].len = j - i, t[k].num = num;
-		k++;
-		i = j;
-	}
-	return k;
-}
-
-static int tok_is(const char *src, const struct tok *t, const char *s)
-{
-	return t->len == strlen(s) && !strncmp(src + t->at, s, t->len);
-}
-
-static int tok_ident(const char *src, const struct tok *t)
-{
-	char c = src[t->at];
-	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-
-// tok_match is the index of the token that closes the bracket at i, or -1.
-static int tok_match(const char *src, const struct tok *t, int n, int i)
-{
-	const char *open = tok_is(src, &t[i], "(") ? "(" : "{", *close = *open == '(' ? ")" : "}";
-	int depth = 0;
-	for (int k = i; k < n; k++) {
-		if (tok_is(src, &t[k], open))
-			depth++;
-		else if (tok_is(src, &t[k], close) && --depth == 0)
-			return k;
-	}
-	return -1;
-}
-
-static int addon_loops_ok(const char *src, size_t len, char *why, size_t room)
-{
-	static struct tok t[ADDON_TOKENS];
-	int n = addon_tokens(src, len, t);
-	if (n < 0) {
-		snprintf(why, room, "more than %d words", ADDON_TOKENS);
-		return 0;
-	}
-	// The global const ints, a loop's bound may be one.
-	struct {
-		int tok;
-		long v;
-	} consts[32];
-	int nconst = 0, depth = 0;
-	for (int i = 0; i < n; i++) {
-		if (tok_is(src, &t[i], "{"))
-			depth++;
-		else if (tok_is(src, &t[i], "}"))
-			depth--;
-		else if (!depth && i + 5 < n && tok_is(src, &t[i], "const") && tok_is(src, &t[i + 1], "int") && tok_ident(src, &t[i + 2]) &&
-			 tok_is(src, &t[i + 3], "=") && t[i + 4].num >= 0 && tok_is(src, &t[i + 5], ";") && nconst < 32) {
-			consts[nconst].tok = i + 2, consts[nconst++].v = t[i + 4].num;
-		}
-	}
-	struct {
-		int open, end;
-		long iters;
-	} loops[ADDON_LOOPS];
-	int nloops = 0;
-	for (int i = 0; i < n; i++) {
-		if (!tok_is(src, &t[i], "for"))
-			continue;
-		const char *bad = "a for loop is for (int i = 0; i < 8; i++), a whole number or a global const int for its bound, its body in braces";
-		int cl = i + 1 < n && tok_is(src, &t[i + 1], "(") ? tok_match(src, t, n, i + 1) : -1;
-		const struct tok *h = t + i + 2;
-		int hn = cl - (i + 2);
-		if (cl < 0 || hn < 11 || hn > 12 || !tok_is(src, &h[0], "int") || !tok_ident(src, &h[1]) || !tok_is(src, &h[2], "=") ||
-		    h[3].num < 0 || !tok_is(src, &h[4], ";") || h[1].len != h[5].len || strncmp(src + h[1].at, src + h[5].at, h[1].len) ||
-		    (!tok_is(src, &h[6], "<") && !tok_is(src, &h[6], "<=")) || !tok_is(src, &h[8], ";") || h[1].len != h[9].len ||
-		    strncmp(src + h[1].at, src + h[9].at, h[1].len)) {
-			snprintf(why, room, "%s", bad);
-			return 0;
-		}
-		long bound = -1, step = 1, from = h[3].num;
-		if (h[7].num >= 0) {
-			bound = h[7].num;
-		} else if (tok_ident(src, &h[7])) {
-			for (int q = 0; q < nconst; q++)
-				if (t[consts[q].tok].len == h[7].len && !strncmp(src + t[consts[q].tok].at, src + h[7].at, h[7].len))
-					bound = consts[q].v;
-		}
-		if (hn == 11 && tok_is(src, &h[10], "++")) {
-		} else if (hn == 12 && tok_is(src, &h[10], "+=") && h[11].num >= 1) {
-			step = h[11].num;
-		} else {
-			snprintf(why, room, "%s", bad);
-			return 0;
-		}
-		int end = cl + 1 < n && tok_is(src, &t[cl + 1], "{") ? tok_match(src, t, n, cl + 1) : -1;
-		if (bound < 0 || end < 0) {
-			snprintf(why, room, "%s", bad);
-			return 0;
-		}
-		long iters = 0;
-		if (tok_is(src, &h[6], "<") && bound > from)
-			iters = (bound - from + step - 1) / step;
-		else if (tok_is(src, &h[6], "<=") && bound >= from)
-			iters = (bound - from) / step + 1;
-		if (iters > ADDON_LOOP_MAX) {
-			snprintf(why, room, "a loop runs %ld times, at most %d", iters, ADDON_LOOP_MAX);
-			return 0;
-		}
-		// The variable is the loop's alone: not set, not counted, in its body.
-		for (int k = cl + 2; k < end; k++) {
-			if (t[k].len != h[1].len || strncmp(src + t[k].at, src + h[1].at, h[1].len))
-				continue;
-			if ((k > 0 && (tok_is(src, &t[k - 1], "++") || tok_is(src, &t[k - 1], "--"))) ||
-			    (k + 1 < n && (tok_is(src, &t[k + 1], "=") || tok_is(src, &t[k + 1], "++") || tok_is(src, &t[k + 1], "--") ||
-					   (t[k + 1].len >= 2 && src[t[k + 1].at + t[k + 1].len - 1] == '=' && !tok_is(src, &t[k + 1], "==") &&
-					    !tok_is(src, &t[k + 1], "!=") && !tok_is(src, &t[k + 1], "<=") && !tok_is(src, &t[k + 1], ">="))))) {
-				snprintf(why, room, "the loop's own variable is changed in its body");
-				return 0;
-			}
-		}
-		if (nloops >= ADDON_LOOPS) {
-			snprintf(why, room, "more than %d loops", ADDON_LOOPS);
-			return 0;
-		}
-		loops[nloops].open = cl + 1, loops[nloops].end = end, loops[nloops++].iters = iters > 0 ? iters : 1;
-	}
-	long total = 0;
-	for (int a = 0; a < nloops; a++) {
-		long w = loops[a].iters;
-		for (int b = 0; b < nloops; b++)
-			if (b != a && loops[b].open < loops[a].open && loops[a].end < loops[b].end)
-				w *= loops[b].iters;
-		total += w;
-		if (total > ADDON_LOOP_WEIGHT) {
-			snprintf(why, room, "the loops run %ld times together, at most %d", total, ADDON_LOOP_WEIGHT);
-			return 0;
-		}
-	}
-	return 1;
+	memset(&ac, 0, sizeof(ac));
+	ac.src = src, ac.bytes = n, ac.why = why, ac.room = room;
+	return ac_raw() && ac_lex() && ac_match() && ac_words() && ac_top() && ac_funcs() && ac_loops() && ac_cost() && !ac.failed;
 }
 
 // addon_allowed says whether a linked program has only what an add-on's has: the uniforms and the one

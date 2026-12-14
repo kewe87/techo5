@@ -4,7 +4,7 @@
 // TECHO5_GPU_FB_TEST, a file that is the framebuffer).
 //
 //	cc -O2 -Wall -Wextra -o test_addon test_addon.c        (no libraries: it speaks to the helper's socket)
-//	./test_addon /path/to/techo5-gpu
+//	./test_addon /path/to/techo5-gpu [shader-corpus directory]     (from tools/gpu, where shader-corpus/ is)
 //
 // The helper must have been built for this machine, and EGL must find a software driver (in an Alpine
 // root: mesa-dri-gallium, mesa-egl, mesa-gles; LIBGL_ALWAYS_SOFTWARE=1 is set here). It exits 0 when every
@@ -14,12 +14,15 @@
 //     byte, what a plain present of the same canvas leaves;
 //   - a program that declares a uniform or a sampler of its own, reads the canvas, has a main, uses the
 //     preprocessor or a while, or is too long is refused, with the compiler's or the helper's reason;
+//   - every source of tools/gpu/shader-corpus is held to as echod's addonapi holds it: ok-*.glsl taken,
+//     bad-*.glsl refused by the helper's own check (they are valid GLSL ES 1.00 the compiler would take);
 //   - the request's every field is held to what it may be (the rectangle in the canvas and no more than
 //     600 a side, slots, texture slots and their sizes and sum, numbers that are numbers, the phase, the
 //     numbers meant to be 0), by the helper itself, and a number over its range is put in range;
 //   - every and for are clamped, a look that moves is drawn again by the helper and stops by itself;
 //   - the lift and the color matrix reach the look as they do an item.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -248,6 +251,57 @@ static int one(const char *name, const char *src, uint32_t slot)
 
 #define NEG(e) (-(e))
 
+// ---- the corpus of sources that echod's addonapi (shader_loops_test.go, TestShaderCorpus) is held to as well:
+// every ok-*.glsl of the directory is taken and every bad-*.glsl refused, by the helper's own check (the reason is
+// its "line N: ...", not the compiler's, whose reasons begin with the source's own numbers)
+static const char *corpus_dir = "shader-corpus";
+
+static void corpus(void)
+{
+	DIR *d = opendir(corpus_dir);
+	if (!d) {
+		check(0, "the corpus %s: %s", corpus_dir, strerror(errno));
+		return;
+	}
+	int oks = 0, bads = 0;
+	for (struct dirent *e; (e = readdir(d));) {
+		const char *n = e->d_name;
+		size_t len = strlen(n);
+		if (n[0] == '.')
+			continue;
+		int ok = !strncmp(n, "ok-", 3), bad = !strncmp(n, "bad-", 4);
+		if (len < 6 || strcmp(n + len - 5, ".glsl") || ok == bad) {
+			check(0, "%s is neither ok-*.glsl nor bad-*.glsl", n);
+			continue;
+		}
+		char path[512], *src = calloc(1, 9000);
+		snprintf(path, sizeof(path), "%s/%s", corpus_dir, n);
+		FILE *f = fopen(path, "rb");
+		size_t got = f ? fread(src, 1, 8999, f) : 0;
+		if (f)
+			fclose(f);
+		if (!got) {
+			check(0, "%s cannot be read", path);
+			free(src);
+			continue;
+		}
+		struct rep rep;
+		int st = load(SLOT0 + 3, 3, src, &rep);
+		free(src);
+		if (ok) {
+			oks++;
+			check(st == 0, "%s is refused: %d %s", n, st, rep.text);
+		} else {
+			bads++;
+			check(st == NEG(EINVAL) && !strncmp(rep.text, "line ", 5), "%s: %d \"%s\", want EINVAL with the helper's own reason", n, st,
+			      rep.text);
+		}
+	}
+	closedir(d);
+	check(oks >= 10 && bads >= 30, "the corpus has %d ok and %d bad sources, which is less than it did", oks, bads);
+	fprintf(stderr, "  corpus: %d taken, %d refused\n", oks, bads);
+}
+
 static void session(const char *helper, unsigned cw, unsigned ch, int rot)
 {
 	fprintf(stderr, "== a %ux%u canvas%s\n", cw, ch, rot ? ", turned onto a portrait panel" : "");
@@ -461,6 +515,9 @@ static void session(const char *helper, unsigned cw, unsigned ch, int rot)
 	check(near3(c, 0, 255, 0, 1), "slot 13 draws green: %d,%d,%d", c[0], c[1], c[2]);
 	free(b);
 
+	// ---- the corpus of sources both checkers are held to
+	corpus();
+
 	// ---- the other classes keep to theirs
 	check(load(2, 0, "vec3 fx(vec2 c) { return page(c); }\n", &rep) == 0, "a frame program in slot 2 (as before)");
 	uint32_t fa[7] = { 0, SLOT0 };
@@ -669,10 +726,12 @@ static void fresh(const char *helper)
 
 int main(int argc, char **argv)
 {
-	if (argc < 2) {
-		fprintf(stderr, "usage: %s <techo5-gpu>\n", argv[0]);
+	if (argc < 2 || argc > 3) {
+		fprintf(stderr, "usage: %s <techo5-gpu> [corpus directory, default shader-corpus]\n", argv[0]);
 		return 2;
 	}
+	if (argc == 3)
+		corpus_dir = argv[2];
 	// 1280x800 turned onto a portrait panel is the Show 8's; 640x360 as it is, a landscape one.
 	session(argv[1], 1280, 800, 1);
 	session(argv[1], 640, 360, 0);
