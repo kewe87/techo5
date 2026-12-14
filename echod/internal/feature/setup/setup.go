@@ -102,6 +102,11 @@ type Feature struct {
 	// remote is Remote setup (remote.go).
 	remote remoteSetup
 
+	// tailnetOnly is "Setup page over the tailnet only" (tailnetonly.go).
+	tailnetOnly *esphome.Switch
+	// https is the setup page over HTTPS (webtls.go).
+	https httpsEntities
+
 	// rejected are the forms the device refused, by session, for the page they come back to (stash.go).
 	rejected rejectedForms
 }
@@ -128,6 +133,7 @@ func Get() *Feature {
 		// thing to let the network have and driving the screen from it is another.
 		web.Guard(shared.letInRequest)
 		shared.wireRemote()
+		shared.wireHTTPS()
 	})
 	return shared
 }
@@ -152,6 +158,8 @@ func build() *Feature {
 		},
 	}
 	f.buildRemote()
+	f.buildTailnetOnly()
+	f.buildHTTPS()
 	return f
 }
 
@@ -161,9 +169,9 @@ func (f *Feature) Entities() []esphome.Entity {
 	// Let in from Home Assistant and Setup page asking work in the device's own home on every device;
 	// Remote setup is the tailnet's, and a device with no Tailscale has nothing to offer it over.
 	if !hasTailnet() {
-		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking}
+		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking, f.https.sw, f.https.state}
 	}
-	return []esphome.Entity{f.sw, f.remote.sw, f.remote.btn, f.remote.asking}
+	return []esphome.Entity{f.sw, f.remote.sw, f.tailnetOnly, f.remote.btn, f.remote.asking, f.https.sw, f.https.state}
 }
 
 // On is whether the page is being served at all.
@@ -359,7 +367,7 @@ func (f *Feature) admit(asking, by string) bool {
 	if !f.on(now) || f.waiting == "" || now.After(f.waitingEnd) || (asking != "" && f.waiting != asking) {
 		return false
 	}
-	if by == byHA && f.remote.away && f.waiting == f.remote.token && !f.remote.on.Load() {
+	if by == byHA && f.remote.away && f.waiting == f.remote.token && !f.remote.on.Load() && !web.TailnetOnlyActive() {
 		return false // a browser from away, and Remote setup went off on the way here (remote.go)
 	}
 	if len(f.live) >= sessions {

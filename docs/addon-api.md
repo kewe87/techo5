@@ -102,9 +102,11 @@ Each is one line on the consent screen, word for word:
 | `entities` | Adds entities to Home Assistant: *sensor.step*. | `entity.set` |
 | `media` | Plays video and audio from the network on this device. | `media.play`, `media.pause`, `media.resume`, `media.stop`, `media.status` |
 | `radio.control` | Sees this device's radio stations and plays them on its radio. | `radio.list`, `radio.play`, `radio.stop`, `radio.status`; the `radio.state` event (requires `radio1`; the Shows and the Spot; refused on the Dots) |
+| `audio.play` | Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm). | `audio.state` events; `audio.sock`, beside the socket in `TECHO5_ADDON_API`, takes what `panel`'s does (S16_LE, 48000 Hz, stereo) for as long as the add-on runs, on every device, the Dots too. The PCM is not checked: anything but S16_LE, 48000 Hz, stereo plays as noise at the user's volume. Connect to play, close when quiet; after 3 s with nothing sent the speaker is given back to what was playing, and the next audio takes it again, with the connection left open. While `audio.state` says the stream is held, it keeps its place however long it is quiet. Quiet hours do not silence it: as for music, the night volume (none unless one is set) turns the device down once as they start and holds what a phone's or a room's volume slider may raise it to afterwards; the device's own buttons still go higher. Not with `panel` (requires `audio1`). |
 | `screen` | Shows a page of its own under the Add-ons tab, and a small card over the clock, which may stay over the night clock, dimmed. | `scene.set`, `scene.patch`, `screen.open`, `screen.close`, `card.clear`, `image.put`, `image.drop` (stage 2, requires `screen1`) |
 | `screen.full` | Can show its page on the whole screen, without the name bar; the × in its corner and a swipe down from the top always leave it. | none: its page is drawn on the whole screen (requires `screen1` and `page1`; only beside `screen`, never with `screen.hold`; not on the Dots) |
 | `screen.face` | Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen. | `face.status`; the `face.state` event (requires `screen1` and `face1`; only beside `screen`, never with `screen.hold` or `panel`; the Shows and the Spot; refused on the Dots) |
+| `screen.standin` | Can show its page in place of TECHO5's forecast page, if you choose it. | the `page.show` and `page.hide` events; `screen.open` in answer to `page.show` (requires `screen1` and `standin1`; only beside `screen`, with `"stands_in"`; the Shows and the Spot; refused on the Dots) |
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
@@ -159,7 +161,7 @@ At most 16 fields. With `"test": true` the card has a Test button.
 (`light.example`) or one attribute of an entity (`weather.example:temperature`). Whole domains and
 wildcards are not allowed. `access_token`, `entity_picture` and `entity_picture_local` are never read,
 because they carry a token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
-no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again.
+no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again. For `ha_read` alone, Install from Home Assistant agrees to the new entities (the update's release summary lists them first), unless the add-on has `ha_call` actions: an action may act on any entity the add-on reads, so for such an add-on a new entity to read always needs the setup page, as does an update that adds an `ha_call` action or anything else.
 
 ```json
 "capabilities": ["ha.read", "ha.call"],
@@ -245,9 +247,13 @@ The result:
 
 ```json
 {"api": 1, "addon": "meals", "capabilities": ["commands", "speak"],
- "device": {"family": "show", "board": "cronos", "width": 960, "height": 480, "language": "en", "version": "v1.7.0"},
+ "device": {"family": "show", "board": "cronos", "name": "Kitchen", "width": 960, "height": 480, "language": "en", "version": "v1.7.0"},
  "settings": {"address": "http://mealie.local:9000", "token": "…"}}
 ```
+
+`name` is the device's own name, the one it announces, not a name it was given later in Home
+Assistant. A rename restarts the daemon, so the new name comes with the next `hello`. A release that
+does not tell it leaves it out.
 
 `width` and `height` are 0 on a device without a screen. `settings` is there with the `settings`
 capability, secrets and all: they are the add-on's.
@@ -360,6 +366,22 @@ follows.
 
 `{"call": 4, "values": {…}}`: the owner pressed Test, with these values in the form (a secret left
 empty is the one saved). Nothing is saved. Answer with `settings.reply` within 10 seconds.
+
+### audio.state
+
+`{"held": true}`: whether the device holds this add-on's `audio.sock` stream, with the `audio.play`
+capability. Sent once after `hello`, with what it is then, and after that on each change.
+
+The stream is held while something else has the speaker: a call or drop in, a notification's chime,
+other music, and, with
+*Music during a turn* set to Pause, a reply or announcement, a voice turn, a ringing timer or alarm and
+talk back. (With it set to lower the music, those only lower the stream, and nothing is sent.) What is
+sent to `audio.sock` while held is read at playing speed and thrown away, so stop reading the source,
+pause it, or, for live radio, carry on. Keep the connection open: closing it gives up the stream's place,
+and `held` is then `false`. When the other music stops, the stream gets the speaker back by itself,
+as the device's own music does, and `held` turns `false`: be ready to play again then, however long it
+was held. To take the speaker back sooner, open a new connection to `audio.sock`. A stream that has
+sent nothing yet is not held.
 
 ### media.state
 
@@ -739,8 +761,14 @@ and its open lights the screen at night like any other. That is the owner's auto
 choose; an add-on cannot run its own commands. Allowed at night, it lifts the night light, as a long press does, since somebody asked for the
 page; and where the night turns the screen off (Screen at night set to off) it turns the screen on for
 the page, as a tap on the dark screen does. Either way the night takes the screen back by its usual
-rules, once the room has been quiet as long as after a touch. It still waits behind whatever is more pressing (a ring, a call, a turn, the settings, any
+rules, once the room has been quiet as long as after a touch. It still waits behind whatever is more pressing (a ring, a call, the settings, any
 screen the device reserves), as the dashboard and Cast do, and `screen.state` says when it is in view.
+When `screen.open` or `screen.hold` brings the page up during a voice turn, or while that turn's
+answer is still on the screen (in answer to it, such as a picker list for a voice search), the page
+shows right away with the turn drawn over it: its light, picture and captions, whatever **Turn screen**
+is set to. The page keeps its taps, and a turn that follows straight on (a follow-up question about
+the list, say) is drawn over it too. A turn begun later, from a quiet screen, is a new request: the page
+waits behind it, as a page opened by hand from the drawer or the card always does.
 `bad_request` with no page set. `screen.close` asks for it to be put away (and ends a `screen.hold` if
 the add-on was holding the screen).
 
@@ -1550,6 +1578,65 @@ When `addon.json` grants `screen.face`, `-png page.png` also writes `page-face.p
 name bar, no ×, and the small time overlay when `"face": {"time": true}` is set) each time the page
 changes. From the keyboard, `face shown`, `face preempted`, `face night`, `face off` and
 `face unchosen` move the home face between states and send `face.state`.
+
+## Stand-in pages (`standin1`)
+
+An add-on with `screen.standin` can stand in for one of TECHO5's own pages, for now only the forecast
+page, when the owner chooses it. Its `addon.json` names the pages in `"stands_in"`, and every installed
+add-on that names `"weather"` is offered on **Weather page** (the setup page's Screen section and Home
+Assistant's `select.<device>_weather_page`) as `"Name (Add-on)"` after **TECHO5**, stored as
+`weather_page` = `"addon:<id>"`. The select is there only while such an add-on is installed; removing
+the add-on, or taking `screen.standin` back, sets it back to TECHO5. An add-on never chooses itself.
+
+A version that uses it declares `"api": 1`, `"capabilities": ["screen", "screen.standin"]` and
+`"stands_in": ["weather"]` in `addon.json`, repeats all three in its catalog entry with `"screen1"` and
+`"standin1"` beside `"api1"` in `"requires"`, and names `"show"`, `"spot"`, or both in `min_techo5`, never
+`"dot"`. The catalog refuses `screen.standin` without `stands_in`, `stands_in` without the capability,
+any page other than `"weather"`, and either on the Dots.
+
+```json
+{"version": "0.3.0", "requires": ["api1", "screen1", "standin1"], "api": 1,
+ "capabilities": ["screen", "screen.standin"], "stands_in": ["weather"],
+ "min_techo5": {"show": "v1.6.73"}, "...": "the rest as for any version"}
+```
+
+### When the page comes up
+
+With an add-on chosen, the device sends it `page.show` (on `Events`) instead of putting its forecast
+page up, in three places:
+
+- a weather question, once the answer is done (`"why": "question"`);
+- the assistant asking for the weather or radar page, the same path (`"why": "question"`);
+- a tap on the clock's weather (`"why": "tap"`).
+
+Everything else that puts the forecast up (a Home Assistant action, the settings sheet, weather alerts)
+stays TECHO5's, and the radar and alerts stay with TECHO5.
+
+```json
+{"page": "weather", "why": "question", "radar": false, "entity": "weather.home", "day": null, "place": null}
+```
+
+`radar` asks for the rain map rather than the forecast: an add-on without one opens nothing, and the
+device shows its own. `entity` is the device's **Weather source**, so the page shows the forecast the
+clock does. `day` and `place` are reserved and `null` for now; ignore fields you do not know.
+
+For `addonapi.StandInOpenWindow` (5 seconds) after `page.show`, the add-on may `screen.open` its page
+once without a person's ask and without counting against its open rate. Then:
+
+- **Fallback**: if the add-on is not running or connected, or has not opened its page within
+  `addonapi.StandInFallback` (2 seconds), the device puts its own page up. The screen is never left as
+  it was after a question.
+- **Closing**: a page brought up by a question closes after `addonapi.StandInQuestionShow` (30 seconds)
+  without a touch, as the forecast page does; a touch starts the time again. A page brought up by a tap
+  stays until it is closed.
+- **`page.hide`** (`{"page": "weather"}`) goes to the add-on when the page it put up leaves the screen:
+  closed, timed out, or outranked by anything that outranks an add-on's page. It can stop drawing then.
+
+### Testing a stand-in page with the fake daemon
+
+When `addon.json` grants `screen.standin`, `standin question`, `standin question radar` and
+`standin tap` send `page.show`, and the fake says whether the add-on opened its page within the 2
+seconds or a device would have shown its own; `standin hide` sends `page.hide`.
 
 ## The device's radio (`radio1`)
 
@@ -2460,7 +2547,9 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   control or invisible/bidi characters; `languages` lists up to 20 BCP-47 tags (defaulting to
   `["en"]`).
 - **Stop word stays ours**: Add-on words appear only in Wake word 1 and 2, never on the stop word,
-  hang-up word, or music command-word lists.
+  hang-up word, or music command-word lists. An engine that hears "stop" as part of its own word
+  ("Alexa, stop") can report it with `wake.report`'s `stop`, which TECHO5 takes as its own stop word
+  right after that word only (below).
 - **Threshold sliders**: When an add-on word is selected in a slot, TECHO5 clears its own local
   detector in that slot (zero local CPU/RAM) and ignores Home Assistant's threshold sliders for that
   slot; the add-on owns its sensitivity in its own settings, and the sliders apply again if the slot
@@ -2486,6 +2575,20 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   arbitration by exact `wake_word_id` using TECHO5's own microphone standout clarity, and Home
   Assistant voice pipeline slicing command audio cleanly from the reported end sample and wake audio
   from TECHO5's own microphone history).
+- **`wake.report` with `stop`** (`{"id": "alexa", "seq": 14870, "offset": 96, "score": 1, "stop": true}`):
+  reports that the add-on's engine heard "stop" right after a wake of this word ("Alexa, stop"),
+  ending at `seq` and `offset`. TECHO5 handles it as its own stop word would (`voice.Interrupt`):
+  it stops the ring, the reply, the announcement, the video or the music, canceling the turn the
+  word opened. It is accepted (`{"accepted": true, "slot": 1}`) only for the word of this add-on's
+  last wake that TECHO5 accepted on this device (took for its word, whether or not this device then
+  won the turn among the devices that heard it, as TECHO5's own stop word is not arbitrated either),
+  ending after that wake's end and at most 2 s after it, once per wake, and only while something
+  sounds; with nothing sounding it is refused (`busy`), so "Alexa,
+  stop the timer" stays a request. One "stop" heard by both TECHO5's own stop word and the add-on
+  interrupts once: within 1 s of the stop word interrupting, the add-on's stop is refused (`busy`)
+  and its wake used up, and within 1 s of an add-on's stop the stop word does not interrupt again.
+  `start_seq` and `start_offset` are ignored. It takes the same
+  validation as any `wake.report`, and its own rate allowance (below).
 - **`wake.active` event**: `{"words": [{"id": "alexa", "slot": 1}]}` sent whenever the set of this
   add-on's own registered words selected in slots 1–2 changes (empty `[]` when none are selected, so
   the add-on can call `mic.stop` and pause its models). An add-on is never told what other words are
@@ -2498,6 +2601,11 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   `mic.sock` reconnects invalidate prior sequence numbers (`bad_request`). `score` must be in
   `(0, 1]`, `cutoff` in `[0, 1]`, `offset` in `0..320`, and optional `start_seq` strictly before
   `seq` within 2 s.
+- **Refusals of `stop` (`busy`)**: for a word that is not selected or is not the one this add-on's
+  last accepted wake was, at or before that wake's end or more than 2 s after it, a second time for
+  one wake, with nothing sounding, while microphones are muted or under `SoftwareCut`, and during a
+  phone call (or one waiting to be dialed), camera talk-back, or wake-word take recording except to
+  end a ring, as the stop word does.
 - **Refusals (`busy`)**: An add-on can never open a turn for an unselected word, while microphones
   are muted or under `SoftwareCut` or post-unmute settle, during a phone call, Drop In, intercom,
   camera talk-back, or wake-word take recording (`mic1` holds frames back and drains its ring during
@@ -2506,7 +2614,9 @@ Its consent line is drawn in bold in every screen language, separate from `mic.l
   allowed), during a slot's 800 ms refractory window, or if a command word won the contest.
 - **Rate limits**: `wake.register` and `wake.unregister` share a bucket of burst 8 then 1 per 5 s;
   `wake.report` allows burst 2 then 1 per 2 s (`rate_limited`, counting as a strike toward the
-  1-minute disconnect/ban).
+  1-minute disconnect/ban). A `wake.report` with `stop` has its own allowance of burst 2 then 1 per
+  2 s, apart from the wakes': it never uses or is refused by theirs, and one refused for it is
+  `rate_limited` without a strike.
 
 ### Lifecycle and fallback
 
@@ -2654,7 +2764,8 @@ Wake words (`wake1`) are served on every family (including `-family dot`) beside
 add-on registers words with `wake.register`, type `select ID [1|2]` to assign one to slot 1 or 2
 and send `wake.active`, or `unselect [ID|1|2]` to clear a slot (or all slots). `wake.report` is
 validated against the live `mic.sock` sequence ring, selection, mute, listening voice phase, and
-800 ms refractory, and logged with the resolved sample offset. In Go, `Client.WakeRegister`,
+800 ms refractory, and logged with the resolved sample offset; one with `stop` is taken within 2 s
+after the last accepted wake of the same word, once, whatever is playing. In Go, `Client.WakeRegister`,
 `WakeUnregister`, `WakeStatus` and `WakeReport` call the JSON ops, and `addonapi.WakeActiveOf` reads
 `wake.active` events.
 

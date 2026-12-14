@@ -83,6 +83,7 @@ var keptByRestore = map[string]keptSetting{
 	"update_automatically":             {func(c *config.Config) { c.Update.AutoInstall = true }, func(c config.Config) bool { return c.Update.AutoInstall }},
 	"update_channel":                   {func(c *config.Config) { c.Update.Channel = "dev" }, func(c config.Config) bool { return c.Update.Channel == "dev" }},
 	"tailscale":                        {func(c *config.Config) { c.Tailscale.On = true }, func(c config.Config) bool { return c.Tailscale.On }},
+	"setup_tailnet_only":               {func(c *config.Config) { c.SetupPage.TailnetOnly = true }, func(c config.Config) bool { return c.SetupPage.TailnetOnly }},
 }
 
 // notASetting is the read-only entities with no setting behind them for a file to carry: presses,
@@ -93,7 +94,7 @@ var notASetting = []string{
 	"wake_playing_threshold_1", "wake_playing_threshold_2",
 	"confirm_threshold", "confirm_below_nearest_score", "max_listen_1", "max_listen_2", "phone", "phone_answer", "phone_hangup", "phone_peer",
 	"bluetooth_pairing", "bluetooth_phone_pairing", "bluetooth_forget", "bluetooth_forget_phones",
-	"check_for_updates", "restart", "purge_cache", "setup_remote", "setup_let_in",
+	"check_for_updates", "restart", "purge_cache", "setup_remote", "setup_let_in", "setup_https",
 }
 
 func setRecordings(slot int) func(*config.Config) {

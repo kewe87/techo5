@@ -29,7 +29,13 @@ func (f *Feature) registerScreen() {
 		}
 		if r.URL.Query().Get("demo") != "" {
 			// Placeholders for the name, network, address and key names, for screenshots to publish.
-			display.Get().Demo(20 * time.Second)
+			// A frame drawn after the placeholders went in: a frame already under way when they did read
+			// the owner's details first, and answering with it showed them (an open Privacy sheet's
+			// Setup page address on the Spot). None in time, nothing is sent rather than the owner's.
+			if !display.Get().Demo(20*time.Second, 3*time.Second) {
+				http.Error(w, "the screen did not draw the placeholders in time; try again", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		if theme := r.URL.Query().Get("theme"); theme != "" {
 			display.Get().SetTheme(theme)
@@ -79,6 +85,13 @@ func (f *Feature) registerScreen() {
 			display.Get().PreviewRing(10 * time.Second)
 			time.Sleep(700 * time.Millisecond)
 		}
+		if r.URL.Query().Get("demo") != "" && !display.Get().Demo(20*time.Second, 3*time.Second) {
+			// Again, after the options above: a Wi-Fi list and a radar take long enough together to
+			// outlast the first 20 seconds, and the shot must still come from a frame drawn with them.
+			http.Error(w, "the screen did not draw the placeholders in time; try again", http.StatusServiceUnavailable)
+			return
+		}
+		// The shot's own 3 seconds start after the wait for the placeholders, not before it.
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		img, err := display.Get().Screenshot(ctx)

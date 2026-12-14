@@ -105,13 +105,54 @@ recorded and why it ended, never the word typed.
 - **Forms that post and reload.** It should work in a browser with JavaScript turned off. Polling for
   the press is the one place a little script earns its keep, with a "I pressed it" button as the
   fallback.
-- **Plain HTTP on the LAN.** A device with no name has nothing to put a certificate on, and a
-  self-signed one teaches people to click through warnings. This is stated in the documentation
-  rather than implied away: anybody who can see your network traffic can see what you type on this
-  page, including a SIP password.
+- **Plain HTTP on the LAN, HTTPS if you opt in (#976).** A device with no name has nothing to put a
+  certificate on, and a self-signed one teaches people to click through warnings, so plain HTTP stays
+  the default and nothing changes for a device without a certificate. Anybody who can see your network
+  traffic can see what you type on a plain-HTTP page, including a SIP password. A device that does have
+  a name and a certificate (Let's Encrypt over DNS-01, or your own authority) can serve the page over
+  TLS: set a certificate and key on the Network tab (**Setup page over HTTPS**) or with the Home
+  Assistant action `setup_https_certificate` (so a script can renew it every 60-90 days). They are
+  checked before use: the key is the certificate's, the chain is in order, the certificate is for
+  serving, names a host, and is valid now. Then the same pages are served on port 8443 (TLS 1.2 and
+  up, Go's defaults) and a plain-HTTP request for a `/setup` path is answered with a 307 to the same host over
+  `https://<host>:8443/...`, but only when the host the browser asked for is covered by the certificate
+  (an exact name, an address among its names, or a wildcard match); asked for by an address or a name
+  the certificate does not cover, the page is served over plain HTTP as before, so nothing is ever
+  sent to a name that may not resolve on the network. It is never a 301 or 308, which browsers cache
+  past an expiry. Every other path on 8181 (`/announce`, the cameras,
+  `/screen.png`, ONVIF, DLNA) stays plain HTTP: other devices, Home Assistant and add-ons address them
+  as `http://<device>:8181/...` and cannot follow a redirect to a certificate of the owner's own. So
+  this protects what is typed on the page, not the other paths. A request over the tailnet is never
+  redirected (that link is encrypted). No lockout: an expired, not-yet-valid, removed, unreadable or
+  switched-off certificate means plain HTTP again at the next request, with a log line, and the state
+  is the sensor **Setup page HTTPS state** and the card. The switch **Setup page HTTPS** turns it off
+  (certificate kept) from Home Assistant at any time. The key is kept 0600 in `web-tls/pair.pem`
+  beside the other secrets (written to a temporary file and renamed, so a renewal replaces certificate
+  and key together), is never logged, shown or returned, is removed by a reset, and the action is
+  refused while the Home Assistant link has no encryption key of its own. The page takes a private key only when the request arrived over TLS, by one of the device's own
+  tailnet addresses (the address the connection reached, never a header or the source), or from the
+  device itself; over plain HTTP from the home network the save form is replaced by a line saying where
+  to paste it, and a post that still arrives that way is refused unread and logged. The first
+  certificate is therefore set by the Home Assistant action or over the tailnet. 8443 serves the same pages as 8181, with the same switches and gates (announcements and the camera
+  views included), not only the setup page; only the setup paths are redirected. The daemon opens
+  8443/tcp on Wi-Fi in its own firewall chain only while the TLS listener is up and removes it with the
+  listener, so it works on the Dots and without a new image. The certificate file is parsed again only
+  when it changes. The redirect is sent only while the TLS listener is really
+  serving and its firewall door is open: with the port held by another program, or the firewall unable to
+  open it, the page stays plain HTTP and the sensor and card say why. The daemon shuts a door left open by
+  an earlier run at its first look, and logs the TLS server's errors at most once a minute with a count.
 - **Same-origin only.** The session cookie is `SameSite=Strict`, every write is a POST carrying a
   token from the page it came from, and a request without one is refused — so a page on another site
   cannot make your browser change your device.
+- **Optionally off the LAN.** For a device on a tailnet, **Setup page over the tailnet only** (off by
+  default, #975) opens the page the way Remote setup does every time and makes `/setup` and `/setup/…`
+  answer 404 to the home network, so the clear-text hop is gone: WireGuard carries it. The web port
+  decides by the local address the connection arrived on (one of the device's own on the tailnet, IPv4 or
+  IPv6), never by a header; loopback is let through; every other path on the port (`/announce`,
+  `/camera.*`, `/screen.png`) is unchanged. It counts only while the device is connected to its tailnet
+  with an address of its own on it, so with no tailnet the page opens on the home network and nobody is
+  locked out; it can be turned off from Home Assistant, the Network tab and the device's settings
+  screen. See [tailscale.md](tailscale.md#setup-page-over-the-tailnet-only).
 - **Small and bounded.** A request body has a low limit, the favorites list has a maximum, and a URL
   is checked for being an `http`/`https` URL before it is stored.
 
@@ -122,6 +163,8 @@ recorded and why it ended, never the word typed.
 - **A radio URL that does not play** is the device's problem to report, not the page's to guess:
   saving is not testing, and the page says so rather than implying a working station.
 - **Too many attempts** to authorize are refused for a while, and the refusal is logged.
+- **No lockout.** The tailnet-only switch has no effect while the device is not on a tailnet, and the
+  device's own screen can always turn it off.
 - **A restart forgets sessions.** That is a feature, not a limitation worth fixing.
 
 ## Decided

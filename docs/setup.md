@@ -109,7 +109,9 @@ ESPHome entry there first. Otherwise, delete it from **Settings → Devices & se
 Many steps here mention the setup page. It's the device's own web page, at
 `http://<device address>:8181/setup` in a browser on the same network. It's off until you open it:
 turn on the device's **Setup page** switch in Home Assistant, open it from the device's settings
-screen, or on a Dot hold the action button. It turns itself off again after seven minutes with nothing
+screen, or on a Dot hold the action button. (On a device that is on a tailnet you can keep it off the home
+network with **Network → Setup page over the tailnet only**; see
+[Tailscale](tailscale.md#setup-page-over-the-tailnet-only).) It turns itself off again after seven minutes with nothing
 asked of it, or an hour after it opened. To let a browser in, choose **Ask to be let in** on the page,
 then answer at the device within a minute: tap **Allow** on a device with a screen, or press the action
 button on one without. There's no password: the answer at the device is what proves you are there. If
@@ -1119,6 +1121,12 @@ other Shows don't have the switches.
   appear at the end of the list as *Name (Add-on)*, falling back to *Classic* whenever the add-on is
   not running. The night clock keeps its own look. Also in Home Assistant
   and on the setup page's Screen tab.
+- **Weather page**: what comes up after a weather question and when you tap the weather on the
+  clock: *TECHO5*'s own forecast page, or an installed add-on that offers one (`screen.standin`),
+  listed as *Name (Add-on)*. Shown only while such an add-on is installed; if the add-on is not
+  running or does not open its page within 2 seconds, TECHO5's page comes up instead. The radar and
+  weather alerts stay TECHO5's. On the setup page's Screen tab, and in Home Assistant as
+  `select.<device>_weather_page`.
 - **Sunrise entity** and **Sunset entity** (setup page, Screen tab, under Clock style; empty by
   default): Home Assistant timestamp sensors with the times the sun really comes up and goes down at
   home, for a house where hills or buildings hide the horizon. The *Sun* style's arc, the night sky
@@ -1282,7 +1290,7 @@ other Shows don't have the switches.
   over the line that says why, which stays up as an answer would
   ([see it move](screenshots/turn-jarvis.gif)).
   **Cue light** leaves
-  the screen as it is (the clock, the dashboard, the music, the photos, the night clock) and shows the
+  the screen as it is (the clock, the dashboard, the music, the photos, an add-on's page, the night clock) and shows the
   request as a light along the top edge instead, with a microphone on it while the device listens: it
   breathes while the device listens, runs while it thinks and stays on while it answers. On the Spot
   it's the rim. **Cue and captions** adds what was heard and the answer as captions at the bottom of
@@ -1299,7 +1307,11 @@ other Shows don't have the switches.
   The screen under a cue keeps working: a tap there does what it always does, and a tap on the
   captions (or Rainbow's card) puts them away. Stop a request by voice or with the stop word. A page
   with buttons to answer (a call, a ringing alarm, the settings, a camera) gets neither the light nor
-  captions over it.
+  captions over it. When an add-on opens its page in answer to a voice turn (such as a picker list
+  answering a voice search), that page shows right away under every Turn screen: cue screens leave it
+  up as usual, page-replacing screens draw their picture and captions over it, and taps go straight to
+  the page. A follow-up question about it is drawn over it the same way; a new request later waits
+  in front of it as usual.
 - **Timers** (Show; **Timers on the clock** in Home Assistant): how running timers show on the clock.
   **Line** is the soonest under the date with a thin bar, as before. **Ring** is a ring for each (up
   to three) that empties as it runs, and on the Analog style a wedge on the dial from the minute hand
@@ -1941,9 +1953,12 @@ address, since your voice goes through it. A settings file never chooses a wake 
 voice, and one that moves it to another provider or relay leaves every wake word off it. A file saved
 before realtime voice existed leaves the device's realtime voice as it is.
 
-Each turn has a session of its own, so the model does not remember the last turn, and the device
-does not listen again after a realtime answer, even with listening after an answer set for the wake
-word: say the wake word again for the next question. The device decides when you have finished
+Each wake word turn opens a session of its own, so the model does not remember an earlier turn. With
+**Follow-up time** set for the wake word (see **Listening after an answer**), the device listens again
+after a realtime answer, with the follow-up tone, and keeps the same session open through the
+follow-up, so the model has the conversation; **Follow-ups in a row** limits how many. At 0 seconds it
+does not listen again, even after a question (Home Assistant's "the assistant asked" doesn't reach
+realtime voice): say the wake word again for the next question. The device decides when you have finished
 speaking, whatever **End of speech on the device** is set to, and at the wake word's listening limit
 what it heard so far is answered; the stop word, the action button and another wake word stop an answer as they stop any
 other. Its speech plays as any
@@ -3184,6 +3199,37 @@ instead of refusing them.
   reset for someone else, from Home Assistant as from anywhere, removes it. A settings file neither
   carries it nor brings one in. It is kept on userdata and outlasts updates.
 
+### The setup page over HTTPS
+
+The setup page is plain HTTP on port 8181 unless you give the device a certificate for it. If you
+have one for the device's name (from Let's Encrypt, or your own authority), set it on the **Network**
+tab under **Setup page over HTTPS**: the certificate, then any intermediates, and its private key (PEM,
+no passphrase). It is checked first: the key must be the certificate's, the chain in order, the
+certificate for serving, naming a host (a DNS name or an address) and valid now. A pair that fails
+leaves the one in use as it is.
+
+- With one in force the same pages as on port 8181 are also served on port 8443 (announcements and the
+  camera views too, under the same switches), and a plain-HTTP request for the setup page's own
+  addresses is redirected there when the certificate covers the name you used; reached by an address
+  or a name it does not cover, the page stays plain HTTP. Nothing else on 8181 changes: announcements between
+  devices, Home Assistant's cameras, the screenshot page, ONVIF and DLNA stay plain HTTP. After the
+  redirect you are let in again: the sign-in cookie is per address, and HTTPS has a cookie of its own
+  (`__Secure-techo5_setup`), so a sign-in over plain HTTP, which crossed the network in clear text,
+  doesn't carry over to HTTPS, and one over HTTPS never stands in the way of signing in over plain HTTP
+  once HTTPS is off again.
+- If the certificate expires, is not valid yet, is removed, or can't be read, or the clock is not set,
+  the page is plain HTTP again at once, and the card and Home Assistant say so. Nothing is ever locked
+  out.
+- Home Assistant: the switch **Setup page HTTPS** turns it off (certificate kept) or on; the sensor
+  **Setup page HTTPS state** shows `on, expires 2027-02-01`, `expired ..., serving plain HTTP` and so
+  on; the actions `setup_https_certificate` (`certificate`, `key`) and `setup_https_remove` set, renew
+  and remove it. The first needs the Home Assistant link to have an encryption key (it carries a
+  private key), and a script can call it every 60-90 days.
+- The page takes the key only over HTTPS, over the tailnet, or from the device itself: over plain HTTP
+  from your home network the form is replaced by a line saying so, and the key would cross the network
+  unencrypted. Set the first certificate with the Home Assistant action, or over the tailnet. The key is stored on the device only (0600), is never shown, logged or returned,
+  and a reset removes it. Writes: one small file per renewal, a few KB.
+
 ## 10. Saving the settings
 
 On the setup page, **System**, **Download settings** saves everything the device is set to as a
@@ -3277,7 +3323,7 @@ recording takes of a word, the baby monitor, presence and gestures, sending the 
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
 streaming, the ambient noise sensor, the clap gesture, hold on the clock, nearest device answers, the microphone mute, the wake words' thresholds and
 listening time, the stop word's model, Send voice text, Wi-Fi quiet hours, Snapcast, casting,
-Tailscale, settings sharing, an add-on's entities, any diagnostic entity, or the API itself): those
+Tailscale, the setup page over the tailnet only, settings sharing, an add-on's entities, any diagnostic entity, or the API itself): those
 it can read, not change. It never runs Home Assistant actions, and it carries none
 of what was said to the device or what it answered.
 
@@ -3391,7 +3437,8 @@ its key.
 ## 12. Reaching the device from away
 
 An Echo Show, Echo Spot, Skylight or ThinkSmart View can join your Tailscale network, so a device in another house
-stays in your own Home Assistant, and its setup page can be opened from afar with **Remote setup**.
+stays in your own Home Assistant, and its setup page can be opened from afar with **Remote setup**, or kept off the home network with
+**Setup page over the tailnet only**.
 Off until you give it a key: see [Tailscale: reaching a device from away](tailscale.md). It can also
 join your own Headscale server instead of Tailscale's. NetBird is no longer built in: it runs as an
 add-on, [techo5-netbird](https://github.com/tioan/techo5-netbird), made and kept by its author (see [NetBird](netbird.md)).
@@ -3503,8 +3550,13 @@ Installing is only possible on the setup page, behind its Allow on the device (o
 a Dot), never from Home Assistant, a voice command or the screen, so the warning is always seen. An
 update that asks for more than the version before (a new port, root, or an extra file that is new or
 changed) shows the warning and the box again. Home Assistant gets an **update** entity for each installed add-on, like the firmware's: it can
-install an update from there only when the update asks for nothing new, and otherwise says to use the
-setup page.
+install an update from there when the update asks for nothing new, or only for more Home Assistant
+entities to read (`ha_read`): its release summary lists them ("New in this version: ...") before you press Install,
+and Install there agrees to them. That is never so for an add-on that may call Home Assistant actions, since
+an action may act on any entity the add-on reads: its new entities need the setup page. An update that asks for anything else new (a port, root, a command,
+a capability, an action, an extra file) says in its summary what is new and to use the setup page,
+where the warning and the box are. If the listing changes between the summary and the press, the
+install is refused and the summary is asked for again.
 
 How the device runs them:
 

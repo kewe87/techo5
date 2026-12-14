@@ -48,8 +48,25 @@ const maxDeckBody = 128 << 10
 // ownca.Check rather than that the form is too big.
 const maxOwnCABody = 9*ownCAPasteMost + maxBody
 
-// cookieName is the session a press hands out.
-const cookieName = "techo5_setup"
+// cookieName is the session a press hands out over plain HTTP, and cookieTLS the one it hands out over
+// HTTPS (the TLS port). Two names, not one: a cookie set over HTTPS is Secure, and a browser neither sends
+// a Secure cookie to the plain port nor lets the plain port set one of the same name, so with one name a
+// browser let in over HTTPS could not be let in over plain HTTP again, once the certificate expired or
+// HTTPS was switched off, until the cookie ran out. The names only keep the two apart in the browser:
+// both are tokens in one store (f.live), so a token handed out over plain HTTP, which has crossed the
+// network in the clear, is let in over HTTPS too when it is sent under the HTTPS name.
+const (
+	cookieName = "techo5_setup"
+	cookieTLS  = "__Secure-techo5_setup"
+)
+
+// cookieFor is the session cookie's name for a request: the HTTPS one over the TLS port.
+func cookieFor(r *http.Request) string {
+	if r.TLS != nil {
+		return cookieTLS
+	}
+	return cookieName
+}
 
 // sweptUploads is the sweep of what sound uploads a power cut stopped left behind, made once a process.
 // The supervisor runs Run again after it fails, and by then the page may be open with an upload half
@@ -62,6 +79,7 @@ func (f *Feature) Run(ctx context.Context) error {
 	// stopped left behind. The wake word library sweeps its own as it is made.
 	sweptUploads.Do(speaker.SweepUploads)
 
+	f.refreshHTTPS()
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -70,7 +88,8 @@ func (f *Feature) Run(ctx context.Context) error {
 			return nil
 		case <-t.C:
 		}
-		f.showAsking() // a browser that gave up asking is not still asking in Home Assistant
+		f.refreshHTTPSQuiet() // a certificate that expired or was renewed is in the sensor and the log
+		f.showAsking()        // a browser that gave up asking is not still asking in Home Assistant
 		if !f.On() {
 			f.mu.Lock()
 			stale := !f.openedAt.IsZero()
@@ -153,7 +172,7 @@ func (f *Feature) letInRequest(r *http.Request) bool {
 
 // session is the cookie this request carries, and whether it has been let in.
 func (f *Feature) session(r *http.Request) (string, bool) {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(cookieFor(r))
 	if err != nil {
 		return "", false
 	}
@@ -183,10 +202,10 @@ func (f *Feature) index(w http.ResponseWriter, r *http.Request) {
 	}
 	// A find with words in it is answered with what it found (find.go); one with none is the tab.
 	if words := findWords(q.Get("find")); len(words) > 0 {
-		f.findPage(r.Context(), w, token, findShown(q.Get("find")), words)
+		f.findPage(withKeyPaste(r), w, token, findShown(q.Get("find")), words)
 		return
 	}
-	f.settingsPage(r.Context(), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
+	f.settingsPage(withKeyPaste(r), w, token, tabOf(q.Get("tab")), q.Get("saved"), q.Get("renamed"), q.Get("problem"),
 		sectionNamed(q.Get("at")), openOf(q.Get("open")), validAddonRowID(q.Get("addon")), q.Get("scan") != "", q.Get("folder"))
 }
 
@@ -214,8 +233,8 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 	// there. Nothing else is served on this port, it cannot be read by script, and Strict keeps it
 	// off requests another site started.
 	http.SetCookie(w, &http.Cookie{
-		Name: cookieName, Value: token, Path: "/",
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(life / time.Second),
+		Name: cookieFor(r), Value: token, Path: "/",
+		HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(life / time.Second),
 	})
 	f.showAsking()
 	f.Changed.Emit(struct{}{}) // the device says a browser is asking
@@ -232,7 +251,7 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 // between the two could look like a wait that ended with nobody let in.
 func (f *Feature) state(w http.ResponseWriter, r *http.Request) {
 	waiting := false
-	if c, err := r.Cookie(cookieName); err == nil {
+	if c, err := r.Cookie(cookieFor(r)); err == nil {
 		waiting = f.asking(c.Value)
 	}
 	_, in := f.session(r)
@@ -259,6 +278,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		limit = maxDeckBody
 	case "ownca":
 		limit = maxOwnCABody
+	case "webtls":
+		limit = maxHTTPSBody
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := r.ParseForm(); err != nil {
@@ -451,6 +472,14 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem, done = saveOwnCA(r)
 	case "ownca-remove":
 		problem, done = removeOwnCA(r)
+	case "webtls":
+		problem, done = f.saveHTTPS(r)
+	case "webtls-remove":
+		problem, done = f.removeHTTPS(r)
+	case "webtls-on":
+		problem, done = f.switchHTTPS(true)
+	case "webtls-off":
+		problem, done = f.switchHTTPS(false)
 	default:
 		if save, ok := saves[what]; ok {
 			problem = save(r)
@@ -477,6 +506,9 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 	// A removed add-on is gone from the installed rows, and its catalog row would open in their place.
 	if sectionOf(what) == "addons" && (what != "addon-remove" || problem != "") {
 		to = backAddon(to, r.PostFormValue("id"))
+	}
+	if r.TLS != nil && problem == "" && (done == "https-off" || done == "https-removed") {
+		to = overPlain(r.Host, to) // the TLS port this came over is being closed (webtls.go)
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
@@ -510,6 +542,9 @@ var doneSaid = map[string]string{
 	// The same authority saved again, or Remove with none saved: nothing changed, so nothing restarts.
 	"ca-unchanged": "web_ownca_done_unchanged",
 	"ca-none":      "web_ownca_done_none",
+
+	"https-saved": "web_https_done_saved", "https-unchanged": "web_https_done_unchanged", "https-removed": "web_https_done_removed",
+	"https-none": "web_https_done_none", "https-on": "web_https_done_on", "https-off": "web_https_done_off",
 }
 
 // doneWords is what the page says for a redirect's code; anything else is a save.
@@ -746,6 +781,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		homeAssistantSection(w, token)
 		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_away"))
 		tailscaleSection(w, token)
+		tailnetOnlySection(w, token)
 		netbirdSection(w, token)
 		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_more"))
 		if wifi.Available() {
@@ -753,6 +789,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		}
 		timeServerSection(w, token)
 		ownCASection(w, token)
+		httpsSection(ctx, w, token)
 		wallClockSection(w, token)
 	case "privacy":
 		lockSection(w, token)

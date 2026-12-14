@@ -33,6 +33,9 @@ const Version = 1
 const (
 	LevelAPI1    = "api1"
 	LevelScreen1 = "screen1"
+	// LevelAudio1 is playing audio of its own (audio.play): audio.sock, as the panel's, for as long as
+	// the add-on runs, on every device.
+	LevelAudio1 = "audio1"
 	// LevelVoice1 is stage 3's: the voice (voice.events, voice.transcripts) and Home Assistant reads
 	// and calls (ha.read, ha.call).
 	LevelVoice1 = "voice1"
@@ -123,6 +126,9 @@ const (
 	// asked, receive calibrated touch and Back events while it holds it, and play 48 kHz stereo PCM
 	// through the device's speaker; it is in bold, and needs CapScreen.
 	CapPanel = "panel"
+	// CapAudioPlay lets the add-on be an audio source: audio.sock beside its API socket, for as long as
+	// it runs, takes the PCM CapPanel's does, without a screen. A connection is playback.
+	CapAudioPlay = "audio.play"
 	// CapVoiceEvents is stage 3's ("voice1"): when somebody talks to the device, as the screen's cue
 	// follows it (voice events), never what is said. CapVoiceTranscripts adds the words heard and the
 	// reply to them; it is a line of its own, in bold, and needs CapVoiceEvents.
@@ -147,7 +153,7 @@ const CapTurnShader = "turn.shader"
 
 // Capabilities is every capability this level knows, in the order the consent screen lists them.
 var Capabilities = []string{CapCommands, CapEvents, CapSpeak, CapSound, CapSoundTone, CapTimers, CapKeepAwake, CapSettings,
-	CapEntities, CapMedia, CapRadioControl, CapScreen, CapScreenFull, CapScreenFace, CapScreenHold, CapPanel, CapTurnStyle, CapTurnShader, CapScreenSkin, CapVoiceEvents, CapVoiceTranscripts, CapMicListen, CapWakeDetect, CapHARead, CapHACall, CapLibraryRead,
+	CapEntities, CapMedia, CapRadioControl, CapAudioPlay, CapScreen, CapScreenFull, CapScreenFace, CapScreenStandIn, CapScreenHold, CapPanel, CapTurnStyle, CapTurnShader, CapScreenSkin, CapVoiceEvents, CapVoiceTranscripts, CapMicListen, CapWakeDetect, CapHARead, CapHACall, CapLibraryRead,
 	CapButtons, CapDeviceState, CapAlarmsRead}
 
 // Ops an add-on can ask for.
@@ -211,6 +217,8 @@ const (
 	EventSettingsTest  = "settings.test"
 	EventEntityCommand = "entity.command"
 	EventMediaState    = "media.state"
+	// EventAudioState is whether the device holds an audio.play add-on's stream (AudioState).
+	EventAudioState = "audio.state"
 
 	// Stage 2, with the screen capability.
 	EventTouch       = "touch"
@@ -453,6 +461,8 @@ type Device struct {
 	// Family is "show", "spot" or "dot"; Board the model's board ("cronos", "rook" and the rest).
 	Family string `json:"family"`
 	Board  string `json:"board,omitempty"`
+	// Name is the device's own name, the one it announces; empty from a release that does not tell it.
+	Name string `json:"name,omitempty"`
 	// Width and Height are the screen's, in pixels; 0 on a device without one.
 	Width  int `json:"width"`
 	Height int `json:"height"`

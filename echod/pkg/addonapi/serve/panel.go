@@ -12,7 +12,7 @@ import (
 )
 
 // AudioSocketName is the Unix stream socket in an add-on's folder that takes 48 kHz S16_LE stereo PCM
-// while the add-on owns the panel.
+// while the add-on owns the panel, or while it runs with audio.play.
 const AudioSocketName = "audio.sock"
 
 // Panel is the display and speaker's side of direct panel handoff ("panel1"). Methods are called
@@ -67,6 +67,8 @@ func (NopPanel) AudioStream(ctx context.Context, _ string, r io.Reader) {
 	}
 }
 
+// panelState also holds audio.play's socket and stream: both use audio.sock, and an add-on has at most
+// one of them.
 type panelState struct {
 	audioLn     net.Listener
 	active      bool
@@ -159,8 +161,20 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 		return
 	}
 	s.mu.Lock()
-	p := s.panel
-	if s.addons[a.grant.ID] != a || !a.panel.active || p == nil {
+	var gen uint64
+	var play func(context.Context, string, io.Reader)
+	own := false // audio.play's stream, not the panel lease's
+	if s.addons[a.grant.ID] == a {
+		if a.panel.active && s.panel != nil {
+			play = s.panel.AudioStream
+		} else if a.grant.Has(addonapi.CapAudioPlay) && s.Audio != nil {
+			own = true
+			play = func(ctx context.Context, id string, r io.Reader) {
+				s.Audio(ctx, id, r, func(held bool) { s.setAudioHeld(a, gen, held) })
+			}
+		}
+	}
+	if play == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -169,7 +183,7 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.panel.audioGen++
-	gen := a.panel.audioGen
+	gen = a.panel.audioGen
 	a.panel.audioCancel = func() {
 		cancel()
 		_ = nc.Close()
@@ -185,7 +199,24 @@ func (s *Server) serveAudio(a *addon, nc net.Conn) {
 		s.mu.Unlock()
 	}()
 
-	p.AudioStream(ctx, a.grant.ID, nc)
+	if own {
+		s.setAudioHeld(a, gen, false) // a new stream: whatever the one before was told no longer counts
+	}
+	play(ctx, a.grant.ID, nc)
+}
+
+// setAudioHeld tells the add-on audio.state when it changes; a stream a newer one replaced says nothing.
+func (s *Server) setAudioHeld(a *addon, gen uint64, held bool) {
+	a.audioMu.Lock()
+	defer a.audioMu.Unlock()
+	s.mu.Lock()
+	stale := a.panel.audioGen != gen
+	s.mu.Unlock()
+	if stale || a.audioHeld == held {
+		return
+	}
+	a.audioHeld = held
+	s.Emit(a.grant.ID, addonapi.EventAudioState, addonapi.AudioState{Held: held})
 }
 
 func (s *Server) panelOp(c *conn, req addonapi.Request) (any, error) {
@@ -404,12 +435,23 @@ func (s *Server) releasePanel(id, reason string, preempted, emit bool) string {
 	return targetID
 }
 
-func (s *Server) panelDrop(a *addon, _ bool) {
+// panelDrop lets go of a's panel lease, when its last API connection closes (closing false) or the add-on
+// is closed (closing true). An audio.play add-on's audio.sock is made in Open and is not the lease's: it
+// and the stream on it stay until Close, so an add-on that reconnects its API socket can still play.
+func (s *Server) panelDrop(a *addon, closing bool) {
 	// On Close, a has already been removed from s.addons, so release it directly if still active.
 	s.mu.Lock()
+	if !closing && !a.panel.active && a.grant.Has(addonapi.CapAudioPlay) {
+		s.mu.Unlock()
+		return
+	}
 	audioLn := a.panel.audioLn
 	a.panel.audioLn = nil
 	if !a.panel.active {
+		if a.panel.audioCancel != nil {
+			a.panel.audioCancel()
+			a.panel.audioCancel = nil
+		}
 		s.mu.Unlock()
 		if audioLn != nil {
 			_ = audioLn.Close()

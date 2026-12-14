@@ -414,9 +414,64 @@ type forecastEntry struct {
 	IsDaytime     *bool    `json:"is_daytime"`
 }
 
-// Forecast is the daily forecast for a weather entity, as many days as it gives.
+// Forecast is the daily forecast for a weather entity, as many days as it gives. A source with no daily
+// forecast, the National Weather Service's among them, which gives only twice_daily and hourly, has its
+// day and night forecasts folded into days (foldTwiceDaily): asked for daily alone, such a source left
+// the device with no forecast at all.
 func (c *Client) Forecast(entity string) ([]Day, error) {
-	return c.forecastOf(entity, "daily")
+	days, err := c.forecastOf(entity, "daily")
+	if err == nil && len(days) > 0 {
+		return days, nil
+	}
+	twice, err2 := c.forecastOf(entity, "twice_daily")
+	if err2 != nil || len(twice) == 0 {
+		if err != nil {
+			return nil, err
+		}
+		return days, err2
+	}
+	return foldTwiceDaily(twice), nil
+}
+
+// foldTwiceDaily is a twice-daily forecast as days, one for each date in it, in order: the high from
+// the day's forecast and the low from the night's (its temperature, as a night gives no templow, or its
+// templow where one is given), the condition from the day's, or the night's for a date the forecast
+// gives only the night of (this evening, asked after the day's has gone), and the larger chance of rain
+// of the two. A night belongs to the date it starts on.
+func foldTwiceDaily(list []Day) []Day {
+	var out []Day
+	index := map[time.Time]int{}
+	for _, e := range list {
+		y, m, dd := e.When.Date()
+		date := time.Date(y, m, dd, 0, 0, 0, 0, e.When.Location())
+		i, ok := index[date]
+		if !ok {
+			i = len(out)
+			index[date] = i
+			out = append(out, Day{When: date, Rain: -1})
+		}
+		d := &out[i]
+		if e.Night {
+			switch {
+			case e.HasLow:
+				d.Low, d.HasLow = e.Low, true
+			case e.HasHigh:
+				d.Low, d.HasLow = e.High, true
+			}
+			if d.Condition == "" {
+				d.Condition = e.Condition
+			}
+		} else {
+			if e.HasHigh {
+				d.High, d.HasHigh = e.High, true
+			}
+			if e.Condition != "" {
+				d.Condition = e.Condition
+			}
+		}
+		d.Rain = max(d.Rain, e.Rain)
+	}
+	return out
 }
 
 // HourlyForecast is the hourly forecast for a weather entity, used for rolling 24-hour High/Low ranges.
@@ -768,26 +823,77 @@ type Entity struct {
 
 // Entities lists the entities of a domain ("weather"), in Home Assistant's order.
 func (c *Client) Entities(domain string) ([]Entity, error) {
-	out, err := c.do("GET", "/api/states", nil)
+	states, err := c.domainStates(domain, "friendly_name")
 	if err != nil {
-		return nil, err
-	}
-	var states []struct {
-		EntityID   string         `json:"entity_id"`
-		Attributes map[string]any `json:"attributes"`
-	}
-	if err := json.Unmarshal(out, &states); err != nil {
 		return nil, err
 	}
 	var list []Entity
 	for _, s := range states {
-		if !strings.HasPrefix(s.EntityID, domain+".") {
-			continue
-		}
 		name, _ := s.Attributes["friendly_name"].(string)
 		list = append(list, Entity{ID: s.EntityID, Name: name})
 	}
 	return list, nil
+}
+
+// stateRow is an entity's id and the attributes of it a caller reads.
+type stateRow struct {
+	EntityID   string         `json:"entity_id"`
+	Attributes map[string]any `json:"attributes"`
+}
+
+var domainForm = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// domainStates lists the entities of a domain with their attributes. It reads /api/states, and when
+// Home Assistant fails that (a 500, which one integration's state it cannot put into JSON causes for the
+// whole list, #985), it asks the websocket to render the domain's entities with only the attributes
+// named, so one broken entity elsewhere doesn't leave the device without its weather sources or players.
+func (c *Client) domainStates(domain string, attrs ...string) ([]stateRow, error) {
+	var states []stateRow
+	out, err := c.do("GET", "/api/states", nil)
+	if err == nil {
+		if err := json.Unmarshal(out, &states); err != nil {
+			return nil, err
+		}
+		var mine []stateRow
+		for _, s := range states {
+			if strings.HasPrefix(s.EntityID, domain+".") {
+				mine = append(mine, s)
+			}
+		}
+		return mine, nil
+	}
+	if !domainForm.MatchString(domain) || errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	rendered, rerr := c.Render(domainTemplate(domain, attrs))
+	if rerr != nil {
+		return nil, fmt.Errorf("%w (and by template: %v)", err, rerr)
+	}
+	if jerr := json.Unmarshal([]byte(rendered), &states); jerr != nil {
+		return nil, fmt.Errorf("%w (and by template: %v)", err, jerr)
+	}
+	var mine []stateRow
+	for _, s := range states {
+		if strings.HasPrefix(s.EntityID, domain+".") {
+			mine = append(mine, s)
+		}
+	}
+	return mine, nil
+}
+
+// domainTemplate renders a domain's entities as a JSON list of {entity_id, attributes}, the attributes
+// limited to attrs, each a string or null.
+func domainTemplate(domain string, attrs []string) string {
+	var b strings.Builder
+	b.WriteString("[{% for s in states." + domain + " %}{{ {\"entity_id\": s.entity_id, \"attributes\": {")
+	for i, a := range attrs {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "\"%s\": (s.attributes.get(\"%s\") | string) if s.attributes.get(\"%s\") is not none else none", a, a, a)
+	}
+	b.WriteString("}} | tojson }}{{ \",\" if not loop.last }}{% endfor %}]")
+	return b.String()
 }
 
 // MusicAssistantFor finds Music Assistant's own player for this device: the one it plays through the
@@ -801,15 +907,8 @@ func (c *Client) Entities(domain string) ([]Entity, error) {
 // well) - so that test alone finds nothing, on every device running it. The name is what holds, and
 // mass_player_type tells a player from a queue when both are named for the device.
 func (c *Client) MusicAssistantFor(own, name, haName string) (string, error) {
-	out, err := c.do("GET", "/api/states", nil)
+	states, err := c.domainStates("media_player", "app_id", "active_queue", "friendly_name", "mass_player_type")
 	if err != nil {
-		return "", err
-	}
-	var states []struct {
-		EntityID   string         `json:"entity_id"`
-		Attributes map[string]any `json:"attributes"`
-	}
-	if err := json.Unmarshal(out, &states); err != nil {
 		return "", err
 	}
 	// own is skipped in the search, so a device's own player named for itself is not taken for Music

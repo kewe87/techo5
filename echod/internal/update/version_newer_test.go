@@ -22,6 +22,10 @@ func TestNewer(t *testing.T) {
 		{"v1.6.74_kw87", "v1.6.73.9_kw87", true},
 		{"v1.6.74", "v1.6.73.1_kw87", true},
 		{"v1.6.73.1_kw87", "v1.6.75_kw87", false}, // the device's state before the scheme: not offered
+		// The first release on the 1.6.75 base is past the fork's old name for it.
+		{"v1.6.75.1_kw87", "v1.6.75_kw87", true},
+		{"v1.6.76", "v1.6.75.1_kw87", true},
+		{"v1.6.75.1_kw87", "v1.6.75", true},
 		{"v1.6.73.1_kw87", "v1.6.73.1_kw87", false},
 		{"v1.6.73.1_kw87", "v1.6.73.2_kw87", false},
 		{"v1.6.73.1_kw87", "v1.6.73", true},

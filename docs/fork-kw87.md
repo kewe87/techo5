@@ -34,7 +34,9 @@ add-ons, see [techo5-jarvis](#as-an-add-on) below).
   says understood); thinking, three arcs race round the thin ring and a sweep scans round with the ticks rising in
   its wake; answering, the main ring blooms and the core pulses with the answer's level. It shows no words of the
   turn. A request that failed turns the ring amber over the line that says why; at night the colors are dim red
-  as the other turn screens'; on a light skin it is dark lines with no glow.
+  as the other turn screens'; on a light skin it is dark lines with no glow. When an add-on's page comes up in
+  answer to a voice request (TECHO5 1.6.75), the ring is drawn over that page, smaller and without the header, as
+  the other picture turn screens are.
 - **The skin "Jarvis"** (Settings, Screen skin). A near-black ground with cyan and amber, the Saira font, glowing
   cards, and behind the home clock a faint grid, brackets in the corners and the ring at rest.
 
@@ -107,13 +109,13 @@ signature (`echod/internal/update/trust.go`, `tools/techo5lib.py`; the public ke
 published, as root, so trust it as you would the original's maintainer.
 
 Releases are named `vX.Y.Z.N_kw87`: `X.Y.Z` is the TECHO5 release they are built on, `N` counts this fork's own
-releases on that base (`v1.6.73.1_kw87`, then `v1.6.73.2_kw87`; on the next base it starts again, at
-`v1.6.74.1_kw87`), and the part after the underscore marks the fork. The device ranks versions by their numbers,
-as many as there are: `v1.6.73.1` is past `v1.6.73` and below `v1.6.74`. Home Assistant's ESPHome integration
+releases on that base (`v1.6.75.1_kw87`, then `v1.6.75.2_kw87`; on the next base it starts again, at
+`v1.6.76.1_kw87`), and the part after the underscore marks the fork. The device ranks versions by their numbers,
+as many as there are: `v1.6.75.1` is past `v1.6.75` and below `v1.6.76`. Home Assistant's ESPHome integration
 leaves the underscore part out when it ranks two versions, and a manifest with more than four numbers is refused.
-This fork's first release was named `v1.6.75_kw87` (three numbers, and 1.6.75 although its base was 1.6.73); a
-device on it ranks above `v1.6.73.1_kw87` and is not offered it, so the first install of the new naming is made
-by hand (`slotctl install`), and the old release must not stay the feed's latest.
+This fork's first release was named `v1.6.75_kw87` (three numbers, and 1.6.75 although its base was 1.6.73). A
+firmware that old knows three numbers only and takes no manifest with four, so the first install of the new naming
+is made by hand (`slotctl install`), and the old release must not stay the feed's latest.
 
 **The add-on catalog is the original's, and it loads.** The Add-ons card reads TECHO5's add-on catalog, from
 TECHO5's own releases (`github.com/HuskerMinion/techo5/releases/download/addons/`; the address is compiled in and
@@ -153,5 +155,6 @@ changes to add-on turn looks above offered to upstream, with their numbers.
 
 ## Keeping up with upstream
 
-Upstream's `main` is merged in; the translation table in `docs/translating.md` is made again from the catalogs
+This fork is built on TECHO5 v1.6.75 (the release's root filesystem and kernel, and its daemon with the changes
+above). Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.

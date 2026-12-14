@@ -154,18 +154,23 @@ func (f *Feature) setRemote(on bool) {
 
 // remoteOff turns Remote setup off, and lets go of the browsers it let in over the tailnet, and of the
 // one still asking over it: nobody can let that one in any more, and the screen should not go on
-// saying it asks.
+// saying it asks. Not while the page is kept to the tailnet (tailnetonly.go) and that is in force: the
+// tailnet still reaches the page then, so those browsers are kept, as its own, until it is not.
 func (f *Feature) remoteOff() {
 	was := f.remote.on.Swap(false)
+	keep := web.TailnetOnlyActive()
 	f.mu.Lock()
-	for token := range f.remote.sessions {
-		delete(f.live, token)
-		f.rejected.drop(token)
-		alsoOnSaid.drop(token)
+	gone := 0
+	if !keep {
+		for token := range f.remote.sessions {
+			delete(f.live, token)
+			f.rejected.drop(token)
+			alsoOnSaid.drop(token)
+		}
+		gone = len(f.remote.sessions)
+		f.remote.sessions = nil
 	}
-	gone := len(f.remote.sessions)
-	f.remote.sessions = nil
-	asking := f.waiting != "" && f.remote.away && f.waiting == f.remote.token
+	asking := !keep && f.waiting != "" && f.remote.away && f.waiting == f.remote.token
 	if asking {
 		f.waiting, f.waitingEnd = "", time.Time{}
 	}
@@ -183,10 +188,11 @@ func (f *Feature) remoteOff() {
 }
 
 // Remote is whether the page may be reached over the tailnet now: Remote setup on, and the page open
-// still in the opening it was turned on in. Any other comes to Remote setup off.
+// still in the opening it was turned on in (any other comes to Remote setup off); or the page kept to
+// the tailnet (tailnetonly.go) while it is open and the device is on one.
 func (f *Feature) Remote() bool {
 	if !f.remote.on.Load() {
-		return false
+		return web.TailnetOnlyActive() && f.On()
 	}
 	now := time.Now()
 	f.mu.Lock()
@@ -266,5 +272,9 @@ func (f *Feature) keepRemote(token string) {
 	f.remote.sessions[token] = true
 }
 
-// wireRemote hands the web port the question of whether the tailnet may reach the page.
-func (f *Feature) wireRemote() { web.RemoteSetup = f.Remote }
+// wireRemote hands the web port the question of whether the tailnet may reach the page, and whether the
+// page is kept to it.
+func (f *Feature) wireRemote() {
+	web.RemoteSetup = f.Remote
+	web.SetupTailnetOnly = func() bool { return config.Get().SetupPage.TailnetOnly }
+}

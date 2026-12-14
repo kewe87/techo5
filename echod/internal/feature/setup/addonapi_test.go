@@ -35,6 +35,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"turn.shader":       "Runs its own small drawing program on the graphics chip for its look while you talk to this device. It draws only inside a square, never sees the screen, the camera or what is said, and the device shows plain pictures instead if it is slow or fails.",
 		"screen.skin":       "Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen.",
 		"screen.face":       "Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen.",
+		"screen.standin":    "Can show its page in place of TECHO5's forecast page, if you choose it.",
 		"library.read":      "Reads the files in the folders of your network libraries that you choose for it: Your game collection; Saved games.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
@@ -46,6 +47,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"sound.tone":        "Changes the tone of everything this device plays, with up to 5 filters, within 6 dB.",
 		"device.state":      "Knows whether the microphones are muted, the volume, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength.",
 		"alarms.read":       "Sees the alarms and timers set on this device.",
+		"audio.play":        "Plays its own audio on this device's speaker, whenever it runs, and is told when the device needs the speaker (a call, a voice request, an alarm).",
 	}
 	l := plexListing(true, "", false)
 	l.Version.API, l.Version.Capabilities = 1, addonapi.Capabilities

@@ -158,6 +158,8 @@ type Display struct {
 	clockStyleSel *esphome.Select
 	// idleScreenSel is Idle screen, the clock or a custom screen in its place (custom_screens.go).
 	idleScreenSel *esphome.Select
+	// weatherPageSel is Weather page, TECHO5's forecast page or an add-on's (addon_standin.go).
+	weatherPageSel *esphome.Select
 	// fontSel is Screen font, the font of every word the screen draws (font.go).
 	fontSel    *esphome.Select
 	fontOpts   *component.Options
@@ -245,10 +247,15 @@ type Display struct {
 	// has said what the helper is set to, and that moment is not the light being over.
 	lightOffWaits atomic.Int64
 
-	view   voice.State
-	viewAt time.Time
-	volume int
-	volAt  time.Time
+	// frameStarts counts the frames begun and frameDone is the number of the last one drawn, for Demo to
+	// know when a frame begun after its placeholders went in has been drawn.
+	frameStarts, frameDone atomic.Uint64
+
+	view      voice.State
+	viewAt    time.Time
+	turnBegan time.Time // when the current or most recent voice turn started (addonPageInTurn)
+	volume    int
+	volAt     time.Time
 	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
 	// than this device's steps (volume_swipe.go).
 	volFollowed bool
@@ -549,6 +556,8 @@ type Display struct {
 	showingLibraryWord string
 	// showingQueue is the Queue button as last drawn.
 	showingQueue bool
+	// showingModes is the Shuffle and Repeat buttons as last drawn.
+	showingModes home.PlayModes
 	// showingSpoken is an audiobook or a podcast episode on the page or the strip as last drawn, with
 	// back and forward 30 seconds, and showingSpeed the speed button's word.
 	showingSpoken bool
@@ -632,13 +641,15 @@ func build() *Display {
 	d.clockStyleSel = clockStyleSelect(d)
 	d.addonFaceStart(component.NewOptions(d.clockStyleSel))
 	d.idleScreenSel = idleScreenSelect(d)
+	d.standinStart()
 	d.fontSel, d.fontOpts = fontSelect(d)
 	fonts.Changed.Listen(func(struct{}) { d.syncFonts(); d.wake() })
 	d.textSizeSel = textSizeSelect(d)
 	setup.SetScreen(&setup.ScreenChoices{Todo: true, Styles: clockStyleOptions(), Current: clockStyleIndex, Choose: d.setClockStyle,
 		StyleList: clockStyleOptions, StyleNow: func() string { return clockStyleChosen().label },
-		ChooseStyle: func(l string) { d.setClockStyleNamed(l) },
-		Skins:       skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
+		ChooseStyle:  func(l string) { d.setClockStyleNamed(l) },
+		WeatherPages: weatherPageLabels, WeatherPageNow: weatherPageNow, ChooseWeatherPage: d.setWeatherPage,
+		Skins: skinOptions(), SkinList: skinOptions, SkinNow: func() string { return skinChosen().label }, ChooseSkin: func(l string) {
 			if setSkinNamed(d.skinSl, l) {
 				d.wake()
 			}
@@ -829,6 +840,9 @@ func (d *Display) Entities() []esphome.Entity {
 	}
 	if len(offeredScreens()) > 0 {
 		ents = append(ents, d.idleScreenSel)
+	}
+	if weatherPageOffered() {
+		ents = append(ents, d.weatherPageSel)
 	}
 	return ents
 }
@@ -1131,15 +1145,29 @@ func (d *Display) lux(float64) {
 // records and wakes the loop.
 func (d *Display) changed(s voice.State) {
 	goHome := false
+	var standin standinUI
+	standinClosed := ""
 	d.mu.Lock()
+	now := time.Now()
+	wasIdle := d.view.Phase == "" || d.view.Phase == "idle"
 	newHeard := s.Heard != "" && s.Heard != d.view.Heard
 	newTurn := s.Phase == "listening" && d.view.Phase != "listening"
+	if newTurn || (wasIdle && s.Phase != "" && s.Phase != "idle") {
+		d.turnBegan = now
+		// An add-on page put up in answer to a turn stays under the turns that follow straight on from
+		// it (a follow-up question, opened as the answer ends); a turn begun later, from a quiet
+		// screen, is a new request, and the page waits behind it again, so its taps stop or answer the
+		// turn rather than reaching a page drawn under it.
+		if wasIdle && d.addon.voiced && now.Sub(d.viewAt) > voicedFollowUp {
+			d.addon.voiced = false
+		}
+	}
 	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
 	d.view = s
-	d.viewAt = time.Now()
+	d.viewAt = now
 	// A question about the weather brings the forecast page up once the answer is done, for a
 	// while, and then the screen goes back to whatever it was showing.
 	// Not when the device answers directly: its assistant knows where a question was about and puts
@@ -1159,6 +1187,7 @@ func (d *Display) changed(s voice.State) {
 		// holding the now-playing page.
 		if aboutGoingHome(s.Heard) {
 			d.weatherArmed, d.weatherUntil = false, time.Time{}
+			standin, standinClosed = d.standinDropLocked() // an add-on's page in the forecast's place too
 			d.calUntil, d.calDetail = time.Time{}, nil
 			d.closeAlert()
 			d.sheet, d.quiet = false, true
@@ -1172,9 +1201,14 @@ func (d *Display) changed(s voice.State) {
 	}
 	if s.Phase == "idle" && d.weatherArmed {
 		d.weatherArmed = false
-		d.weatherUntil = time.Now().Add(weatherShow)
+		// An add-on chosen for the weather page (addon_standin.go) puts its page up instead, and the
+		// forecast comes up only if it does not.
+		if !d.standinWeatherLocked(standinWhyQuestion, d.radar, d.showWeatherAnsweredLocked) {
+			d.weatherUntil = time.Now().Add(weatherShow)
+		}
 	}
 	d.mu.Unlock()
+	d.standinDropped(standin, standinClosed)
 	if goHome {
 		dashboard.Get().ClearOverride()
 	}
@@ -1429,7 +1463,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// tap to put it away, at the night light's level. Only its taps: a swipe still opens nothing over
 	// the night and a long press still lifts the night light. The calendar takes every finger, as by
 	// day (calendarUp, which this holds mu for).
-	calUp := time.Now().Before(d.calUntil) && pageIdle(d.view.Phase)
+	calUp := time.Now().Before(d.calUntil) && d.pageIdleLocked()
 	askedAtNight := glowing && !holding && d.askedUp(time.Now()) && (g.Kind == touch.Tap || calUp)
 	d.mu.Unlock()
 	if glowing && !dashAtNight && !askedAtNight {
@@ -1926,7 +1960,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	case touch.Tap:
 		d.mu.Lock()
 		weatherUp := time.Now().Before(d.weatherUntil)
-		idle := pageIdle(d.view.Phase) // under a cue the page is up, and the tap is its (turn_cue.go)
+		idle := d.pageIdleLocked() // under a cue, or a mid-turn add-on page, the page is up and the tap is its (turn_cue.go)
 		d.mu.Unlock()
 		// A finished turn's words: a tap puts them away. It used to start another turn, which is not
 		// what a hand put on an answer to clear it means.
@@ -1973,7 +2007,9 @@ func (d *Display) gesture(g touch.Gesture) {
 		// sits in the top band, so it is looked for before that band's rule below.
 		if idle && !weatherUp && !overButtons && d.r != nil && d.r.weatherTapped(image.Pt(g.X, g.Y)) {
 			slog.Info("screen: forecast by touch")
-			d.ShowWeather(false)
+			if !d.standinWeather(standinWhyTap, false, func() { d.showWeatherLocked(false) }) {
+				d.ShowWeather(false)
+			}
 			return
 		}
 		// The running timers on the clock open Alarms & Timers, which lists every one (D#850).
@@ -2025,6 +2061,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.mu.Lock()
 		showing, away, inStrip, word := d.showingPlaying, d.away, d.showingStrip, d.showingWord
 		modernMusic, libraryWord, queueOn := d.showingModernMusic, d.showingLibraryWord, d.showingQueue
+		modes := d.showingModes
 		spokenOn, speedShown, seekOn := d.showingSpoken, d.showingSpeed, d.showingSeek
 		d.mu.Unlock()
 		// Only while the word is really drawn, and only when the page is really away: this is the way back
@@ -2089,7 +2126,7 @@ func (d *Display) gesture(g touch.Gesture) {
 			// The now-playing screen: each button does what it says, and a tap anywhere else is
 			// play/pause, because that is what a hand put on a screen like this means.
 			if d.r != nil {
-				back, _, next := d.r.musicButtons(modernMusic)
+				shuf, back, _, next, vol, rep := d.r.musicRow(modernMusic, modes, libraryWord)
 				back, next = d.r.buttonReach(back), d.r.buttonReach(next)
 				fav, queue := d.r.musicSideButtons(queueOn, spokenOn)
 				seekBackBtn, seekFwdBtn := d.r.seekButtons(modernMusic)
@@ -2097,7 +2134,7 @@ func (d *Display) gesture(g touch.Gesture) {
 				switch {
 				case at.In(d.r.buttonReach(d.r.doneButton())):
 					go d.endMusic()
-				case at.In(d.r.buttonReach(d.r.volumeButton(modernMusic, libraryWord))):
+				case at.In(d.r.buttonReach(vol)):
 					d.openVolumeSlider()
 				case at.In(d.r.buttonReach(fav)):
 					go d.favorite()
@@ -2111,6 +2148,12 @@ func (d *Display) gesture(g touch.Gesture) {
 					spokenSkipBy(-spokenSkip)
 				case spokenOn && at.In(next):
 					spokenSkipBy(spokenSkip)
+				case modes.ShuffleShown() && at.In(d.r.buttonReach(shuf)):
+					go home.Get().ToggleShuffle()
+					d.wake()
+				case modes.RepeatShown() && at.In(d.r.buttonReach(rep)):
+					go home.Get().CycleRepeat()
+					d.wake()
 				case at.In(back):
 					d.skipMusic(-1)
 				case at.In(next):
@@ -2412,14 +2455,25 @@ func (d *Display) showSheet(on bool) {
 	d.wake()
 }
 
+// showWeatherAnsweredLocked puts the forecast or rain map up for a question answered, when the add-on
+// chosen for the weather page did not (addon_standin.go): d.radar is as the question left it. Under d.mu.
+func (d *Display) showWeatherAnsweredLocked() {
+	d.weatherUntil = time.Now().Add(weatherShow)
+}
+
 // ShowWeather puts the weather page up, the forecast or the rain map, as a question would.
 func (d *Display) ShowWeather(radar bool) {
 	d.mu.Lock()
+	d.showWeatherLocked(radar)
+	d.mu.Unlock()
+	d.wake()
+}
+
+// showWeatherLocked is ShowWeather under d.mu, without the wake.
+func (d *Display) showWeatherLocked(radar bool) {
 	d.weatherUntil, d.radar, d.sheet = time.Now().Add(weatherShow), radar, false
 	d.calUntil, d.calDetail = time.Time{}, nil // the forecast comes up over the calendar, not under it
 	d.closeAlert()                             // and over an alert
-	d.mu.Unlock()
-	d.wake()
 }
 
 func (d *Display) ceilingOrDefault() int {
@@ -2882,12 +2936,13 @@ func (d *Display) SetTheme(name string) {
 	d.wake()
 }
 
-// Demo puts placeholders in for the owner's details for a while, for published screenshots.
-func (d *Display) Demo(for_ time.Duration) {
+// Demo puts placeholders in for the owner's details for a while, for published screenshots, and waits up
+// to wait for a frame drawn with them (demoDrawn), reporting whether one was.
+func (d *Display) Demo(for_, wait time.Duration) bool {
 	d.mu.Lock()
 	d.demoUntil = time.Now().Add(for_)
 	d.mu.Unlock()
-	d.wake()
+	return d.demoDrawn(wait)
 }
 
 // OpenSheet puts the settings sheet up on the named tab, or takes it down for "off". It reports whether
@@ -3106,7 +3161,9 @@ func (d *Display) Run(ctx context.Context) error {
 	}()
 	for {
 		d.calmNext = -1
+		n := d.frameStarts.Add(1) // before the frame reads anything (Demo)
 		wait := d.frame()
+		d.frameDone.Store(n)
 		// A frame whose wait something lengthened or shortened on the way out (Rainbow, a cue, an
 		// add-on's pictures) moves more than the clock does.
 		d.clockCalm = wait == d.calmNext
@@ -3408,18 +3465,22 @@ func (d *Display) frame() (next time.Duration) {
 		// A screen command: the screen it asked for is the answer, not the words.
 		s.phase, s.heard, s.reply, s.failed = "idle", "", "", ""
 	}
-	if cueOn() {
-		s.cue, s.phase, s.heard, s.reply = cueFailed(s.phase, s.heard, s.reply, s.failed, captionsOn())
-	}
-	if s.phase == "lingering" && jarvisOver(s.failed, now.Sub(at)) {
-		// The Jarvis ring shows no words to read: once it has come to rest, back to the page.
-		s.phase, s.heard, s.reply = "idle", "", ""
+	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
+	if jarvisOver(s.failed, now.Sub(at)) {
+		// The Jarvis ring shows no words to read: once it has come to rest, back to the page, whether
+		// the turn took the page's place or was drawn over an add-on's page (turnScene).
+		switch {
+		case s.phase == "lingering":
+			s.phase, s.heard, s.reply = "idle", "", ""
+		case s.turnOver && s.cue == "lingering":
+			s.cue, s.heard, s.reply, s.turnOver = "", "", "", false
+		}
 	}
 	s.said = voice.Spoken(s.reply, now)
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
-	} else {
+	} else if !s.turnOver {
 		resetAddonTurnPhase()
 	}
 	// A stream this player is carrying is the room's when it is what is being heard: the page names it,
@@ -3577,6 +3638,9 @@ func (d *Display) frame() (next time.Duration) {
 		s.spoken, s.speed = d.spokenWord(s.radio, s.paused, now)
 	}
 	if s.nowPlaying {
+		// The one place that asks for this device's Music Assistant player's shuffle and repeat: the page
+		// that draws them, on a screen that is on.
+		s.radio = home.Get().OwnModes(s.radio, on)
 		s.lyric, s.hasLyric = home.Get().LyricNow(s.radio, now)
 		s.modernMusic = config.Get().Screen.ModernNowPlaying && d.r.h >= d.r.s(380)
 		pos, _ := home.TrackPosition(s.radio)
@@ -3594,6 +3658,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.showingPaused = s.paused
 	d.showingModernMusic = s.modernMusic
 	d.showingLibraryWord, d.showingQueue = s.libraryWord, s.queue
+	d.showingModes = s.modes()
 	d.showingSpoken, d.showingSpeed, d.showingSeek = s.spoken, speedWord(s.speed), s.seek
 	unfollow := d.volumeSliderSceneLocked(&s, now, volTarget)
 	d.mu.Unlock()

@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -140,6 +141,10 @@ func Get() *Host {
 	return shared
 }
 
+// audioIdle is how long an audio.play add-on's stream may send nothing before the speaker is given
+// back: a paused player that keeps audio.sock open must not keep what it displaced suspended.
+const audioIdle = 3 * time.Second
+
 func newHost(dir string, root func() string, allowed func(uint32) bool, d *device) *Host {
 	h := &Host{settings: &settingsStore{root: root}, dev: d, entities: map[string]*addonEntities{},
 		grants: func() []addons.APIGrant { return nil }, names: func() map[string]string { return nil },
@@ -147,6 +152,10 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	d.host = h
 	h.srv = serve.New(dir, d, allowed)
 	h.srv.FetchImage = fetchImage
+	// Not silenced in quiet hours, unlike a panel's: the night volume holds it, as it does music.
+	h.srv.Audio = func(ctx context.Context, id string, r io.Reader, held func(bool)) {
+		runPanelAudio(ctx, id, r, nil, audioIdle, held)
+	}
 	h.ha = newHALink()
 	h.srv.HA = h.ha
 	timer.Get().Owned.Listen(h.timerEvent)
@@ -167,7 +176,7 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	path, err := h.srv.Open(serve.Grant{ID: g.ID, UID: g.UID, Caps: screenCaps(g.Capabilities()), Commands: g.Man.Commands,
 		Entities: g.Man.Entities, Settings: g.Man.Settings, Files: g.Man.Files, BinDir: g.BinDir,
 		HARead: haReads(g), HACall: haCalls(g), Libraries: g.Man.Libraries, Levels: g.Requires,
-		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks})
+		FaceTime: g.Man.Face != nil && g.Man.Face.Time, Looks: g.Man.Looks, StandsIn: g.Man.StandsIn})
 	if err == nil && has(g.Capabilities(), addonapi.CapTurnStyle) {
 		h.notifyTurnStyles()
 	}
@@ -176,6 +185,9 @@ func (h *Host) Open(g addons.APIGrant) (string, error) {
 	}
 	if err == nil && has(g.Capabilities(), addonapi.CapScreenFace) {
 		FacesChanged.Emit(struct{}{})
+	}
+	if err == nil && has(g.Capabilities(), addonapi.CapScreenStandIn) {
+		StandInsChanged.Emit(struct{}{})
 	}
 	return path, err
 }

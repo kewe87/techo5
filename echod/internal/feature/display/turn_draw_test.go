@@ -20,6 +20,8 @@ func eqVoice(amp float64, seed int) (level, peak []float64) {
 	}
 	return level, peak
 }
+
+// A frame's wait is what is left of its period after the frame itself, and never less than turnBreath.
 func TestTurnPaceCountsFromTheStartOfTheFrame(t *testing.T) {
 	const every = 40 * time.Millisecond
 	for _, c := range []struct{ took, want time.Duration }{
