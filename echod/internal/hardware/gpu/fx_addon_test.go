@@ -336,11 +336,8 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 	}
 }
 
-// Nothing in the daemon loads an add-on's source into the helper or into a check of it: until the parts that
-// guard against a slow program (the lock file, the marker for a helper that died, the heat brake, the fall
-// back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests, but
-// the guard's (feature/shaderguard, which runs the check). When a step gives one, this is where it is decided
-// on, in the same change.
+// builtinAnimFile is whether path is one of the files that give the helper the Visu's built-in animations
+// (feature/display visu_anim*.go and the screen's surfaces), which are not an add-on's shaders.
 func builtinAnimFile(path string) bool {
 	for _, own := range []string{"/internal/feature/display/visu_anim.go", "/internal/feature/display/visu_anim_look.go",
 		"/internal/hardware/screen/screen_surfaces.go", "/internal/hardware/screen/overlay_panel.go"} {
@@ -351,6 +348,11 @@ func builtinAnimFile(path string) bool {
 	return false
 }
 
+// Nothing in the daemon loads an add-on's source into the helper or into a check of it: until the parts that
+// guard against a slow program (the lock file, the marker for a helper that died, the heat brake, the fall
+// back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests, but
+// the guard's (feature/shaderguard, which runs the check). When a step gives one, this is where it is decided
+// on, in the same change.
 func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 	root := filepath.Join("..", "..", "..") // echod/
 	self, err := filepath.Abs(".")
