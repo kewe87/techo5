@@ -536,7 +536,7 @@ func (r *renderer) radarFootDraw(pg *visuPage, p radarFootPlan, i, n int) {
 	asc := p.Face.Metrics().Ascent.Ceil()
 	y := p.Top
 	if p.Note != "" {
-		r.text(p.Face, p.Note, p.Area.Min.X, y+asc, in.Warm)
+		r.text(p.Face, p.Note, p.Area.Min.X, y+asc, in.Alert)
 		y += p.Step
 	}
 	for _, l := range p.Credit {
@@ -566,7 +566,7 @@ func (r *renderer) radarNoteOver(pg *visuPage, note string, board image.Rectangl
 	text := r.visuFit(f, note, board.Dx()-2*pad)
 	band := image.Rect(board.Min.X, board.Max.Y-radarLineH(f)-2*pad, board.Min.X+r.width(f, text)+2*pad, board.Max.Y)
 	washOver(r.dst, band, color.RGBA{0, 0, 0, 170})
-	r.text(f, text, band.Min.X+pad, band.Min.Y+pad+f.Metrics().Ascent.Ceil(), pg.In.Warm)
+	r.text(f, text, band.Min.X+pad, band.Min.Y+pad+f.Metrics().Ascent.Ceil(), pg.In.Alert)
 	return band
 }
 

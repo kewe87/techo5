@@ -113,6 +113,7 @@ type visuInk struct {
 	Hot    color.RGBA // the words that matter: the text color
 	Dim    color.RGBA // the words that wait
 	Warm   color.RGBA // what is on: the pack's "on" color, the accent where it has none
+	Alert  color.RGBA // the notes and the warnings' words: the warm by day, the text color (the brightest) by night
 	Panel  color.RGBA // the board's fill, a little lit
 	Key    color.RGBA // a key's fill
 }
@@ -127,13 +128,23 @@ func visuInks(night bool) visuInk {
 		Ground: walnut, Faint: ember, Line: lerp(ember, amber, 0.3), Accent: amber, Hot: cream, Dim: dim, Warm: warm,
 		Panel: lerp(walnut, amber, 0.05), Key: lerp(walnut, amber, 0.1),
 	}
+	in.Alert = in.Warm
 	if night {
 		for _, c := range []*color.RGBA{&in.Ground, &in.Faint, &in.Line, &in.Accent, &in.Hot, &in.Dim, &in.Warm, &in.Panel, &in.Key} {
 			*c = nightTone(*c)
 		}
+		// The words that wait are not dimmer than half of the text's brightness (they were unreadable in the
+		// night's red), and a note or a warning is in the brightest, the text's.
+		if 2*visuLum(in.Dim) < visuLum(in.Hot) {
+			in.Dim = color.RGBA{(in.Hot.R + 1) / 2, (in.Hot.G + 1) / 2, in.Hot.B / 2, 255}
+		}
+		in.Alert = in.Hot
 	}
 	return in
 }
+
+// visuLum is the brightness of c, in thousandths of 255.
+func visuLum(c color.RGBA) int { return 299*int(c.R) + 587*int(c.G) + 114*int(c.B) }
 
 // visuRole is which of the colors a word is in.
 type visuRole int
