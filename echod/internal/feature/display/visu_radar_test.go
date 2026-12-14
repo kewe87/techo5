@@ -88,7 +88,17 @@ func radarScene(frames []home.RadarFrame, note bool, alerts home.AlertView) scen
 	if note {
 		v.Note = "Quelle gewechselt: Radar nicht erreichbar"
 	}
-	return scene{now: visuAt, phase: "idle", showWeather: true, showRadar: true, weather: hassSunny(), radar: v, alerts: alerts}
+	// The warnings' shapes round (-96.0, 41.35) are on the picture: that place is at its middle.
+	c0 := home.RadarView{}.Pixel(-96.0, 41.35)
+	v.Origin = image.Pt(c0.X-640, c0.Y-400)
+	s := scene{now: visuAt, phase: "idle", showWeather: true, showRadar: true, weather: hassSunny(), radar: v, alerts: alerts}
+	// The moment (within the same second) at which the newest picture of the loop is up.
+	for k := 0; k < len(frames)+2 && len(frames) > 0; k++ {
+		if s.now = visuAt.Add(time.Duration(k) * radarStep); radarFrameIndex(s.now, len(frames)) == len(frames)-1 {
+			break
+		}
+	}
+	return s
 }
 
 // radarWarnings are three kinds of warning at home, in three colors, with a shape for the first.
@@ -733,9 +743,9 @@ func TestRadarPackChoosesBlocks(t *testing.T) {
 // The place for home is named, around the mark.
 func TestRadarHomeHasItsPlace(t *testing.T) {
 	useCommand(t)
-	radarDraw(radarScene(radarFrames(2, show8Wide, show8High, nil), false, home.AlertView{}))
+	_, r := radarDraw(radarScene(radarFrames(2, show8Wide, show8High, nil), false, home.AlertView{}))
 	var at image.Rectangle
-	for _, sl := range visuSlotsAt() {
+	for _, sl := range r.visuSlotsAt() {
 		if sl.Name == "radar.home" {
 			at = sl.At
 		}

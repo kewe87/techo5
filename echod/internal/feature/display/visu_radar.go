@@ -162,6 +162,26 @@ var radarLegend = []struct {
 	{"ui_radar_rain_heavy", 50, color.RGBA{225, 45, 35, 255}},
 }
 
+// radarFace is the first of the faces in which text fits whole in a column w wide and at most most lines, each
+// taken down to 70% (visuTextFace) before the next, smaller one is tried; the last, shrunk, if none does, for
+// the text to be cut then. A word is never broken, so a long one gets a smaller face rather than losing its end.
+func (r *renderer) radarFace(text string, w, most int, faces ...font.Face) font.Face {
+	text = strings.TrimSpace(text)
+	var g font.Face
+	for _, f := range faces {
+		g = r.visuTextFace(f, text, w, most)
+		lines := r.wrap(g, text, w)
+		whole := len(lines) <= most
+		for _, l := range lines {
+			whole = whole && r.width(g, l) <= w
+		}
+		if whole {
+			return g
+		}
+	}
+	return g
+}
+
 // radarLineH is the height of one line of f, from its top to the foot of its descenders.
 func radarLineH(f font.Face) int {
 	m := f.Metrics()
@@ -274,19 +294,22 @@ func (r *renderer) radarStateBlock(pg *visuPage, v home.RadarView) visuBlock {
 		title, reason = strings.TrimRight(tr("no_rain_map"), ": ： "), v.Problem
 	}
 	room := pg.F.Column.Dy()
-	lines := func(r *renderer, w int) (head, why []string) {
-		head = r.visuLines(r.small, title, w, 3)
-		most := max((room-len(head)*radarLineH(r.small))/radarLineH(r.tiny)-1, 0)
+	lines := func(r *renderer, w int) (hf font.Face, head []string, wf font.Face, why []string) {
+		hf = r.radarFace(title, w, 3, r.small, r.tiny)
+		head = r.visuLines(hf, title, w, 3)
+		wf = r.tiny
+		most := max((room-len(head)*radarLineH(hf))/radarLineH(wf)-1, 0)
 		if reason != "" && most > 0 {
-			why = r.visuLines(r.tiny, reason, w, most)
+			wf = r.visuTextFace(r.tiny, reason, w, most)
+			why = r.visuLines(wf, reason, w, most)
 		}
-		return head, why
+		return hf, head, wf, why
 	}
 	return visuBlock{
 		Name: "state", Weight: 9, Keep: true,
 		Height: func(r *renderer, w int) int {
-			head, why := lines(r, w)
-			h := len(head)*radarLineH(r.small) + len(why)*radarLineH(r.tiny)
+			hf, head, wf, why := lines(r, w)
+			h := len(head)*radarLineH(hf) + len(why)*radarLineH(wf)
 			if len(why) > 0 {
 				h += r.s(10)
 			}
@@ -294,16 +317,16 @@ func (r *renderer) radarStateBlock(pg *visuPage, v home.RadarView) visuBlock {
 		},
 		Draw: func(pg *visuPage, at image.Rectangle) {
 			r := pg.r
-			head, why := lines(r, at.Dx())
+			hf, head, wf, why := lines(r, at.Dx())
 			y := at.Min.Y
 			for _, l := range head {
-				r.text(r.small, l, at.Min.X, y+r.small.Metrics().Ascent.Ceil(), pg.In.Hot)
-				y += radarLineH(r.small)
+				r.text(hf, l, at.Min.X, y+hf.Metrics().Ascent.Ceil(), pg.In.Hot)
+				y += radarLineH(hf)
 			}
 			y += r.s(10)
 			for _, l := range why {
-				r.text(r.tiny, l, at.Min.X, y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Dim)
-				y += radarLineH(r.tiny)
+				r.text(wf, l, at.Min.X, y+wf.Metrics().Ascent.Ceil(), pg.In.Dim)
+				y += radarLineH(wf)
 			}
 		},
 	}
@@ -318,7 +341,7 @@ func radarTimeBlock(label, value, latest string) visuBlock {
 				return f
 			}
 		}
-		return r.tiny
+		return r.visuTextFace(r.tiny, value, w, 1)
 	}
 	return visuBlock{
 		Name: "time", Weight: 9,
@@ -328,11 +351,13 @@ func radarTimeBlock(label, value, latest string) visuBlock {
 		Draw: func(pg *visuPage, at image.Rectangle) {
 			r := pg.r
 			y := at.Min.Y + r.tiny.Metrics().Ascent.Ceil()
-			l := r.visuFit(r.tiny, label, at.Dx())
-			r.text(r.tiny, l, at.Min.X, y, pg.In.Dim)
+			lf := r.visuTextFace(r.tiny, label, at.Dx(), 1)
+			l := r.visuFit(lf, label, at.Dx())
+			r.text(lf, l, at.Min.X, y, pg.In.Dim)
 			if latest != "" {
-				if room := at.Dx() - r.width(r.tiny, l) - r.s(12); room > r.width(r.tiny, latest) {
-					r.text(r.tiny, latest, at.Max.X-r.width(r.tiny, latest), y, pg.In.Accent)
+				// In the small face, beside the word where there is room for it.
+				if room := at.Dx() - r.width(lf, l) - r.s(12); room > r.width(r.micro, latest) {
+					r.text(r.micro, latest, at.Max.X-r.width(r.micro, latest), y, pg.In.Accent)
 				}
 			}
 			f := faceFor(r, at.Dx())
@@ -347,11 +372,12 @@ func radarLegendBlock(night bool) visuBlock {
 	rowH := func(r *renderer) int { return radarLineH(r.tiny) + r.s(3) }
 	return visuBlock{
 		Name: "legend", Weight: 6,
-		Height: func(r *renderer, w int) int { return radarLineH(r.tiny) + r.s(4) + len(radarLegend)*rowH(r) },
+		Height: func(r *renderer, w int) int { return radarLineH(r.tiny) + r.s(1) + len(radarLegend)*rowH(r) },
 		Draw: func(pg *visuPage, at image.Rectangle) {
 			r := pg.r
-			r.text(r.tiny, r.visuFit(r.tiny, tr("ui_radar_rain"), at.Dx()), at.Min.X, at.Min.Y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Dim)
-			y := at.Min.Y + radarLineH(r.tiny) + r.s(4)
+			hf := r.visuTextFace(r.tiny, tr("ui_radar_rain"), at.Dx(), 1)
+			r.text(hf, r.visuFit(hf, tr("ui_radar_rain"), at.Dx()), at.Min.X, at.Min.Y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Dim)
+			y := at.Min.Y + radarLineH(r.tiny) + r.s(1)
 			sw, sh := r.s(26), r.s(15)
 			for _, step := range radarLegend {
 				c := step.c
@@ -361,7 +387,8 @@ func radarLegendBlock(night bool) visuBlock {
 				mid := y + radarLineH(r.tiny)/2
 				r.visuFill(image.Rect(at.Min.X, mid-sh/2, at.Min.X+sw, mid-sh/2+sh), c, 1)
 				x := at.Min.X + sw + r.s(10)
-				r.text(r.tiny, r.visuFit(r.tiny, tr(step.key), at.Max.X-x), x, y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Hot)
+				wf := r.visuTextFace(r.tiny, tr(step.key), at.Max.X-x, 1)
+				r.text(wf, r.visuFit(wf, tr(step.key), at.Max.X-x), x, y+r.tiny.Metrics().Ascent.Ceil(), pg.In.Hot)
 				y += rowH(r)
 			}
 		},
@@ -401,6 +428,15 @@ func radarWarningsBlock(here []home.Alert, night bool, rects *[]image.Rectangle,
 		Draw: func(pg *visuPage, at image.Rectangle) {
 			r := pg.r
 			y := at.Min.Y
+			// One face for all the pills: the smallest any of them needs.
+			pad := r.s(8)
+			room := at.Dx() - 2*pad - pillH(r)/4
+			pf := r.tiny
+			for _, p := range pills {
+				if g := r.radarFace(p.label, room, 1, r.tiny, r.micro); g.Metrics().Height < pf.Metrics().Height {
+					pf = g
+				}
+			}
 			for _, p := range pills {
 				b := image.Rect(at.Min.X, y, at.Max.X, y+pillH(r))
 				c := p.c
@@ -412,9 +448,8 @@ func radarWarningsBlock(here []home.Alert, night bool, rects *[]image.Rectangle,
 					ink = nightTone(ink)
 				}
 				r.visuPoly(visuKeyShape(b, 0), c, 1)
-				pad := r.s(12)
-				text := r.visuFit(r.tiny, p.label, b.Dx()-2*pad)
-				r.text(r.tiny, text, b.Min.X+pad, b.Min.Y+(b.Dy()+capHeight(r.tiny))/2, ink)
+				text := r.visuFit(pf, p.label, room)
+				r.text(pf, text, b.Min.X+pad+b.Dy()/6, b.Min.Y+(b.Dy()+capHeight(pf))/2, ink)
 				*rects, *idx = append(*rects, b), append(*idx, p.idx)
 				y += pillH(r) + r.s(6)
 			}
@@ -439,7 +474,21 @@ type radarFootPlan struct {
 func (r *renderer) radarFootPlan(pg *visuPage, v home.RadarView, n int, key image.Rectangle) radarFootPlan {
 	foot := pg.F.Foot
 	area := image.Rect(foot.Min.X, foot.Min.Y, max(key.Min.X-r.s(16), foot.Min.X+r.s(40)), foot.Max.Y)
-	p := radarFootPlan{Area: area, Face: r.micro, Step: r.micro.Metrics().Height.Ceil()}
+	// One face for the foot's lines: the largest, down to 70%, in which the credit is in two lines at most
+	// and the note in one; only past that are they cut.
+	face := r.visuShrink(r.micro, func(g font.Face) bool {
+		lines := r.wrap(g, strings.TrimSpace(v.Credit), area.Dx())
+		if len(lines) > 2 || v.Note != "" && r.width(g, v.Note) > area.Dx() {
+			return false
+		}
+		for _, l := range lines {
+			if r.width(g, l) > area.Dx() {
+				return false
+			}
+		}
+		return true
+	})
+	p := radarFootPlan{Area: area, Face: face, Step: face.Metrics().Height.Ceil()}
 	barsH := 0
 	if n > 1 {
 		barsH = r.s(8) + r.s(6)
@@ -497,8 +546,8 @@ func (r *renderer) radarFootDraw(pg *visuPage, p radarFootPlan, i, n int) {
 
 // radarNoteOver writes the note over the bottom of the map, on a dark band, and says where the band is.
 func (r *renderer) radarNoteOver(pg *visuPage, note string, board image.Rectangle) image.Rectangle {
-	f := r.micro
 	pad := r.s(8)
+	f := r.visuTextFace(r.micro, note, board.Dx()-2*pad, 1)
 	text := r.visuFit(f, note, board.Dx()-2*pad)
 	band := image.Rect(board.Min.X, board.Max.Y-radarLineH(f)-2*pad, board.Min.X+r.width(f, text)+2*pad, board.Max.Y)
 	washOver(r.dst, band, color.RGBA{0, 0, 0, 170})
