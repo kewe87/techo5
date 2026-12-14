@@ -81,9 +81,10 @@ func (d *Device) RenewSurfaces(s []*gpu.AddonLook) SurfaceReport {
 		return SurfaceReport{Err: ErrNoRenewal}
 	}
 	o := &gpu.Overlay{Frame: surfacePass, Surfaces: s, Kept: true}
+	frame := sf.report // the last frame's, not yet taken by the display: a renewal leaves it be
 	err := d.presentOverlay(sf.src, o)
 	r := sf.report
-	sf.report = SurfaceReport{}
+	sf.report = frame
 	switch {
 	case err == nil:
 	case surfaceRefusal(err):
