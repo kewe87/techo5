@@ -16,6 +16,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
@@ -37,7 +38,6 @@ func useCommand(t *testing.T) {
 	t.Cleanup(func() {
 		show8Clock, skinPreview = was, wasPreview
 		applyTheme(current())
-		restSeenSet(image.Rectangle{})
 		_ = config.Set().Screen().TextSize(0)
 		_ = config.Set().Screen().ClockPosition("")
 	})
@@ -217,8 +217,8 @@ func TestVisuTheHomeScreensRingDodgesTheClock(t *testing.T) {
 
 	check := func(name string, s scene, want image.Rectangle) {
 		t.Helper()
-		img, _ := visuDraw(s)
-		got := restSeenAt()
+		img, r := visuDraw(s)
+		got := r.restSeenAt()
 		if got != want {
 			t.Errorf("%s: the ring is in %v, want %v", name, got, want)
 		}
@@ -246,8 +246,8 @@ func TestVisuTheHomeScreensRingDodgesTheClock(t *testing.T) {
 	check("overlap", visuHome(styleOverlap), image.Rectangle{})
 
 	// The clocks with the ring in the middle have it there, and nothing in the corner.
-	visuDraw(visuHome(styleClassic))
-	if got := restSeenAt(); !got.Empty() {
+	_, rc := visuDraw(visuHome(styleClassic))
+	if got := rc.restSeenAt(); !got.Empty() {
 		t.Errorf("the classic clock: a ring in %v", got)
 	}
 }
@@ -266,7 +266,7 @@ func TestVisuClassicHomeIsAsItWas(t *testing.T) {
 	if lit(img, top) < 100 {
 		t.Errorf("the ring is not at the top right: %d lit pixels", lit(img, top))
 	}
-	if got := restSeenAt(); !got.Empty() {
+	if got := r.restSeenAt(); !got.Empty() {
 		t.Errorf("a small ring is seen at %v", got)
 	}
 }
@@ -383,8 +383,8 @@ func TestVisuThePagesHaveTheRing(t *testing.T) {
 	field := ringFieldFor(show8Wide, show8High)
 	cal := calendarScenes()["calendar-month"]
 	for name, s := range map[string]scene{"forecast": visuWeather(), "rain map": visuRadar(), "calendar": cal} {
-		img, _ := visuDraw(s)
-		if got := restSeenAt(); got != field {
+		img, r := visuDraw(s)
+		if got := r.restSeenAt(); got != field {
 			t.Errorf("%s: the ring is seen in %v", name, got)
 		}
 		if lit(img, field) < 100 {
@@ -393,20 +393,20 @@ func TestVisuThePagesHaveTheRing(t *testing.T) {
 		// Not over the settings, a camera, an alert, the drawer, a call.
 		blocked := s
 		blocked.showDrawer = true
-		if _, _ = visuDraw(blocked); !restSeenAt().Empty() {
+		if _, rb := visuDraw(blocked); !rb.restSeenAt().Empty() {
 			t.Errorf("%s: a ring over the drawer", name)
 		}
 		// Not while the dock's compositor has the page in its layer: the ring is the GPU's then.
 		layered := s
 		layered.dock = dockView{layer: true}
-		if _, _ = visuDraw(layered); !restSeenAt().Empty() {
+		if _, rl := visuDraw(layered); !rl.restSeenAt().Empty() {
 			t.Errorf("%s: a CPU ring over the compositor's page", name)
 		}
 	}
 	// A page of another layout has none.
 	useClassic(t)
-	visuDraw(visuWeather())
-	if got := restSeenAt(); !got.Empty() {
+	_, rk := visuDraw(visuWeather())
+	if got := rk.restSeenAt(); !got.Empty() {
 		t.Errorf("classic: a ring seen in %v", got)
 	}
 }
@@ -524,6 +524,109 @@ func TestVisuATapOnTheRingStartsListening(t *testing.T) {
 	}
 }
 
+// The ring the screen drew is the screen's renderer's: a preview's renderer (the skin pictures, the add-on
+// cards) drawing between the frame and a finger does not change what the finger finds or what the dock begins
+// from.
+func TestVisuAPreviewDoesNotMoveTheRing(t *testing.T) {
+	useCommand(t)
+	var started int
+	was := ringStartListening
+	ringStartListening = func() { started++ }
+	t.Cleanup(func() { ringStartListening = was })
+	field := ringFieldFor(show8Wide, show8High)
+	inField := image.Pt((field.Min.X+field.Max.X)/2, (field.Min.Y+field.Max.Y)/2)
+	preview := func(s scene) {
+		newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))).draw(s)
+	}
+
+	// The screen's frame has the ring; a preview that has none draws after it: the finger still finds the ring.
+	d := noticeDisplay(t, show8Wide, show8High)
+	d.mu.Lock()
+	d.weatherUntil = time.Now().Add(time.Minute)
+	d.mu.Unlock()
+	d.r.draw(visuWeather())
+	preview(visuHome(styleClassic))
+	if got := d.r.restSeenAt(); got != field {
+		t.Fatalf("a preview moved the screen's ring: %v", got)
+	}
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: inField.X, Y: inField.Y})
+	if started != 1 {
+		t.Errorf("a tap on the ring after a preview started %d listenings, want 1", started)
+	}
+	d.mu.Lock()
+	still := !d.weatherUntil.IsZero()
+	d.mu.Unlock()
+	if !still {
+		t.Error("a tap on the ring after a preview put the page away")
+	}
+
+	// The screen's frame has none (the compositor has the page); a preview with one draws after it: no ring.
+	started = 0
+	layered := visuWeather()
+	layered.dock = dockView{layer: true}
+	d.r.draw(layered)
+	preview(visuWeather())
+	if got := d.r.restSeenAt(); !got.Empty() {
+		t.Fatalf("a preview put a ring on the screen: %v", got)
+	}
+	if d.ringTapped(inField) || started != 0 {
+		t.Error("a tap where the screen has no ring is the ring's after a preview drew one")
+	}
+}
+
+// Nothing is the ring's while something is up that no ring goes over: the home screen under a call (the
+// setting that has the call over the page) has no ring, and a finger on its place is not the ring's.
+func TestVisuNoRingOverACall(t *testing.T) {
+	useCommand(t)
+	var started int
+	was := ringStartListening
+	ringStartListening = func() { started++ }
+	t.Cleanup(func() { ringStartListening = was })
+	field := ringFieldFor(show8Wide, show8High)
+	inField := image.Pt((field.Min.X+field.Max.X)/2, (field.Min.Y+field.Max.Y)/2)
+
+	for name, s := range map[string]scene{"home": visuHome(styleAnalog), "forecast": visuWeather(), "calendar": calendarScenes()["calendar-month"]} {
+		img, r := visuDraw(s)
+		if r.restSeenAt() != field {
+			t.Fatalf("%s: no ring to begin with", name)
+		}
+		s.call = phone.State{Phase: phone.Talking}
+		after, r2 := visuDraw(s)
+		if got := r2.restSeenAt(); !got.Empty() {
+			t.Errorf("%s with a call: the ring is seen in %v", name, got)
+		}
+		if name == "home" && string(after.Pix) == string(img.Pix) {
+			t.Error("home with a call is the home screen with its ring")
+		}
+		for _, other := range []func(*scene){
+			func(s *scene) { s.showDrawer = true }, func(s *scene) { s.setupAsking = true }, func(s *scene) { s.announceRecording = true },
+		} {
+			o := s
+			o.call = phone.State{}
+			other(&o)
+			if _, r := visuDraw(o); !r.restSeenAt().Empty() {
+				t.Errorf("%s: a ring over what blocks it", name)
+			}
+		}
+	}
+
+	// A finger: the last frame saw something up (the dock's list), or a call began since.
+	d := noticeDisplay(t, show8Wide, show8High)
+	d.r.draw(visuHome(styleAnalog))
+	d.mu.Lock()
+	d.dock.blocked = true
+	d.mu.Unlock()
+	if d.ringTapped(inField) {
+		t.Error("a tap on the place of the ring is the ring's while a frame has seen something block it")
+	}
+	d.mu.Lock()
+	d.dock.blocked = false
+	d.mu.Unlock()
+	if !d.ringTapped(inField) {
+		t.Error("the ring is not found when nothing blocks it")
+	}
+}
+
 // With VISUS_SHOTS set, the pages with the ring at rest are written there as PNGs, in the Jarvis skin on a
 // Show 8, in German: to look at.
 func TestVisuShots(t *testing.T) {
@@ -555,6 +658,10 @@ func TestVisuShots(t *testing.T) {
 		for _, st := range []string{styleAnalog, styleBig} {
 			write("start-"+st+"-"+cmp.Or(pos, "mitte"), visuHome(st))
 		}
+	}
+	for _, pos := range []string{"", "bottom-left"} {
+		_ = config.Set().Screen().ClockPosition(pos)
+		write("start-words-"+cmp.Or(pos, "mitte"), visuHome(styleWords))
 	}
 	_ = config.Set().Screen().ClockPosition("")
 	_ = config.Set().Screen().TextSize(150)

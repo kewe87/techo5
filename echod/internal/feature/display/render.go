@@ -650,6 +650,8 @@ type renderer struct {
 	restCache restTile
 	restPend  *restPlan
 	restNext  image.Rectangle
+	restUnder *restBack // what the ring at rest on a page covers, as the page had it
+	seen      restSeen
 
 	// base keeps the settings screen's unchanging part.
 	base    *image.RGBA
@@ -769,7 +771,10 @@ func (r *renderer) draw(s scene) {
 	r.useFont()
 	// The small ring at rest is what a finger and the dock find where the finished frame drew it.
 	r.restPend, r.restNext = nil, image.Rectangle{}
-	defer func() { restSeenSet(r.restNext) }()
+	under := r.restUnder
+	r.restUnder = nil
+	// (A frame that is not kept draws the page again, and the ring with it, or none.)
+	defer func() { r.restSeenSet(r.restNext) }()
 	r.marked, r.footAt, r.lcarsDrawn = false, 0, false
 	r.press = s.press
 	// The button offered by the frame before is not this frame's, whatever this one does: every return
@@ -837,6 +842,7 @@ func (r *renderer) draw(s scene) {
 		r.keepCallBar()
 		r.seekBars.keep()
 		r.appsNext = r.appsDrawn.Load()
+		r.restUnderPut(under) // the ring at rest that stood on the page is the compositor's from here
 		r.dockCompose(s)
 		return
 	}

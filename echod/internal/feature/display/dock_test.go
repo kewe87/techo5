@@ -779,6 +779,7 @@ func dockRandomTalks(t *testing.T, rest bool) {
 		now, viewAt := t0, t0.Add(-time.Hour)
 		in := dockIn{Enabled: true, GPU: true, Phase: "idle", Rest: rest}
 		var prev dockOut
+		var activeSince time.Time
 		for ev := range 150 {
 			if rest && rng.Intn(100) < 10 {
 				in.RestShown = !in.RestShown
@@ -839,6 +840,18 @@ func dockRandomTalks(t *testing.T, rest bool) {
 			out := m.Step(now, in)
 			if msg := dockInvariants(prev, out, in); msg != "" {
 				t.Fatalf("talk %d, event %d, %v in: %s\nbefore %+v\nafter  %+v\nin     %+v", seq, ev, now.Sub(t0), msg, prev, out, in)
+			}
+			// A ring that comes up from rest is lit from its rest's light for the short rise only (the spring's
+			// 98 % in about 416 ms): a talk that has gone on longer has it all there.
+			if out.Active && in.Enabled && !in.Blocked && out.State != dockNone && prev.State != dockNone {
+				if activeSince.IsZero() {
+					activeSince = now
+				}
+				if rest && now.Sub(activeSince) > 700*time.Millisecond && out.F < 0.99 {
+					t.Fatalf("talk %d, event %d: the talk has gone on for %v and the ring is at f %.3f\nbefore %+v\nafter  %+v", seq, ev, now.Sub(activeSince), out.F, prev, out)
+				}
+			} else {
+				activeSince = time.Time{}
 			}
 			switch out.Release {
 			case dockConsumed:

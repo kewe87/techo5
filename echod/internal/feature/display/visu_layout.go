@@ -73,22 +73,30 @@ func footStartFor(w, h int) int {
 	return 0
 }
 
-// The small ring as the frames last drew it (the CPU's, not the dock's): where, for a finger and for the
-// dock, which grows the ring from there.
-var restSeen struct {
+// restSeen is the small ring as the renderer's last finished frame drew it (the CPU's, not the dock's):
+// where, for a finger and for the dock, which grows the ring from there. It is the renderer's own, so a
+// preview's renderer never changes what the screen's finger and dock find.
+type restSeen struct {
 	mu sync.Mutex
 	at image.Rectangle
 }
 
-func restSeenSet(b image.Rectangle) {
-	restSeen.mu.Lock()
-	restSeen.at = b
-	restSeen.mu.Unlock()
+func (r *renderer) restSeenSet(b image.Rectangle) {
+	r.seen.mu.Lock()
+	r.seen.at = b
+	r.seen.mu.Unlock()
 }
 
-// restSeenAt is the square the last finished frame drew the small ring in, empty if it drew none.
-func restSeenAt() image.Rectangle {
-	restSeen.mu.Lock()
-	defer restSeen.mu.Unlock()
-	return restSeen.at
+// restSeenAt is the square the renderer's last finished frame drew the small ring in, empty if it drew none.
+func (r *renderer) restSeenAt() image.Rectangle {
+	if r == nil {
+		return image.Rectangle{}
+	}
+	r.seen.mu.Lock()
+	defer r.seen.mu.Unlock()
+	return r.seen.at
 }
+
+// restBlocked is whether something is up that no ring goes over (turnLightBlocked: a call, an alarm, the
+// settings, a camera and the rest): the ring at rest is not drawn, and a finger on its place is not its.
+func restBlocked(s scene) bool { return turnLightBlocked(s) || s.redClockFace() }

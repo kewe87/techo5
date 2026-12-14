@@ -35,7 +35,7 @@ func (r *renderer) jarvisBackdrop(s scene) {
 		if commandOn() {
 			// The ring's field is the bottom left, or the bottom right where the page has the first: the
 			// page is drawn first, and the ring comes at the end of the frame (restHome).
-			if r.jarvisCornerFree(s) {
+			if r.jarvisCornerFree(s) && !restBlocked(s) {
 				plan = r.restPlanBegin(s)
 			}
 		} else if b := r.jarvisCornerAt(s); !b.Empty() {
