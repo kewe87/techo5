@@ -26,7 +26,7 @@ import (
 // text changes, a picture when its Gen does, the numbers in a buffer both map, once. A new helper is
 // given all of it again.
 
-const opFxAddon = 16
+const opFxAddon = 20 // 16 to 19 are the video's (opPresentMM21 and the others, in gpu.go)
 
 // FxAddon is the kind (FxProgram.Kind) of an add-on's program: its source defines vec4 shade(vec2 p), and
 // the helper's head and tail do the rest.

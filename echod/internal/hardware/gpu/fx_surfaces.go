@@ -41,7 +41,7 @@ import (
 // and the draw's time are those of the frame the call drew, not of the redraws by itself after it: what
 // a redraw finds is told at the next request (a program let go is refused then, and its Last says how long it took).
 
-const opFxSurface = 17
+const opFxSurface = 21
 
 // What the helper holds surfaces to (SURF_* in tools/gpu/techo5-gpu.c, which a test holds these to).
 const (

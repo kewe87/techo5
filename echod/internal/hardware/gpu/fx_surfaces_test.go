@@ -345,8 +345,8 @@ func TestSurfaceLimitsAgreeWithTheHelper(t *testing.T) {
 			t.Errorf("%s is %d in the helper and %d here", name, got, want)
 		}
 	}
-	if !regexp.MustCompile(`OP_FX_SURFACE = 17,`).Match(src) {
-		t.Error("OP_FX_SURFACE is not 17 in the helper's source")
+	if !regexp.MustCompile(`OP_FX_SURFACE = 21,`).Match(src) {
+		t.Error("OP_FX_SURFACE is not 21 in the helper's source")
 	}
 	if !regexp.MustCompile(`enum \{ SF_DRAWN = 0, SF_SKIPPED = 1, SF_GONE = 2, SF_NONE = 3 \};`).Match(src) {
 		t.Error("the helper's surface states are not the ones read here")

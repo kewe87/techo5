@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/bootreason"
 	"github.com/HuskerMinion/techo5/echod/internal/update/kernel"
 )
@@ -62,7 +64,20 @@ func roomHint(err error) error {
 }
 
 // rootfsDir is where tarballs land: the data partition survives slot changes.
-const rootfsDir = "/data/techo5-linux"
+var rootfsDir = "/data/techo5-linux"
+
+// tarballDir is where the rootfs tarball is downloaded. On the Echo Dot 5th gen it is a folder inside
+// the store itself, never rootfsDir: the store is a separate (bind) mount of the same userdata, a
+// rename between the two mounts fails with EXDEV, and slotctl inplace would have to copy the whole
+// tarball a second time, which the room check never counts. Inside the store, staging is a rename.
+func tarballDir() string {
+	if inPlaceBoard {
+		if root := storeRoot(); root != storeDir {
+			return filepath.Join(root, "incoming")
+		}
+	}
+	return rootfsDir
+}
 
 // slotSystem reports whether this daemon runs from a rootfs slot.
 func slotSystem() bool {
@@ -77,7 +92,20 @@ func slotSystem() bool {
 // slotctl checks the rootfs is athena's too (T5_BOARD in its device.conf against the store's board)
 // before it empties the other slot.
 func installRootfs(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
+	// The 2nd gen Show 5 on its 6.18 kernel runs from the pair 618/618b, which only its own init boots
+	// (slotctl works on that pair when it is the booted root; slots a and b are the 4.9 kernel's way back
+	// and are never touched). Any other root outside a and b is nobody's: nothing is fetched or written.
+	booted := bootedSlot()
+	pair := pairSlot(booted)
+	if booted != "" && booted != "a" && booted != "b" && !pair {
+		return fmt.Errorf("update: this system runs from slot %s, not a or b; %s is not installed over another kernel's slots", booted, m.Version)
+	}
 	key := rootfsArch()
+	if pair {
+		if err := pairInstallOK(booted, key); err != nil {
+			return err
+		}
+	}
 	b, ok := m.Rootfs[key]
 	if !ok {
 		return fmt.Errorf("update: %s carries no rootfs for %s; this device updates by slot", m.Version, key)
@@ -90,17 +118,38 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	if kernel.OnTrial(kernel.Default) {
 		return fmt.Errorf("update: a new kernel is on trial; %s waits until it is over", m.Version)
 	}
-	if err := os.MkdirAll(rootfsDir, 0o755); err != nil {
+	dir := tarballDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	to := filepath.Join(rootfsDir, "techo5-rootfs-"+m.Version+".tar.gz")
+	to := filepath.Join(dir, "techo5-rootfs-"+m.Version+".tar.gz")
+	if dir != rootfsDir {
+		// An earlier build downloaded here; its leftovers only take the room the store needs.
+		if old, _ := filepath.Glob(filepath.Join(rootfsDir, "techo5-rootfs-*")); len(old) > 0 {
+			for _, f := range old {
+				os.Remove(f)
+			}
+		}
+	}
 	sweepRootfs(to, b)
+	if inPlaceBoard {
+		sweepStaleInPlace()
+	}
 	// Before the fetch, not after it: a tarball this size arriving on a full data partition is how the
 	// device ends up with no room for its own state either.
-	if err := room(rootfsDir, b.Size-partial(to, b)); err != nil {
+	if err := room(dir, b.Size-partial(to, b)); err != nil {
 		return roomHint(err)
 	}
 	if err := download(ctx, b, to, progress); err != nil {
+		return err
+	}
+	// A store with room for one slot only (the Echo Dot 5th gen with Fire OS kept) cannot take a second:
+	// found out here, before slotctl unpacks anything, and the running slot is replaced at the reboot.
+	if plan, unpacked, _ := installPlan(to); plan == planInPlace {
+		err := installInPlace(ctx, to, unpacked, phase)
+		if err != nil {
+			os.Remove(to)
+		}
 		return err
 	}
 	slog.Info("update: installing the rootfs into the other slot", "version", m.Version, "file", to)
@@ -119,12 +168,99 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 			// usual reason is a store that never grew past the size it was installed at (#192).
 			return fmt.Errorf("update: the store has no room for the new slot (%w). If it never grew after "+
 				"the install (STORE=/store slotctl status, /data/techo5-linux/grow.log), grow it as your device's "+
-				"install guide says (the Show 8 2nd gen's from TWRP: docs/install-athena.md, \"The store did not grow\")", err)
+				"install guide says (%s)", err, noRoomGuide())
 		}
 		return fmt.Errorf("update: slotctl install: %w: %s", err, out)
 	}
+	if pair {
+		// The new slot's modules fit only the kernel it carries: that kernel goes to the boot partition
+		// with the switch, on trial with the slot, and a failed trial puts both back. A failure here
+		// leaves the old kernel and puts the old slot active again (it is good, the unit runs it).
+		next := pairOther(booted)
+		written, perr := prepareKernel(filepath.Join(storeDir, "slots", next), booted)
+		if perr != nil {
+			if back, serr := exec.CommandContext(ctx, slotctl, "switch", booted).CombinedOutput(); serr != nil {
+				return fmt.Errorf("update: the new slot's kernel could not be written (%w) and slot %s could not be made active again (%v: %s); "+
+					"the init boots slot %s, the one that fits the kernel", perr, booted, serr, bytes.TrimSpace(back), booted)
+			}
+			return fmt.Errorf("update: the new slot's kernel could not be written: %w; slot %s stays active", perr, booted)
+		}
+		slog.Warn("update: 6.18 slot installed", "version", m.Version, "slot", next, "kernel written", written)
+	}
 	slog.Warn("update: rootfs installed, ready to reboot into it", "version", m.Version, "slotctl", string(out))
 	return nil
+}
+
+// pairOther is the other slot of the 6.18 pair.
+func pairOther(s string) string {
+	if s == "618" {
+		return "618b"
+	}
+	return "618"
+}
+
+// runningKernel is the kernel release this system runs (a stand-in in tests).
+var runningKernel = func() string {
+	b, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	return string(bytes.TrimSpace(b))
+}
+
+// runningBuild is the running kernel's `uname -v` ("#N SMP PREEMPT ..."), whose N is its build id (a
+// stand-in in tests).
+var runningBuild = func() string {
+	b, _ := os.ReadFile("/proc/sys/kernel/version")
+	return string(bytes.TrimSpace(b))
+}
+
+// isCronosMainline is whether this is the 2nd gen Show 5 on its 6.18 kernel (a stand-in in tests).
+var isCronosMainline = layout.CronosMainline
+
+// prepareKernel writes the kernel the slot at slotDir carries to the boot partition, on trial, with the
+// slot the unit runs now to go back to (a stand-in in tests).
+var prepareKernel = func(slotDir, prev string) (bool, error) {
+	p := kernel.CronosDefault
+	dev, err := kernel.PartitionDevice(p.Board.Partition())
+	if err != nil {
+		return false, err
+	}
+	p.Boot = dev
+	return kernel.Prepare(p, slotDir, prev)
+}
+
+// pairInstallOK says why an install into the other slot of the 6.18 pair is refused, or nil. It is
+// refused unless this is the 2nd gen Show 5 on 6.18 offered its own rootfs, and the booted slot is the
+// good, active one (it is what the unit falls back on while the new slot is on trial). A kernel trial that is
+// running, failed or unreadable refuses too (it is also refused by installRootfs, kernel.OnTrial). slotctl checks
+// the rest again.
+func pairInstallOK(booted, key string) error {
+	if !isCronosMainline() {
+		return fmt.Errorf("update: slot %s is a 6.18 slot, and this is not a 2nd gen Show 5 on TECHO5's 6.18 kernel; nothing is installed", booted)
+	}
+	if key != "arm-cronos618" {
+		return fmt.Errorf("update: the 6.18 pair takes the arm-cronos618 rootfs, not %s", key)
+	}
+	// Before slotctl install empties the other slot: that slot holds the kernel the previous image (prev.img)
+	// belongs to, which a kernel rollback needs, and a failed or unreadable kernel state is not one to build on.
+	if k := kernel.StateKind(kernel.Default); k == "trial" || k == "failed" || k == "unreadable" {
+		return fmt.Errorf("update: the kernel state is %s; no new slot is installed over the other one until it is settled or cleared (techo5 tools kernel restore or clear)", k)
+	}
+	st := otherSlotIn(storeDir, pairOther(booted)) // the booted slot, seen as the other one's other
+	if st.State != "good" {
+		return fmt.Errorf("update: the running slot %s is %s, not good: it is the fall-back, so no new slot is installed over the other one yet", booted, st.State)
+	}
+	if b, err := os.ReadFile(filepath.Join(storeDir, "active618")); err == nil && strings.TrimSpace(string(b)) != booted {
+		return fmt.Errorf("update: slot %s is active next boot, not the running %s; a switch is pending", bytes.TrimSpace(b), booted)
+	}
+	return nil
+}
+
+// noRoomGuide names the guide of this device for the store's room: the Echo Dot 5th gen's, else the
+// Show 8 2nd gen's.
+func noRoomGuide() string {
+	if inPlaceBoard {
+		return "docs/install-cannoli.md in techo5-dot, \"TECHO5 only: no Fire OS, and the slots on its volumes\""
+	}
+	return "the Show 8 2nd gen's from TWRP: docs/install-athena.md, \"The store did not grow\""
 }
 
 // rebootIntoSlot restarts the device into the slot that was just installed. It is called with the
@@ -173,6 +309,14 @@ func RollBack(rolled func()) error {
 	other := otherSlotIn(storeDir, booted)
 	if err := canRollBack(booted, other); err != nil {
 		return err
+	}
+	// On the 6.18 pair the other slot boots only on the kernel its modules are for. When the last update
+	// changed the kernel too, a slot rollback would leave a slot the kernel cannot start: the kernel goes
+	// back first (techo5 tools kernel restore), and the init then boots the slot that fits it.
+	if pairSlot(booted) && (other.Kernel != runningKernel() || !buildFits(other.Build, runningBuild())) {
+		return fmt.Errorf("update: slot %s is for kernel %q build %q and this one runs %q build %q; put the previous kernel back first "+
+			"(techo5 tools kernel restore), which boots slot %s with it", other.Name, other.Kernel, other.Build,
+			runningKernel(), runningBuild(), other.Name)
 	}
 	slog.Warn("update: rolling back to the other slot", "from", booted, "to", other.Name, "version", other.Version)
 	out, err := exec.Command(slotctl, "rollback").CombinedOutput()

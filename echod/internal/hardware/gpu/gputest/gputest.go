@@ -313,7 +313,7 @@ func serve() {
 		var rep reply
 		replyFD := -1
 		op := req.op
-		if deferred != 0 && (op == 3 || op == 4 || op == 10) {
+		if deferred != 0 && (op == 3 || op == 4 || op == 10 || op == 16 || op == 18) {
 			rep.status, deferred, op = -int32(deferred), 0, 0
 			say("late")
 		}
@@ -384,6 +384,28 @@ func serve() {
 			say("color %d", req.a[0])
 		case 9: // lift
 			say("lift %d", req.a[0])
+		case 16, 18: // present an MM21 or a linear NV12 frame
+			name := "mm21"
+			if op == 18 {
+				name = "nv12"
+			}
+			say(name+" buf=%dx%d crop=%d,%d %dx%d dst=%d,%d-%d,%d over=%d,%d-%d,%d flags=%d%d%d fds=%d",
+				req.a[0]&0xffff, req.a[0]>>16&0x3fff, req.a[1]&0xffff, req.a[1]>>16&0x7fff,
+				req.a[2]&0xffff, req.a[2]>>16, req.a[3]&0xffff, req.a[3]>>16, req.a[4]&0xffff, req.a[4]>>16,
+				req.a[5]&0xffff, req.a[5]>>16, req.a[6]&0xffff, req.a[6]>>16,
+				req.a[0]>>30&1, req.a[0]>>31, req.a[1]>>31, len(fds))
+		case 17, 19: // MM21 or NV12 check: the out buffer gets one byte value, the frame's first
+			if len(fds) == 2 {
+				size, _ := unix.Seek(fds[1], 0, 2)
+				if mem, err := unix.Mmap(fds[1], 0, int(size), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED); err == nil {
+					for i := range mem {
+						mem[i] = 0xAB
+					}
+					unix.Munmap(mem)
+				}
+			}
+			say(map[bool]string{false: "mm21check", true: "nv12check"}[op == 19]+" buf=%dx%d crop=%dx%d flags=%d fds=%d", req.a[0]&0xffff, req.a[0]>>16,
+				req.a[2]&0xffff, req.a[2]>>16, req.a[3], len(fds))
 		case 10: // sync
 			say("sync")
 		case 11: // an effect program, its source in the fd
@@ -421,7 +443,7 @@ func serve() {
 				item0 = float0(fxItems[set])
 			}
 			say("fxitems program=%d count=%d reads=%d set=%d fd=%v item0=%g", req.a[0], count, req.a[3], set, len(fds) > 0 && req.a[5]&1 != 0, item0)
-		case 16: // an add-on's look, as the helper clamps what it clamps
+		case 20: // an add-on's look, as the helper clamps what it clamps
 			addonLooks++
 			if gone {
 				rep.status = -int32(syscall.ECANCELED)
@@ -464,7 +486,7 @@ func serve() {
 			say("fxaddon program=%d rect=%d,%d,%d,%d kept=%v every=%d for=%d reads=%d fd=%v time=%g level=%g phase=%g fade=%g beat=%g flash=%g b0=%g b17=%g p0=%g p15=%g",
 				req.a[1], req.a[2]&0xffff, req.a[2]>>16, req.a[3]&0xffff, req.a[3]>>16, req.a[0]&1 != 0, every, dur, req.a[6], len(fds) > 0,
 				f(0), f(1), f(2), f(3), f(4), f(5), f(8), f(25), f(28), f(43))
-		case 17: // a surface for the next frame, or (a[0] 0x100) none of them
+		case 21: // a surface for the next frame, or (a[0] 0x100) none of them
 			slot := int(req.a[0] & 0xff)
 			switch {
 			case !surfaces:

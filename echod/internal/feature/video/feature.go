@@ -285,6 +285,7 @@ func (f *Feature) begin(id uint64, req Request) {
 	}
 	old := f.cur
 	s := newSession(id, req, uu, f.scr, f.panelW, f.panelH)
+	s.fallback = f.fallbackSW
 	s.ended, s.changed = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }
 	// Whatever covered the last video is told again for this one by the next frame.
 	f.cur, f.ask, f.heldByUs, f.covered = s, nil, false, false
@@ -397,27 +398,35 @@ func (f *Feature) Asking() (id uint64, from, title string, ok bool) {
 }
 
 // Stop ends the video, and any question about one.
-func (f *Feature) Stop() {
+func (f *Feature) Stop() { f.stop(0) }
+
+// StopID ends only the video or question belonging to this controller.
+func (f *Feature) StopID(id uint64) {
+	if id != 0 {
+		f.stop(id)
+	}
+}
+
+// stop checks and takes the session out under one lock: another video could start between checking
+// the id and calling Stop. A question can be up over a different video. Zero means stop both.
+func (f *Feature) stop(id uint64) {
+	var s *session
 	f.mu.Lock()
-	s := f.cur
-	f.cur, f.ask, f.heldByUs = nil, nil, false
+	if id == 0 || (f.cur != nil && f.cur.id == id) {
+		s = f.cur
+		f.cur, f.heldByUs = nil, false
+	}
+	clearAsk := id == 0 || (f.ask != nil && f.ask.id == id)
+	if clearAsk {
+		f.ask = nil
+	}
 	f.mu.Unlock()
 	if s != nil {
 		slog.Info("video: stopped", "id", s.id)
 		s.stop(true)
 	}
-	f.Changed.Emit(struct{}{})
-}
-
-// StopID ends video id if it is still the one up: a controller stopping its own video does not stop the
-// next one somebody else started.
-func (f *Feature) StopID(id uint64) {
-	f.mu.Lock()
-	cur := f.cur != nil && f.cur.id == id
-	asking := f.ask != nil && f.ask.id == id
-	f.mu.Unlock()
-	if cur || asking {
-		f.Stop()
+	if s != nil || clearAsk {
+		f.Changed.Emit(struct{}{})
 	}
 }
 
@@ -479,6 +488,7 @@ func (f *Feature) restart(s *session, to time.Duration, aspect Aspect, why strin
 		return ErrNotSeekable
 	}
 	ns := newSession(s.id, req, s.u, f.scr, f.panelW, f.panelH)
+	ns.fallback, ns.noHW = f.fallbackSW, s.noHW
 	ns.info, ns.rate, ns.sound, ns.probed = info, FrameRate(info.FPS), info.AudioIndex >= 0, true
 	ns.aspect = aspect
 	// Paused, it starts paused: a pause held before the sound comes is handed to its track when it
@@ -499,6 +509,54 @@ func (f *Feature) restart(s *session, to time.Duration, aspect Aspect, why strin
 		ns.run(insecure)
 	})
 	return nil
+}
+
+// fallbackSW replaces session s, whose hardware decoder failed after its picture had begun, with one
+// that decodes on the cores from where s was, as restart does for a seek: under the same id, the page
+// staying up as it is, a pause kept, and nothing said of an error. The new session is kept off the
+// hardware decoder (noHW), so it cannot fail the same way again. A live video, which cannot be moved
+// through, starts from its start again.
+func (f *Feature) fallbackSW(s *session) bool {
+	s.mu.Lock()
+	info, req, aspect := s.info, s.req, s.aspect
+	s.mu.Unlock()
+	_, _, started := s.numbers()
+	req.Start = 0
+	if info.Duration > 0 {
+		req.Start = shortOfEnd(s.position(started), info.Duration)
+	}
+	paused := s.paused()
+
+	f.mu.Lock()
+	if f.cur != s {
+		f.mu.Unlock()
+		return false
+	}
+	ns := newSession(s.id, req, s.u, f.scr, f.panelW, f.panelH)
+	ns.info, ns.rate, ns.sound, ns.probed = info, FrameRate(info.FPS), info.AudioIndex >= 0, true
+	ns.aspect, ns.wallPaused, ns.noHW = aspect, paused, true
+	ns.ended, ns.changed, ns.fallback = f.sessionEnded, func() { f.Changed.Emit(struct{}{}) }, f.fallbackSW
+	f.cur = ns
+	insecure := config.Get().Diag.InsecureTLS
+	f.mu.Unlock()
+	slog.Warn("video: continuing on the cores", "id", s.id, "from", req.Start.Round(time.Second), "paused", paused)
+	s.stop(true)
+	f.Changed.Emit(struct{}{})
+	f.runs.Add(1)
+	safe.Go("video", func() {
+		defer f.runs.Done()
+		ns.run(insecure)
+	})
+	return true
+}
+
+// HWPresentFailed is the screen saying it could not show a frame the hardware decoder made (the GPU is not
+// drawing, or refused it): the video goes on on the cores.
+func (f *Feature) HWPresentFailed(fr *Frame) {
+	if fr == nil || fr.owner == nil {
+		return
+	}
+	fr.owner.hwPresentFailed()
 }
 
 // Refit takes video id on to the next way of taking the screen (Aspect.Next), if it is still the one

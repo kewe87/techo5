@@ -313,8 +313,8 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 	if got, want := 8+c["ADDON_BANDS"]+2+c["ADDON_PARAMS"], 44; got != want {
 		t.Errorf("struct addon_in holds %d floats, this side writes %d", got, want)
 	}
-	if !regexp.MustCompile(`OP_FX_ADDON = 16,`).Match(src) {
-		t.Error("OP_FX_ADDON is not 16 in the helper's source")
+	if !regexp.MustCompile(`OP_FX_ADDON = 20,`).Match(src) {
+		t.Error("OP_FX_ADDON is not 20 in the helper's source")
 	}
 
 	// The add-on API's limits are the helper's, or inside them.
