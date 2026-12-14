@@ -112,6 +112,9 @@ type CheckResult struct {
 	Limit string
 	// Detail is the helper's reason, one short line.
 	Detail string
+	// Node is how the helper came by the GPU: "given" (the render node was handed to it open), "opened" (it opened
+	// one itself) or "none" (what EGL chose with no window system); empty when it did not say.
+	Node string
 }
 
 // What a check says, besides a pass. Each is returned in a *CheckError, which carries what the helper said.
@@ -188,6 +191,13 @@ func SetCheckEnv(env []string) {
 	checkExtra = env
 }
 
+// checkNodeEnv names, in the check process's environment, the descriptor of the render node it is given open
+// (checkNodeFD, the first of exec.Cmd.ExtraFiles). A helper that does not know it opens a node of its own.
+const (
+	checkNodeEnv = "TECHO5_CHECK_NODE_FD"
+	checkNodeFD  = 3
+)
+
 // checkEnv is the check process's whole environment: nothing of the daemon's. Mesa's shader cache is off: the
 // user it runs as can write nowhere, and a shader that is compiled each time is the one that is measured.
 func checkEnv() []string {
@@ -206,6 +216,7 @@ const renderNodes = "/dev/dri/renderD*"
 
 // nodeAccess is who may open a render node: world, when anyone may, else its group (gid), which 0 is not worth.
 type nodeAccess struct {
+	path  string
 	gid   uint32
 	world bool
 }
@@ -218,23 +229,37 @@ var lookupNodes = func() (acc []nodeAccess) {
 		if syscall.Stat(p, &st) != nil {
 			continue
 		}
-		acc = append(acc, nodeAccess{gid: st.Gid, world: st.Mode&0o006 == 0o006})
+		acc = append(acc, nodeAccess{path: p, gid: st.Gid, world: st.Mode&0o006 == 0o006})
 	}
 	return acc
 }
 
-// checkCred is the credential to run the check with: nil when the daemon is not root (it runs as itself, which
-// owns no more than the daemon does and is all a test or a desk has), else a user that owns nothing and the
-// group of the render node, so that it can open it and no more. A variable for the tests.
-var checkCred = func() (*syscall.Credential, error) {
-	return checkCredFor(os.Geteuid(), checkUsers, user.Lookup, lookupNodes())
+// openNode is how the daemon opens a render node to give the check (read and write, as a GPU is opened, and
+// closed on exec: only exec.Cmd.ExtraFiles hands it on). A variable for the tests.
+var openNode = func(path string) (*os.File, error) {
+	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+// checkCred is what to run the check with. The credential is nil when the daemon is not root (it runs as
+// itself, which owns no more than the daemon does and is all a test or a desk has), else a user that owns
+// nothing and has the group of the render node, so that it can open it and no more. When the node is root's
+// alone (the Echo's: root:root 0660, which is not changed) the user has no group, and the daemon opens the node
+// itself and gives the check that one descriptor: node is it, else nil, and the caller closes it. A variable for
+// the tests.
+var checkCred = func() (*syscall.Credential, *os.File, error) {
+	return checkCredFor(os.Geteuid(), checkUsers, user.Lookup, lookupNodes(), openNode)
 }
 
 // checkCredFor is checkCred with what it reads given: the daemon's uid, the users to run as in order of
-// preference, how a user is looked up, and the render nodes' access.
-func checkCredFor(euid int, users []string, lookup func(string) (*user.User, error), nodes []nodeAccess) (*syscall.Credential, error) {
+// preference, how a user is looked up, the render nodes' access, and how a node is opened.
+func checkCredFor(euid int, users []string, lookup func(string) (*user.User, error), nodes []nodeAccess,
+	open func(path string) (*os.File, error)) (*syscall.Credential, *os.File, error) {
 	if euid != 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var cred *syscall.Credential
 	for _, name := range users {
@@ -251,10 +276,11 @@ func checkCredFor(euid int, users []string, lookup func(string) (*user.User, err
 		break
 	}
 	if cred == nil {
-		return nil, fmt.Errorf("%w: no user to run it as in this image (%s)", ErrCheckUnavailable, strings.Join(users, ", "))
+		return nil, nil, fmt.Errorf("%w: no user to run it as in this image (%s)", ErrCheckUnavailable, strings.Join(users, ", "))
 	}
-	// The group of the render node, for the user to open it with. A node that anyone may open needs none; one
-	// that only root may is not for a user that owns nothing, and is said, not opened up.
+	// The group of the render node, for the user to open it with. A node that anyone may open needs none. One
+	// that only root may open is not opened up (its rights are not changed): the daemon opens it and gives that
+	// descriptor, and the user, with no group, has no more of it than the one open file.
 	var group *uint32
 	world := false
 	for i := range nodes {
@@ -268,9 +294,17 @@ func checkCredFor(euid int, users []string, lookup func(string) (*user.User, err
 	case group != nil:
 		cred.Groups = []uint32{*group}
 	case len(nodes) > 0 && !world:
-		return nil, fmt.Errorf("%w: the render node is root's alone, which is no node for a user that owns nothing", ErrCheckUnavailable)
+		var errs []error
+		for _, n := range nodes {
+			f, err := open(n.path)
+			if err == nil {
+				return cred, f, nil
+			}
+			errs = append(errs, err)
+		}
+		return nil, nil, fmt.Errorf("%w: the render node is root's alone and the daemon cannot open it either: %w", ErrCheckUnavailable, errors.Join(errs...))
 	}
-	return cred, nil
+	return cred, nil, nil
 }
 
 // checkMark is a helper binary's size and modification time, when it was last looked into for checkFlag.
@@ -416,9 +450,12 @@ func CheckShader(ctx context.Context, src string, lim CheckLimits) (CheckResult,
 	if !has {
 		return fail(ErrCheckHelperOld, "%s does not know %s", path, checkFlag)
 	}
-	cred, err := checkCred()
+	cred, node, err := checkCred()
 	if err != nil {
 		return CheckResult{}, &CheckError{Err: err, Exit: -1}
+	}
+	if node != nil {
+		defer node.Close()
 	}
 
 	tctx, cancel := context.WithTimeout(ctx, lim.Timeout)
@@ -428,6 +465,12 @@ func CheckShader(ctx context.Context, src string, lim CheckLimits) (CheckResult,
 	cmd := exec.CommandContext(tctx, path, checkFlag)
 	cmd.Dir = "/"
 	cmd.Env = checkEnv()
+	if node != nil {
+		// The node, and nothing else, is what the process has besides its three: os/exec closes the rest, and
+		// the node is the first of ExtraFiles, which is descriptor 3.
+		cmd.ExtraFiles = []*os.File{node}
+		cmd.Env = append(cmd.Env, checkNodeEnv+"="+strconv.Itoa(checkNodeFD))
+	}
 	cmd.Stdin = bytes.NewReader(checkRequest(src, lim))
 	cmd.Stdout, cmd.Stderr = out, stderr
 	// Its own process group, ended whole, and with this process should it go first; no more than the
@@ -549,6 +592,8 @@ func parseCheckLine(line string) (verdict string, r CheckResult, ok bool) {
 			r.Detail = v
 		case "renderer":
 			r.Renderer = v
+		case "node":
+			r.Node = v
 		}
 		if !good {
 			return "", r, false

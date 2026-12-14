@@ -4,6 +4,7 @@ package gpu
 
 import (
 	"io"
+	"os"
 	"os/user"
 	"syscall"
 )
@@ -17,12 +18,37 @@ type NodeAccess = nodeAccess
 
 func NewNodeAccess(gid uint32, world bool) NodeAccess { return nodeAccess{gid: gid, world: world} }
 
-func CheckCredFor(euid int, users []string, lookup func(string) (*user.User, error), nodes []NodeAccess) (*syscall.Credential, error) {
-	return checkCredFor(euid, users, lookup, nodes)
+// NewNodeAt is a render node at path.
+func NewNodeAt(path string, gid uint32, world bool) NodeAccess {
+	return nodeAccess{path: path, gid: gid, world: world}
 }
 
-// CheckCred is the credential the check process would run with.
-func CheckCred() (*syscall.Credential, error) { return checkCred() }
+func CheckCredFor(euid int, users []string, lookup func(string) (*user.User, error), nodes []NodeAccess,
+	open func(string) (*os.File, error)) (*syscall.Credential, *os.File, error) {
+	return checkCredFor(euid, users, lookup, nodes, open)
+}
+
+// CheckCred is the credential the check process would run with, and the node it is given open, if any.
+func CheckCred() (*syscall.Credential, *os.File, error) { return checkCred() }
+
+// SetCheckCred has the check run with cred and be given node (nil for none), as a daemon that is root would
+// give them; the returned function puts back what was.
+func SetCheckCred(cred *syscall.Credential, node *os.File) (restore func()) {
+	was := checkCred
+	checkCred = func() (*syscall.Credential, *os.File, error) {
+		if node == nil {
+			return cred, nil, nil
+		}
+		// A copy of the descriptor: the check closes what it is given.
+		fd, err := syscall.Dup(int(node.Fd()))
+		if err != nil {
+			return nil, nil, err
+		}
+		syscall.CloseOnExec(fd)
+		return cred, os.NewFile(uintptr(fd), node.Name()), nil
+	}
+	return func() { checkCred = was }
+}
 
 func ParseCheckLine(line string) (string, CheckResult, bool) { return parseCheckLine(line) }
 

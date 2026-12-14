@@ -586,6 +586,9 @@ func TestAnimFallbacksLeaveTheStillAndLogOnce(t *testing.T) {
 		{"the check says wait", func(rg *animRig) {
 			rg.g.register = shaderguard.Decision{Reason: shaderguard.Busy}
 		}, "not checked yet", true},
+		{"the check cannot run, and says what is missing", func(rg *animRig) {
+			rg.g.register = shaderguard.Decision{Reason: shaderguard.Unavailable, Detail: "gpu: the shader cannot be checked here: no user to run it as"}
+		}, "no user to run it as", true},
 		{"the guard says no", func(rg *animRig) {
 			rg.g.may = shaderguard.Decision{Reason: shaderguard.Limit}
 		}, "the guard keeps an animation on the still", false},
@@ -615,6 +618,10 @@ func TestAnimFallbacksLeaveTheStillAndLogOnce(t *testing.T) {
 			if rg.logged(c.log) != 1 {
 				t.Errorf("%d log entries with %q, want 1:\n%s", rg.logged(c.log), c.log, rg.log.String())
 			}
+			// "Checked and may run" is said when they all passed, and not before.
+			if want := map[bool]int{true: 0, false: 1}[c.notReady]; rg.logged("animations are checked and may run") != want {
+				t.Errorf("%d lines that the animations are checked, want %d:\n%s", rg.logged("animations are checked and may run"), want, rg.log.String())
+			}
 			// What did get to the screen came before the failure was known: at most the first frame's.
 			if len(rg.dev.renews) > 1 {
 				t.Errorf("%d renewals after the failure", len(rg.dev.renews))
@@ -632,7 +639,7 @@ func TestAnimFallbacksLeaveTheStillAndLogOnce(t *testing.T) {
 	rg.register()
 	rg.now = rg.now.Add(time.Second)
 	rg.run(20 * time.Second)
-	if rg.dev.sets == 0 || len(rg.dev.renews) == 0 || rg.logged("animations:") != 0 {
+	if rg.dev.sets == 0 || len(rg.dev.renews) == 0 || rg.logged("animations:") != 1 || rg.logged("animations are checked and may run") != 1 {
 		t.Errorf("the control run: %d frames, %d renewals, log %q", rg.dev.sets, len(rg.dev.renews), rg.log.String())
 	}
 }

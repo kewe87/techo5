@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -566,6 +567,15 @@ func makeTarget(w, h int) (int, error) {
 // what it was asked to the log (the request's own fields, so a test sees what the other side sent), and
 // answers as Config.Check says.
 func check() {
+	// The descriptors it has, before it opens any: what it was given and nothing else.
+	var open []string
+	for fd := 0; fd < 256; fd++ {
+		var st syscall.Stat_t
+		if syscall.Fstat(fd, &st) == nil {
+			target, _ := os.Readlink("/proc/self/fd/" + strconv.Itoa(fd))
+			open = append(open, strconv.Itoa(fd)+"="+filepath.Base(target))
+		}
+	}
 	in, _ := io.ReadAll(os.Stdin)
 	head, rest, _ := strings.Cut(string(in), "source ")
 	var w, h, a, b, c, n int
@@ -576,8 +586,8 @@ func check() {
 	if f, err := os.OpenFile(os.Getenv(envLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		_, cacheOff := os.LookupEnv("MESA_SHADER_CACHE_DISABLE")
 		cwd, _ := os.Getwd()
-		fmt.Fprintf(f, "%d check side=%dx%d limit=%d,%d,%d source=%d got=%d first=%q cwd=%s cache_disabled=%v\n",
-			os.Getpid(), w, h, a, b, c, n, len(src), first, cwd, cacheOff)
+		fmt.Fprintf(f, "%d check side=%dx%d limit=%d,%d,%d source=%d got=%d first=%q cwd=%s cache_disabled=%v node_env=%q fds=%q\n",
+			os.Getpid(), w, h, a, b, c, n, len(src), first, cwd, cacheOff, os.Getenv("TECHO5_CHECK_NODE_FD"), strings.Join(open, ","))
 		f.Close()
 	}
 	line := func(code int, format string, args ...any) {

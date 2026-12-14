@@ -26,6 +26,7 @@
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <gbm.h>
 #include <linux/fb.h>
@@ -40,6 +41,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <math.h>
 #include <time.h>
 #include <unistd.h>
@@ -3614,7 +3616,14 @@ static int surface_add(struct req *r, int *fd, struct rep *out)
 // key=value fields. typical_us and max_us are the typical (the median of the combinations' times) and the
 // highest of them, each time with the program's own part only (an empty program's time is taken off), idle_us
 // that time taken off, draws how many draws were timed, and last the renderer's name, as GL names it, which the
-// reader compares with the screen's own helper's, whose GPU it is to be. detail is the reason, one short line.
+// reader compares with the screen's own helper's, whose GPU it is to be, and node=, how it came by the GPU:
+// "given" (the render node was given as an open descriptor, CHECK_NODE_ENV), "opened" (it opened one itself) or
+// "none". detail is the reason, one short line.
+//
+// The check runs as a user that may open no render node of its own when the node is root's alone (the Echo's
+// is): echod, which is root, opens it and gives that one descriptor (at 3, the number in TECHO5_CHECK_NODE_FD).
+// It is the only one besides 0, 1 and 2: the process closes every other it was started with, first thing. It is
+// taken only if it is a render node.
 //
 //	exit 0   ok        the source is within the rules, builds, and its draws are fast enough
 //	exit 2   failed    the request is not one (detail says what): nothing was checked
@@ -3658,8 +3667,13 @@ static void check_plain(char *s)
 			*s = ' ';
 }
 
-// check_end says the one line and ends the process, the renderer's name last. extra is the fields after the
-// verdict, already tab-separated, and holds nothing a reader could take for a field (check_reason).
+// check_node_name says how the context's device was come by, for the line it says (node=): the descriptor
+// echod gave ("given"), a render node it opened itself ("opened"), or "none" (what EGL chose with no window system,
+// or nothing yet).
+static const char *check_node_name = "none";
+
+// check_end says the one line and ends the process, the renderer's name and node= last. extra is the fields
+// after the verdict, already tab-separated, and holds nothing a reader could take for a field (check_reason).
 static void __attribute__((noreturn)) check_end(int code, const char *verdict, const char *fmt, ...)
 {
 	char extra[400], gpu[64];
@@ -3669,7 +3683,7 @@ static void __attribute__((noreturn)) check_end(int code, const char *verdict, c
 	va_end(ap);
 	snprintf(gpu, sizeof(gpu), "%s", g.gpu);
 	check_plain(gpu);
-	printf("%s%s%s\trenderer=%s\n", verdict, *extra ? "\t" : "", extra, gpu);
+	printf("%s%s%s\trenderer=%s\tnode=%s\n", verdict, *extra ? "\t" : "", extra, gpu, check_node_name);
 	fflush(stdout);
 	_exit(code); // not exit: nothing of GL's teardown is waited for
 }
@@ -3721,28 +3735,104 @@ static char *check_read(uint32_t *w, uint32_t *h, uint32_t lim[3], size_t *n)
 	return buf + body; // NUL after it: buf[got] is 0
 }
 
+// CHECK_NODE_ENV names the descriptor of a render node that echod opened and gave this process (the daemon is
+// root and may open the node, which this process, run as a user that owns nothing, may not). It is the only
+// descriptor besides 0, 1 and 2 that the process has.
+#define CHECK_NODE_ENV "TECHO5_CHECK_NODE_FD"
+
+// check_node_env is the number the environment gives for the node (CHECK_NODE_ENV), or -1 when it is none or not
+// a plausible descriptor; whether it is a render node is check_node_given's to say.
+static int check_node_env(void)
+{
+	const char *s = getenv(CHECK_NODE_ENV);
+	char *end;
+	long v = s && *s ? strtol(s, &end, 10) : -1;
+	return v >= 3 && v <= 1023 && !*end ? (int)v : -1;
+}
+
+// check_close_others closes every descriptor but 0, 1, 2 and keep (-1: none): what a process this one is started
+// by holds without close-on-exec (a daemon's socket, a lock) is no business of a process that is to own nothing.
+// Done before it reads or opens anything.
+static void check_close_others(int keep)
+{
+	int fds[1024], n = 0;
+	DIR *d = opendir("/proc/self/fd");
+	if (d) {
+		int self = dirfd(d);
+		for (struct dirent *e; (e = readdir(d)) && n < 1024;) {
+			char *end;
+			long v = strtol(e->d_name, &end, 10);
+			if (*e->d_name && !*end && v > 2 && v != keep && v != self)
+				fds[n++] = (int)v;
+		}
+		closedir(d);
+		for (int i = 0; i < n; i++)
+			close(fds[i]);
+		return;
+	}
+	for (int fd = 3; fd < 4096; fd++)
+		if (fd != keep)
+			close(fd);
+}
+
+// check_node_given is the descriptor echod gave: -1 when it gave none, else the descriptor, which is a render
+// node (not a card, which would be the panel's). -2 when it said one and it is not that: a check on whatever the
+// number is would be on something it was not given for.
+static int check_node_given(void)
+{
+	const char *s = getenv(CHECK_NODE_ENV);
+	if (!s || !*s)
+		return -1;
+	int v = check_node_env();
+	struct stat st;
+	if (v < 0 || fstat(v, &st) || !S_ISCHR(st.st_mode) || drmGetNodeTypeFromFd(v) != DRM_NODE_RENDER)
+		return -2;
+	return v;
+}
+
+// check_display_on makes the EGL display on a render node's descriptor (a GBM device made of it), and keeps it
+// when it comes up. The descriptor stays the caller's: it is not closed here.
+static int check_display_on(PFNEGLGETPLATFORMDISPLAYEXTPROC get, int fd)
+{
+	struct gbm_device *gbm = gbm_create_device(fd);
+	EGLDisplay d = gbm ? get(EGL_PLATFORM_GBM_KHR, gbm, NULL) : EGL_NO_DISPLAY;
+	if (d != EGL_NO_DISPLAY && eglInitialize(d, NULL, NULL)) {
+		g.dpy = d, g.gbm = gbm;
+		return 1;
+	}
+	if (gbm)
+		gbm_device_destroy(gbm);
+	return 0;
+}
+
 // check_gl makes a GL ES 2 context to draw in with no window: on a render node of the GPU's when there is one
-// (it cannot hold the panel), else on what EGL itself chooses with no window system.
+// (it cannot hold the panel), else on what EGL itself chooses with no window system. The node is the one echod
+// gave as a descriptor when it did; else the first it can open itself, which is for a daemon that is no root, or
+// a node that its user may open.
 static int check_gl(void)
 {
 	PFNEGLGETPLATFORMDISPLAYEXTPROC get = (void *)eglGetProcAddress("eglGetPlatformDisplayEXT");
 	if (!get)
 		return -ENODEV;
-	for (int i = 128; i < 136 && g.dpy == EGL_NO_DISPLAY; i++) {
-		char path[32];
-		snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
-		int fd = open(path, O_RDWR | O_CLOEXEC);
-		if (fd < 0)
-			continue;
-		struct gbm_device *gbm = gbm_create_device(fd);
-		EGLDisplay d = gbm ? get(EGL_PLATFORM_GBM_KHR, gbm, NULL) : EGL_NO_DISPLAY;
-		if (d != EGL_NO_DISPLAY && eglInitialize(d, NULL, NULL)) {
-			g.dpy = d, g.gbm = gbm;
-			break;
+	int given = check_node_given();
+	if (given == -2)
+		return -ENODEV;
+	if (given >= 0) {
+		if (check_display_on(get, given))
+			check_node_name = "given";
+	} else {
+		for (int i = 128; i < 136 && g.dpy == EGL_NO_DISPLAY; i++) {
+			char path[32];
+			snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+			int fd = open(path, O_RDWR | O_CLOEXEC);
+			if (fd < 0)
+				continue;
+			if (check_display_on(get, fd)) {
+				check_node_name = "opened";
+				break;
+			}
+			close(fd);
 		}
-		if (gbm)
-			gbm_device_destroy(gbm);
-		close(fd);
 	}
 	if (g.dpy == EGL_NO_DISPLAY) {
 		EGLDisplay d = get(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
@@ -3787,6 +3877,7 @@ static double check_draw(GLuint prog, int slowable)
 
 static int check_shader(void)
 {
+	check_close_others(check_node_env());
 	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
 	setrlimit(RLIMIT_CORE, &(struct rlimit){ 0, 0 });
 	/* If memory runs short while a shader is compiled, this process is the one the kernel takes: it

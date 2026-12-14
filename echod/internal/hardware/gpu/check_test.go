@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,6 +57,87 @@ func TestCheckShaderPassesWhatTheHelperPasses(t *testing.T) {
 	// Not the screen's helper: no hello, no display.
 	if n := len(log.Ops("hello")); n != 0 {
 		t.Errorf("%d hello: the screen's helper was started for a check", n)
+	}
+}
+
+// inheritedFDs are the descriptors this process itself holds without close-on-exec (3 and up): what any child of it
+// has, whatever os/exec does (a test run under flock has the lock's). The helper closes them itself, first thing
+// (check_close_others in techo5-gpu.c, which test_check holds to it); here it is what the daemon adds that is looked at.
+func inheritedFDs() map[int]bool {
+	out := map[int]bool{}
+	for fd := 3; fd < 256; fd++ {
+		if flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0); errno == 0 && flags&syscall.FD_CLOEXEC == 0 {
+			out[fd] = true
+		}
+	}
+	return out
+}
+
+// The node the daemon opens for the check is the one descriptor it adds to the check's own three, at 3 as the
+// environment says; with none given, it adds none and sets no variable.
+func TestCheckShaderIsGivenTheNodeAndNothingElse(t *testing.T) {
+	devnull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devnull.Close()
+	for _, c := range []struct {
+		name string
+		node *os.File
+		env  string
+	}{
+		{"a node given", devnull, "3"},
+		{"none given", nil, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			log := gputest.Use(t, gputest.Config{})
+			defer gpu.SetCheckCred(nil, c.node)()
+			inherited := inheritedFDs()
+			if _, err := gpu.CheckShader(context.Background(), addonShade, gpu.CheckLimits{}); err != nil {
+				t.Fatal(err)
+			}
+			lines := log.Ops("check")
+			if len(lines) != 1 {
+				t.Fatalf("log %q", log.Lines())
+			}
+			m := regexp.MustCompile(`node_env="([^"]*)" fds="([^"]*)"`).FindStringSubmatch(lines[0])
+			if m == nil {
+				t.Fatalf("%q does not say its descriptors", lines[0])
+			}
+			have := map[int]string{}
+			for _, f := range strings.Split(m[2], ",") {
+				k, v, _ := strings.Cut(f, "=")
+				n, _ := strconv.Atoi(k)
+				have[n] = v
+			}
+			want := map[int]bool{0: true, 1: true, 2: true}
+			for fd := range inherited {
+				want[fd] = true
+			}
+			if c.node != nil {
+				want[3] = true
+				if have[3] != "null" {
+					t.Errorf("descriptor 3 is %q, want the node (null here)", have[3])
+				}
+			}
+			for fd := range have {
+				// The Go runtime of the stand-in (it is a Go program) has its poller and its cgroup file open.
+				if strings.HasPrefix(have[fd], "anon_inode:") || have[fd] == "cpu.max" {
+					continue
+				}
+				if !want[fd] {
+					t.Errorf("the check has descriptor %d=%s, which the daemon did not give it (%v inherited)", fd, have[fd], inherited)
+				}
+			}
+			for fd := range want {
+				if _, ok := have[fd]; !ok {
+					t.Errorf("the check has no descriptor %d", fd)
+				}
+			}
+			if m[1] != c.env {
+				t.Errorf("the check has the variable %q, want %q", m[1], c.env)
+			}
+		})
 	}
 }
 
@@ -324,52 +406,86 @@ func TestCheckCredentialIsAUserThatOwnsNothing(t *testing.T) {
 		return nil, user.UnknownUserError(name)
 	}
 	node := gpu.NewNodeAccess
+	at := func(path string, gid uint32, world bool) gpu.NodeAccess { return gpu.NewNodeAt(path, gid, world) }
 	for _, c := range []struct {
 		name    string
 		euid    int
 		users   []string
 		nodes   []gpu.NodeAccess
+		deny    []string // the nodes the daemon cannot open either
 		wantUID uint32
 		groups  []uint32
 		err     bool
-		none    bool // no credential: runs as itself
+		none    bool   // no credential: runs as itself
+		given   string // the node the daemon opens and gives, when it does
 	}{
 		{name: "not root: as itself", euid: 1000, users: []string{"nobody"}, none: true},
 		{name: "the first user there is", euid: 0, users: []string{"techo5-gpucheck", "techo5-video", "nobody"}, nodes: []gpu.NodeAccess{node(44, false)}, wantUID: 401, groups: []uint32{44}},
 		{name: "an older image has nobody", euid: 0, users: []string{"techo5-video2", "nobody"}, nodes: []gpu.NodeAccess{node(44, false)}, wantUID: 65534, groups: []uint32{44}},
-		{name: "a node anyone may open needs no group", euid: 0, users: []string{"nobody"}, nodes: []gpu.NodeAccess{node(0, true)}, wantUID: 65534},
+		{name: "a node anyone may open needs no group and no descriptor", euid: 0, users: []string{"nobody"}, nodes: []gpu.NodeAccess{node(0, true)}, wantUID: 65534},
 		{name: "no node at all: nothing to give", euid: 0, users: []string{"nobody"}, wantUID: 65534},
-		{name: "a node that is root's alone is not opened up", euid: 0, users: []string{"nobody"}, nodes: []gpu.NodeAccess{node(0, false)}, err: true},
+		{name: "a node that is root's alone is opened by the daemon and given", euid: 0, users: []string{"nobody"},
+			nodes: []gpu.NodeAccess{at("/dev/dri/renderD128", 0, false)}, wantUID: 65534, given: "/dev/dri/renderD128"},
+		{name: "the first node the daemon can open", euid: 0, users: []string{"nobody"},
+			nodes: []gpu.NodeAccess{at("/dev/dri/renderD128", 0, false), at("/dev/dri/renderD129", 0, false)}, deny: []string{"/dev/dri/renderD128"},
+			wantUID: 65534, given: "/dev/dri/renderD129"},
+		{name: "a node of a group is still the group's way, no descriptor", euid: 0, users: []string{"nobody"},
+			nodes: []gpu.NodeAccess{at("/dev/dri/renderD128", 0, false), at("/dev/dri/renderD129", 44, false)}, wantUID: 65534, groups: []uint32{44}},
+		{name: "a node that not even the daemon can open", euid: 0, users: []string{"nobody"},
+			nodes: []gpu.NodeAccess{at("/dev/dri/renderD128", 0, false)}, deny: []string{"/dev/dri/renderD128"}, err: true},
 		{name: "never root", euid: 0, users: []string{"rooty"}, err: true},
 		{name: "never gid 0", euid: 0, users: []string{"nogroup"}, err: true},
 		{name: "not numbers", euid: 0, users: []string{"nonnumeric"}, err: true},
 		{name: "no user", euid: 0, users: []string{"nobody2"}, err: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			cred, err := gpu.CheckCredFor(c.euid, c.users, lookup, c.nodes)
+			opened := ""
+			open := func(path string) (*os.File, error) {
+				if slices.Contains(c.deny, path) {
+					return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EACCES}
+				}
+				opened = path
+				return os.Open(os.DevNull)
+			}
+			cred, f, err := gpu.CheckCredFor(c.euid, c.users, lookup, c.nodes, open)
+			if f != nil {
+				defer f.Close()
+			}
 			switch {
 			case c.err:
-				if !errors.Is(err, gpu.ErrCheckUnavailable) || cred != nil {
-					t.Fatalf("%+v %v, want ErrCheckUnavailable", cred, err)
+				if !errors.Is(err, gpu.ErrCheckUnavailable) || cred != nil || f != nil {
+					t.Fatalf("%+v %v %v, want ErrCheckUnavailable", cred, f, err)
+				}
+				if len(c.deny) > 0 && !strings.Contains(err.Error(), "permission denied") {
+					t.Errorf("%q does not say why the daemon could not open it", err)
 				}
 			case err != nil:
 				t.Fatal(err)
 			case c.none:
-				if cred != nil {
-					t.Fatalf("%+v, want none", cred)
+				if cred != nil || f != nil {
+					t.Fatalf("%+v %v, want none", cred, f)
 				}
 			default:
 				if cred == nil || cred.Uid != c.wantUID || cred.Gid != c.wantUID || fmt.Sprint(cred.Groups) != fmt.Sprint(c.groups) {
 					t.Fatalf("%+v, want %d with groups %v", cred, c.wantUID, c.groups)
 				}
 			}
+			if c.given != "" && (f == nil || opened != c.given) {
+				t.Errorf("the node given is %v (opened %q), want %s", f, opened, c.given)
+			}
+			if c.given == "" && f != nil {
+				t.Errorf("a descriptor was given: %v", f)
+			}
 		})
 	}
 }
 
 func TestParseCheckLine(t *testing.T) {
-	good := "ok\ttypical_us=12\tmax_us=34\tidle_us=5\tdraws=285\trenderer=llvmpipe (LLVM 22.1.3, 256 bits)"
+	good := "ok\ttypical_us=12\tmax_us=34\tidle_us=5\tdraws=285\trenderer=llvmpipe (LLVM 22.1.3, 256 bits)\tnode=given"
 	v, r, ok := gpu.ParseCheckLine(good)
+	if r.Node != "given" {
+		t.Errorf("the node is %q", r.Node)
+	}
 	if !ok || v != "ok" || r.Typical != 12*time.Microsecond || r.Max != 34*time.Microsecond || r.Idle != 5*time.Microsecond || r.Draws != 285 || r.Renderer != "llvmpipe (LLVM 22.1.3, 256 bits)" {
 		t.Errorf("%q: %q %+v %v", good, v, r, ok)
 	}
@@ -536,18 +652,25 @@ func TestCheckShaderWithTheRealHelper(t *testing.T) {
 	}
 	t.Logf("%d sources taken, %d refused", oks, bads)
 	// Run as root (a root in which this is run), the check is not: it runs as a user that owns nothing.
-	cred, err := gpu.CheckCred()
+	cred, node, err := gpu.CheckCred()
 	if err != nil {
 		t.Fatalf("the check's credential: %v", err)
 	}
-	t.Logf("this process is uid %d; the check runs as %+v", os.Geteuid(), cred)
+	t.Logf("this process is uid %d; the check runs as %+v, given the node %v", os.Geteuid(), cred, node)
 	if os.Geteuid() == 0 && (cred == nil || cred.Uid == 0 || cred.Gid == 0) {
 		t.Errorf("run by root, the check is run as %+v", cred)
 	}
 	if res, err := gpu.CheckShader(context.Background(), addonShade, lim); err != nil || res.Renderer == "" {
 		t.Errorf("%+v %v", res, err)
 	} else {
-		t.Logf("renderer %q, typical %v, max %v, idle %v, %d draws", res.Renderer, res.Typical, res.Max, res.Idle, res.Draws)
+		t.Logf("renderer %q, typical %v, max %v, idle %v, %d draws, the node %q", res.Renderer, res.Typical, res.Max, res.Idle, res.Draws, res.Node)
+		// A node the daemon opened and gave is the one it drew on, as a user that could not have opened it.
+		if node != nil && res.Node != "given" {
+			t.Errorf("the check was given a node and says its node is %q", res.Node)
+		}
+	}
+	if node != nil {
+		node.Close()
 	}
 	// A compiler's refusal, a program too slow for a limit that is absurdly small, and a source that is not one.
 	_, err = gpu.CheckShader(context.Background(), "vec4 shade(vec2 p) { return vec3(1.0); }\n", lim)
