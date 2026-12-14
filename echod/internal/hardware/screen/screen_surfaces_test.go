@@ -76,6 +76,45 @@ func TestSurfacesFirstFrameCarriesTheCanvasAndRenewalsOnlyTheRequest(t *testing.
 	}
 }
 
+// A decoder's frame between two frames with surfaces: it carries none, ends the renewals as any other frame
+// does, and surfaces given for the next frame are not kept for the one after it.
+func TestSurfacesEndedByADecodersFrame(t *testing.T) {
+	d, log := gpuDevice(t, gputest.Config{Panel: "4x8", Surfaces: true})
+	look := []*gpu.AddonLook{surfaceLook(gpu.AddonSlot0, image.Rect(0, 0, 2, 2))}
+	video := func() {
+		t.Helper()
+		b := d.canvas.Bounds()
+		f := gpu.MM21{BufW: 8, BufH: 4, Crop: image.Rect(0, 0, 8, 4), Dst: b, Linear: true}
+		if err := d.PresentMM21(make([]byte, 8*4*3/2), f, image.Rectangle{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.SetSurfaces(look)
+	if err := d.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if r := d.RenewSurfaces(look); r.Err != nil {
+		t.Fatalf("a renewal after the frame with surfaces: %v", r.Err)
+	}
+	n := opsOf(log, "fxpresent")
+	video()
+	if opsOf(log, "nv12") != 1 {
+		t.Fatalf("the decoder's frame was not shown: %v", log.Lines())
+	}
+	if r := d.RenewSurfaces(look); !errors.Is(r.Err, ErrNoRenewal) || opsOf(log, "fxpresent") != n {
+		t.Errorf("a renewal over a decoder's frame: %v, %d requests", r.Err, opsOf(log, "fxpresent")-n)
+	}
+	// Given for the next frame and a decoder's comes first: the frame after it is a plain one.
+	d.SetSurfaces(look)
+	video()
+	if err := d.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if got := opsOf(log, "fxpresent"); got != n {
+		t.Errorf("surfaces given before a decoder's frame were drawn over the frame after it: %d requests, was %d", got, n)
+	}
+}
+
 // A helper from before surfaces, a refusal of the set: the frame is shown without them, the GPU stays, and the
 // report says why.
 func TestSurfacesFailedLeaveTheFrameAndTheGPU(t *testing.T) {

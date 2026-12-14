@@ -13,6 +13,9 @@
 //   - a frame after one with surfaces has none of them; surfaces given and not drawn are dropped by what drops them;
 //   - a surface that moves is drawn again by the helper (its numbers' time going on), for as long as it was asked
 //     and no longer, over a ring as over the canvas alone;
+//   - a decoder's frame (OP_PRESENT_MM21, OP_PRESENT_NV12) between the frames of a ring or of surfaces that move: it is
+//     shown whole, with none of them over it, and nothing is drawn again over it by itself; the ring and the
+//     surfaces after it are the frames they were before it;
 //   - what is refused, and how: four surfaces, a slot twice, an overlap (and rectangles that only touch are not
 //     one), too many pixels (and exactly the most is not), an unknown program, a program that is not an add-on's,
 //     a rectangle outside the canvas or too wide, numbers that are not numbers, a program let go; each leaves the
@@ -41,7 +44,8 @@
 #include <unistd.h>
 
 enum {
-	OP_HELLO = 1, OP_DISPLAY_OPEN = 2, OP_PRESENT = 3, OP_FX_PROGRAM = 11, OP_FX_PRESENT = 13, OP_FX_SURFACE = 21,
+	OP_HELLO = 1, OP_DISPLAY_OPEN = 2, OP_PRESENT = 3, OP_FX_PROGRAM = 11, OP_FX_PRESENT = 13, OP_PRESENT_MM21 = 16,
+	OP_PRESENT_NV12 = 18, OP_FX_SURFACE = 21,
 };
 
 struct req {
@@ -567,6 +571,79 @@ static void moving(int withring)
 	numbers(0, 0);
 }
 
+// video presents a frame of one gray (limited range: 130 of 255) as the decoder gives it, whole over the canvas: op is
+// OP_PRESENT_MM21 (16 x 32 tiles, a buffer of 64 x 64) or OP_PRESENT_NV12 (linear, 64 x 48).
+static int video(uint32_t op, struct rep *rep)
+{
+	unsigned bw = 64, bh = op == OP_PRESENT_MM21 ? 64 : 48;
+	size_t n = (size_t)bw * bh * 3 / 2;
+	uint8_t *gray = malloc(n);
+	memset(gray, 128, n);
+	int fd = memfd("video", gray, n);
+	free(gray);
+	uint32_t a[7] = { bw | bh << 16, 0, bw | bh << 16, 0, CW | CH << 16, 0, 0 };
+	int st = status(op, a, &fd, 1, rep);
+	close(fd);
+	return st;
+}
+
+// video_between: a decoder's frame arrives while a ring or a surface draws itself. It is the helper's request like
+// the others, so it ends what goes on by itself, carries no surface, leaves nothing of its own in the state the ring's
+// and the surfaces' frames are drawn in (the same frames after it, byte for byte), and the surfaces still come out right.
+static void video_between(void)
+{
+	struct rep rep;
+	fprintf(stderr, "  a decoder's frame between the frames of a ring and of surfaces\n");
+	check(load(SLOT0, 3, RED, NULL) == 0, "red again");
+	check(ring(0, 0, 0, &rep) == 0, "ring: %d", rep.status);
+	uint8_t *base_ring = snap();
+	check(plain(&rep) == 0, "plain: %d", rep.status);
+	uint8_t *base_plain = snap();
+	const size_t size = (size_t)PW * PH * 4;
+	const struct rect r = { 20, 20, 80, 80 };
+	static const uint32_t ops[2] = { OP_PRESENT_MM21, OP_PRESENT_NV12 };
+	for (int v = 0; v < 2; v++)
+		for (int withring = 1; withring >= 0; withring--) {
+			char name[48];
+			snprintf(name, sizeof(name), "op %u over a %s", ops[v], withring ? "ring" : "moving surface");
+			check(load(SLOT0, 3, GROW, NULL) == 0, "%s: the program that grows", name);
+			numbers(0, 0);
+			check(add(0, SLOT0, r, 33, 300, &rep) == 0, "%s: a moving surface: %d", name, rep.status);
+			check((withring ? ring(16, 2000, 0, &rep) : plain(&rep)) == 0, "%s: the frame with it: %d", name, rep.status);
+			sleep_ms(80);
+			uint8_t *a = snap();
+			sleep_ms(60);
+			uint8_t *b = snap();
+			check(memcmp(a, b, size) != 0, "%s: the surface moves before the decoder's frame (the test sees it)", name);
+			free(a), free(b);
+			check(video(ops[v], &rep) == 0, "%s: the decoder's frame: %d", name, rep.status);
+			uint8_t *s0 = snap();
+			int in[3], outside[3];
+			px(s0, 50, 50, in), px(s0, 200, 200, outside);
+			check(near3(in, 130, 130, 130, 3) && near3(outside, 130, 130, 130, 3),
+			      "%s: the frame is gray all over, the surface's rectangle too: %d,%d,%d and %d,%d,%d", name, in[0], in[1], in[2], outside[0],
+			      outside[1], outside[2]);
+			sleep_ms(200);
+			uint8_t *s1 = snap();
+			check(!memcmp(s0, s1, size), "%s: nothing is drawn over it by itself after it", name);
+			free(s0), free(s1);
+			// What follows is what it was before: the same ring, the same canvas, byte for byte.
+			check(load(SLOT0, 3, RED, NULL) == 0, "red again");
+			uint8_t *p;
+			check(ring(0, 0, 0, &rep) == 0, "%s: a ring after it: %d", name, rep.status);
+			p = snap();
+			check(!differs(p, base_ring, NULL, 0), "%s: the ring after it is the ring before it", name);
+			free(p);
+			check(plain(&rep) == 0, "%s: a canvas after it: %d", name, rep.status);
+			p = snap();
+			check(!differs(p, base_plain, NULL, 0), "%s: the canvas after it is the canvas before it", name);
+			free(p);
+		}
+	free(base_ring), free(base_plain);
+	frame_proof(1, 2);
+	frame_proof(0, 3);
+}
+
 static void main_session(const char *helper, unsigned cw, unsigned ch, int rot)
 {
 	fprintf(stderr, "== a %ux%u canvas%s\n", cw, ch, rot ? ", turned onto a portrait panel" : "");
@@ -594,6 +671,7 @@ static void main_session(const char *helper, unsigned cw, unsigned ch, int rot)
 	fprintf(stderr, "  surfaces that move\n");
 	moving(1);
 	moving(0);
+	video_between();
 	if (cw >= 1240)
 		refusals();
 	else {

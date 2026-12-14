@@ -336,6 +336,8 @@ func (d *Device) presentMM21GPU(frame []byte, f gpu.MM21, over image.Rectangle) 
 	if d.gpu == nil {
 		return ErrNoGPU
 	}
+	// A decoder's frame is not a frame with surfaces: none waits for it, and none is renewed over it.
+	d.gpuPath.surf.live, d.gpuPath.surf.next = false, nil
 	err := lit.present(false, func(bool) (int, error) {
 		d.gpuPath.ahead = false
 		return -1, d.gpu.PresentMM21(frame, f, over)
