@@ -1,0 +1,474 @@
+//go:build !dot && !spot
+
+package display
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"golang.org/x/image/font"
+)
+
+// The frame the pages of the layout "command" are drawn in (jarvis-visus-design.md, "Aufbau einer Visu"):
+// every area at one place (visuFrame), the colors the skin in force and the night give (visuInks), and
+// the drawing the pages share: the board's corners, the scale, the key with its two slanted corners, the
+// row with its name and value, a text cut to fit. The blocks the column is made of are in visu_blocks.go,
+// where the use of all of it is shown.
+//
+// All sizes are in the package's units (drawnFor wide) and scaled with the panel; the text size (100% to
+// 150%) makes the head and the foot taller, and the blocks of the column, which measure their own text,
+// taller too: a column that is too short for them leaves the least important out.
+
+// visuCol is how wide the column is: the forecast, the rain map and the calendar's Day and Agenda have the
+// wide one, the Month and the Week the narrow one, for a broader board.
+type visuCol int
+
+const (
+	visuWide visuCol = iota
+	visuNarrow
+)
+
+// visuAreas are the areas of a page, in pixels, none over another. Inner is the board less its corners.
+type visuAreas struct {
+	Head   image.Rectangle // the title on the left, the clock or the calendar's keys on the right
+	Column image.Rectangle // what holds now, from the top to above the ring's field
+	Scale  image.Rectangle // the rule right of the column; its line at the right edge
+	Board  image.Rectangle // the panel on the right, with the corners
+	Inner  image.Rectangle // where the board's content is
+	Foot   image.Rectangle // under the board: the key, the source, the frames; empty with none
+	Ring   image.Rectangle // the small ring's field: nothing is drawn in it and no finger is the page's there
+}
+
+// visuFrame is the areas of a panel w by h, with a column of the width col, a foot under the board or none
+// (the calendar takes the whole height), and the text size in percent (0 is 100). The column ends above
+// the ring's field, and the board and the foot begin right of it.
+func visuFrame(w, h int, col visuCol, foot bool, textPct int) visuAreas {
+	p := &paint{sNum: w, sDen: drawnFor}
+	s := p.s
+	k := min(max(textPct, 100), 200)
+	m := s(40)
+	ring := ringFieldFor(w, h)
+	bottom := h - s(20)
+
+	head := image.Rect(m, s(22), w-m, s(22)+s(64)*(100+k)/200)
+	top := max(s(92), head.Max.Y+s(6))
+
+	edge, gap := s(232), s(27)
+	if col == visuNarrow {
+		edge, gap = s(140), s(14)
+	}
+	scale := image.Rect(edge-s(11), top, edge+s(2), bottom)
+	column := image.Rect(m, top, scale.Min.X-s(6), min(s(470), ring.Min.Y-s(12)))
+
+	board := image.Rect(edge+gap, top, w-m, bottom)
+	var footer image.Rectangle
+	if foot {
+		footer = image.Rect(board.Min.X, bottom-s(84)*(100+k)/200, board.Max.X, bottom)
+		board.Max.Y = footer.Min.Y - s(8)
+	}
+	return visuAreas{Head: head, Column: column, Scale: scale, Board: board, Inner: board.Inset(s(15)), Foot: footer, Ring: ring}
+}
+
+// visuFootKey is the key at the right end of the wide frame's foot, a key 150 units wide and as tall as the
+// text size lets it be, in the foot's middle: Radar and Forecast, as Entwurf C has them.
+func visuFootKey(w, h, textPct int) image.Rectangle {
+	a := visuFrame(w, h, visuWide, true, textPct)
+	p := &paint{sNum: w, sDen: drawnFor}
+	k := min(max(textPct, 100), 200)
+	kh := min(p.s(42)*(100+k)/200, a.Foot.Dy())
+	y := a.Foot.Min.Y + (a.Foot.Dy()-kh)/2
+	return image.Rect(a.Foot.Max.X-p.s(150), y, a.Foot.Max.X, y+kh)
+}
+
+// visuInk is the colors a page draws in: the skin in force's five (the ground, the accent, the text, the dim
+// and the rules) and what is made of them, so a skin's page is in the skin's colors and nothing else's. At
+// night each is taken to the night's own tone.
+type visuInk struct {
+	Ground color.RGBA // the page's ground
+	Faint  color.RGBA // the rules: the lines between rows
+	Line   color.RGBA // the scale, the ticks: the rules a third of the way to the accent
+	Accent color.RGBA // the corners, the title, the keys' edges
+	Hot    color.RGBA // the words that matter: the text color
+	Dim    color.RGBA // the words that wait
+	Warm   color.RGBA // what is on: the pack's "on" color, the accent where it has none
+	Panel  color.RGBA // the board's fill, a little lit
+	Key    color.RGBA // a key's fill
+}
+
+// visuInks is the colors for the skin and the theme in force (theme.go), at night or by day.
+func visuInks(night bool) visuInk {
+	warm := amber
+	if p := skinPack(); p != nil && p.Colors.OnSet {
+		warm = rgb(p.Colors.On)
+	}
+	in := visuInk{
+		Ground: walnut, Faint: ember, Line: lerp(ember, amber, 0.3), Accent: amber, Hot: cream, Dim: dim, Warm: warm,
+		Panel: lerp(walnut, amber, 0.05), Key: lerp(walnut, amber, 0.1),
+	}
+	if night {
+		for _, c := range []*color.RGBA{&in.Ground, &in.Faint, &in.Line, &in.Accent, &in.Hot, &in.Dim, &in.Warm, &in.Panel, &in.Key} {
+			*c = nightTone(*c)
+		}
+	}
+	return in
+}
+
+// visuRole is which of the colors a word is in.
+type visuRole int
+
+const (
+	inkHot visuRole = iota
+	inkDim
+	inkAccent
+	inkWarm
+	inkLine
+)
+
+func (in visuInk) of(role visuRole) color.RGBA {
+	switch role {
+	case inkDim:
+		return in.Dim
+	case inkAccent:
+		return in.Accent
+	case inkWarm:
+		return in.Warm
+	case inkLine:
+		return in.Line
+	}
+	return in.Hot
+}
+
+// visuPage is a page in the making: its areas, its colors, and the places for animations its blocks have
+// named (visuSlot). Made by newVisuPage, ended by Done.
+type visuPage struct {
+	r     *renderer
+	F     visuAreas
+	In    visuInk
+	slots []visuSlot
+}
+
+// newVisuPage is the page for the frame in hand: the areas for the column's width, with the foot or without,
+// at the text size of the renderer, and the colors by day or by night.
+func newVisuPage(r *renderer, col visuCol, foot, night bool) *visuPage {
+	return &visuPage{r: r, F: visuFrame(r.w, r.h, col, foot, r.textSize), In: visuInks(night)}
+}
+
+// Head writes the page's title in the head's left, in the accent, cut where the right half of the head
+// begins: the clock and the keys are the page's own.
+func (pg *visuPage) Head(title string) {
+	r, h := pg.r, pg.F.Head
+	r.text(r.small, r.visuFit(r.small, title, h.Dx()/2), h.Min.X, h.Min.Y+(h.Dy()+capHeight(r.small))/2, pg.In.Accent)
+}
+
+// Frame draws the scale and the board's panel with its corners.
+func (pg *visuPage) Frame() {
+	pg.r.visuScale(pg.F.Scale, pg.In)
+	pg.r.visuPanel(pg.F.Board, pg.In)
+}
+
+// visuFit is s cut to fit width with an ellipsis, as much of it as does.
+func (r *renderer) visuFit(f font.Face, s string, width int) string {
+	return clipText(r, f, s, max(width, 0))
+}
+
+// visuSteps are the sizes, in percent of a face's own, that a text takes one after the other before it is
+// cut: smaller first, cut only past the last.
+var visuSteps = []int{100, 92, 85, 78, 70}
+
+// visuFaceKey is a smaller face kept: the fonts it is in, whether bold, its size in units, and its percent.
+type visuFaceKey struct {
+	k     fontKey
+	bold  bool
+	units int
+	pct   int
+}
+
+// sameFace is whether a and b are the one face; faces that cannot be compared are not.
+func sameFace(a, b font.Face) (same bool) {
+	defer func() {
+		if recover() != nil {
+			same = false
+		}
+	}()
+	return a == b
+}
+
+// visuSpecOf is how the renderer made f: bold or not, its size in units (the Show 5's pixels), and whether
+// it is one of the large faces that stop growing at 125%. Not for a face the renderer did not make from its
+// own list: ok is false.
+func (r *renderer) visuSpecOf(f font.Face) (bold bool, units int, capped, ok bool) {
+	fc := r.faces()
+	for _, c := range []struct {
+		f     font.Face
+		bold  bool
+		units int
+		cap   bool
+	}{
+		{r.big, true, 100, true}, {r.title, true, 48, true}, {r.body, false, 42, false}, {r.small, false, 34, false},
+		{r.tiny, false, 26, false}, {r.micro, false, 18, false},
+		{fc.header, true, 36, false}, {fc.label, false, 29, false}, {fc.labelBold, true, 29, false}, {fc.sub, false, 21, false},
+		{fc.value, false, 25, false}, {fc.nav, false, 24, false}, {fc.navBold, true, 24, false}, {fc.button, true, 23, false},
+	} {
+		if c.f != nil && sameFace(c.f, f) {
+			return c.bold, c.units, c.cap, true
+		}
+	}
+	return false, 0, false, false
+}
+
+// visuScaled is f at pct percent of its size, in the font it is in; f itself for 100 and for a face the
+// renderer did not make from its own list (visuSpecOf). Made once and kept.
+func (r *renderer) visuScaled(f font.Face, pct int) font.Face {
+	if pct >= 100 {
+		return f
+	}
+	bold, units, capped, ok := r.visuSpecOf(f)
+	if !ok {
+		return f
+	}
+	k := r.faceKey()
+	if capped && k.size > headlineMost {
+		k.size = headlineMost
+	}
+	key := visuFaceKey{k, bold, units, pct}
+	r.visu.mu.Lock()
+	defer r.visu.mu.Unlock()
+	if g, ok := r.visu.faces[key]; ok {
+		return g
+	}
+	g := k.face(bold, float64(r.s(units))*float64(pct)/100)
+	if g == nil {
+		return f
+	}
+	if r.visu.faces == nil || len(r.visu.faces) >= 48 {
+		r.visu.faces = map[visuFaceKey]font.Face{}
+	}
+	r.visu.faces[key] = g
+	return g
+}
+
+// visuShrink is the first of f and its smaller sizes (visuSteps) that fits says; the smallest if none does,
+// for the text to be cut then.
+func (r *renderer) visuShrink(f font.Face, fits func(font.Face) bool) font.Face {
+	g := f
+	for _, pct := range visuSteps {
+		if g = r.visuScaled(f, pct); fits(g) {
+			return g
+		}
+	}
+	return g
+}
+
+// visuFill lays c over b with the opacity a.
+func (r *renderer) visuFill(b image.Rectangle, c color.RGBA, a float64) {
+	if r.over.record || a <= 0 {
+		return
+	}
+	washOver(r.dst, b, color.NRGBA{c.R, c.G, c.B, uint8(math.Round(255 * min(a, 1)))})
+}
+
+// visuPanel is the board: its fill, a little lit, and the four corners (an arm of 25 units, 2 thick, in the
+// accent) inside its edge.
+func (r *renderer) visuPanel(b image.Rectangle, in visuInk) {
+	if b.Empty() {
+		return
+	}
+	r.visuFill(b, in.Panel, 0.8)
+	arm, t := r.s(51)/2, max(2, r.s(9)/4)
+	for _, c := range []struct{ x, y, dx, dy int }{
+		{b.Min.X, b.Min.Y, 1, 1}, {b.Max.X, b.Min.Y, -1, 1}, {b.Min.X, b.Max.Y, 1, -1}, {b.Max.X, b.Max.Y, -1, -1},
+	} {
+		hx, vy := c.x, c.y
+		if c.dx < 0 {
+			hx -= arm
+		}
+		if c.dy < 0 {
+			vy -= t
+		}
+		r.visuFill(image.Rect(hx, vy, hx+arm, vy+t), in.Accent, 1)
+		vx, hy := c.x, c.y
+		if c.dx < 0 {
+			vx -= t
+		}
+		if c.dy < 0 {
+			hy -= arm
+		}
+		r.visuFill(image.Rect(vx, hy, vx+t, hy+arm), in.Accent, 1)
+	}
+}
+
+// visuScale is the rule down b's right edge, with its ticks to the left: one in every five long.
+func (r *renderer) visuScale(b image.Rectangle, in visuInk) {
+	if b.Empty() || r.over.record {
+		return
+	}
+	lw := max(1, r.s(3)/2)
+	r.visuFill(image.Rect(b.Max.X-lw, b.Min.Y, b.Max.X, b.Max.Y), in.Line, 1)
+	step, long, short := float64(r.s(387))/20, r.s(21)/2, r.s(21)/4
+	for i := 0; ; i++ {
+		y := b.Min.Y + lw + int(math.Round(float64(i)*step))
+		if y+lw > b.Max.Y {
+			return
+		}
+		n := short
+		if i%5 == 0 {
+			n = long
+		}
+		r.visuFill(image.Rect(b.Max.X-lw-n, y, b.Max.X-lw, y+lw), in.Line, 0.8)
+	}
+}
+
+// visuKeyState is how a key is shown.
+type visuKeyState int
+
+const (
+	visuKeyNormal visuKeyState = iota
+	visuKeyDown                // under a finger
+	visuKeyChosen              // the one of a few that is on: the calendar's Day, Week or Month
+)
+
+// visuKey draws a key in b: a rectangle with the top left and the bottom right corner cut slanted, a
+// quarter of its height, its label in the middle, in a smaller face (down to 70%) where it is too wide for the
+// key and cut only past that. The edge stays inside b, which is also the tap area. It says the label shown.
+func (r *renderer) visuKey(b image.Rectangle, label string, state visuKeyState, in visuInk) (shown string) {
+	if b.Empty() || r.over.record {
+		return ""
+	}
+	fill, edge, ink, lw := in.Key, in.Accent, in.Hot, r.sk()*1.1
+	switch state {
+	case visuKeyDown:
+		fill, edge = lerp(in.Ground, in.Accent, 0.3), in.Hot
+	case visuKeyChosen:
+		fill, ink, lw = lerp(in.Ground, in.Accent, 0.2), in.Accent, r.sk()*2.2
+	}
+	r.visuPoly(visuKeyShape(b, 0), fill, 1)
+	r.visuPolyEdge(visuKeyShape(b, lw/2), lw, edge)
+	room := b.Dx() - b.Dy()/2
+	f := r.visuShrink(r.faces().button, func(g font.Face) bool { return r.width(g, label) <= room })
+	text := r.visuFit(f, label, room)
+	r.text(f, text, b.Min.X+(b.Dx()-r.width(f, text))/2, b.Min.Y+(b.Dy()+capHeight(f))/2, ink)
+	return text
+}
+
+// visuKeyShape is the key's six corners in b drawn in by in.
+func visuKeyShape(b image.Rectangle, in float64) []visuPt {
+	x0, y0, x1, y1 := float64(b.Min.X)+in, float64(b.Min.Y)+in, float64(b.Max.X)-in, float64(b.Max.Y)-in
+	c := float64(b.Dy()) / 4
+	return []visuPt{{x0 + c, y0}, {x1, y0}, {x1, y1 - c}, {x1 - c, y1}, {x0, y1}, {x0, y0 + c}}
+}
+
+// visuRow writes a name at the left of b and a value at its right, on one line in b's middle: the name in
+// the dim, the value in the text color. Where both do not fit they take a smaller face together, down to
+// 70%; only then the name is cut to what the value leaves, the value to b if it alone is wider (the name is
+// then left out). It says what it wrote.
+func (r *renderer) visuRow(b image.Rectangle, nameFace, valueFace font.Face, name, value string, in visuInk) (shownName, shownValue string) {
+	// Both in a smaller face, down to 70%, before either is cut.
+	gap := r.s(12)
+	nf, vf := nameFace, valueFace
+	for _, pct := range visuSteps {
+		nf, vf = r.visuScaled(nameFace, pct), r.visuScaled(valueFace, pct)
+		need := r.width(vf, value)
+		if name != "" && value != "" {
+			need += gap + r.width(nf, name)
+		}
+		if need <= b.Dx() {
+			break
+		}
+	}
+	nameFace, valueFace = nf, vf
+	base := b.Min.Y + (b.Dy()+capHeight(valueFace))/2
+	shownValue = r.visuFit(valueFace, value, b.Dx())
+	vw := r.width(valueFace, shownValue)
+	r.text(valueFace, shownValue, b.Max.X-vw, base, in.Hot)
+	room := b.Dx() - vw
+	if shownValue != "" {
+		room -= gap
+	}
+	if shownValue == value && room > r.width(nameFace, "…") {
+		shownName = r.visuFit(nameFace, name, room)
+		r.text(nameFace, shownName, b.Min.X, base, in.Dim)
+	}
+	return shownName, shownValue
+}
+
+// visuPt is a point of a shape, in pixels and not whole.
+type visuPt struct{ x, y float64 }
+
+// visuPoly fills the shape pts (a convex or not, closed polygon) with c at the opacity a, the edge
+// smoothed: four rows of samples a pixel row and the exact cover along each.
+func (r *renderer) visuPoly(pts []visuPt, c color.RGBA, a float64) {
+	if len(pts) < 3 || r.over.record {
+		return
+	}
+	lo, hi := pts[0].y, pts[0].y
+	left, right := pts[0].x, pts[0].x
+	for _, p := range pts {
+		lo, hi = min(lo, p.y), max(hi, p.y)
+		left, right = min(left, p.x), max(right, p.x)
+	}
+	x0, x1 := int(math.Floor(left)), int(math.Ceil(right))
+	cover := make([]float64, x1-x0+1)
+	const sub = 4
+	for y := int(math.Floor(lo)); y < int(math.Ceil(hi)); y++ {
+		clear(cover)
+		for k := 0; k < sub; k++ {
+			sy := float64(y) + (float64(k)+0.5)/sub
+			var xs []float64
+			for i, p := range pts {
+				q := pts[(i+1)%len(pts)]
+				if (p.y <= sy) != (q.y <= sy) {
+					xs = append(xs, p.x+(sy-p.y)/(q.y-p.y)*(q.x-p.x))
+				}
+			}
+			for i := 1; i < len(xs); i++ {
+				for j := i; j > 0 && xs[j] < xs[j-1]; j-- {
+					xs[j], xs[j-1] = xs[j-1], xs[j]
+				}
+			}
+			for i := 0; i+1 < len(xs); i += 2 {
+				for x := int(math.Floor(xs[i])); x < int(math.Ceil(xs[i+1])); x++ {
+					in := min(xs[i+1], float64(x+1)) - max(xs[i], float64(x))
+					if x-x0 >= 0 && x-x0 < len(cover) {
+						cover[x-x0] += max(in, 0) / sub
+					}
+				}
+			}
+		}
+		for i, v := range cover {
+			r.blendAt(x0+i, y, c, v*a)
+		}
+	}
+}
+
+// visuPolyEdge draws the outline of the closed shape pts, w wide, in c, the edge smoothed.
+func (r *renderer) visuPolyEdge(pts []visuPt, w float64, c color.RGBA) {
+	if len(pts) < 2 || r.over.record {
+		return
+	}
+	left, right, lo, hi := pts[0].x, pts[0].x, pts[0].y, pts[0].y
+	for _, p := range pts {
+		left, right, lo, hi = min(left, p.x), max(right, p.x), min(lo, p.y), max(hi, p.y)
+	}
+	pad := w/2 + 1
+	for y := int(math.Floor(lo - pad)); y <= int(math.Ceil(hi+pad)); y++ {
+		for x := int(math.Floor(left - pad)); x <= int(math.Ceil(right+pad)); x++ {
+			px, py := float64(x)+0.5, float64(y)+0.5
+			d := math.Inf(1)
+			for i, p := range pts {
+				d = min(d, visuSegDist(px, py, p, pts[(i+1)%len(pts)]))
+			}
+			r.blendAt(x, y, c, max(0, min(1, w/2+0.5-d)))
+		}
+	}
+}
+
+// visuSegDist is how far (x, y) is from the segment p to q.
+func visuSegDist(x, y float64, p, q visuPt) float64 {
+	dx, dy := q.x-p.x, q.y-p.y
+	t := 0.0
+	if l := dx*dx + dy*dy; l > 0 {
+		t = max(0, min(1, ((x-p.x)*dx+(y-p.y)*dy)/l))
+	}
+	return math.Hypot(x-(p.x+t*dx), y-(p.y+t*dy))
+}

@@ -652,6 +652,8 @@ type renderer struct {
 	restNext  image.Rectangle
 	restUnder *restBack // what the ring at rest on a page covers, as the page had it
 	seen      restSeen
+	// visu is the pages' places for animations and the smaller faces they have made (visu_blocks.go).
+	visu visuKeep
 
 	// base keeps the settings screen's unchanging part.
 	base    *image.RGBA
@@ -775,6 +777,10 @@ func (r *renderer) draw(s scene) {
 	r.restUnder = nil
 	// (A frame that is not kept draws the page again, and the ring with it, or none.)
 	defer func() { r.restSeenSet(r.restNext) }()
+	// The places for animations are the finished frame's: a frame with no page of the frame's (visu_blocks.go)
+	// leaves none.
+	r.visu.begin()
+	defer r.visu.end()
 	r.marked, r.footAt, r.lcarsDrawn = false, 0, false
 	r.press = s.press
 	// The button offered by the frame before is not this frame's, whatever this one does: every return

@@ -102,7 +102,7 @@ func (p *weatherAnswer) Draw(r *renderer, s scene, _, _ image.Rectangle) {
 	r.weatherPageKept(s)
 	// The bolt strikes in the gap between today's reading and the five days, as draw() has it.
 	r.sky(s.sky, s.now, r.dst.Rect, image.Rect(r.w/2-r.s(80), r.s(70), r.w/2-r.s(10), r.s(400)))
-	r.footer(s)
+	r.footerFrom(s, r.footStart()) // right of the small ring's field in the layout "command", as draw() has it
 }
 
 // calendarAnswer is the calendar page.
