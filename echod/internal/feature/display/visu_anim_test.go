@@ -158,6 +158,13 @@ type animRig struct {
 func newAnimRig(t *testing.T) *animRig {
 	t.Helper()
 	useCommand(t)
+	return buildAnimRig(t)
+}
+
+// buildAnimRig is newAnimRig on the screen as it already is (a test that has set the language, the text size or
+// the night itself).
+func buildAnimRig(t *testing.T) *animRig {
+	t.Helper()
 	rg := &animRig{t: t, now: time.Date(2026, 12, 14, 12, 0, 0, 0, time.Local), log: &bytes.Buffer{}}
 	rg.dev = &fakeAnimDev{now: func() time.Time { return rg.now }, gpuOK: true}
 	rg.g = &fakeAnimGuard{register: shaderguard.Decision{Draw: true}, may: shaderguard.Decision{Draw: true}}
@@ -361,20 +368,21 @@ func TestAnimBlocks(t *testing.T) {
 		// And it does not come back by renewing.
 		n := len(rg.dev.renews)
 		rg.run(2 * time.Second)
-		if len(rg.dev.renews) != n && rg.in.Blocked {
+		if len(rg.dev.renews) != n {
 			t.Errorf("%s: %d renewals after the block", name, len(rg.dev.renews)-n)
 		}
-	}
 
-	// The control: with the list that blocks nothing the same cases do not stop it, so the table above does
-	// find what it is for.
-	was := animBlockFn
-	animBlockFn = func(scene, bool, bool) bool { return false }
-	t.Cleanup(func() { animBlockFn = was })
-	s, on, night := base()
-	blocks["a turn"](&s, &on, &night)
-	if animBlockFn(s, on, night) {
-		t.Error("the control list blocks")
+		// The control, for this block alone: the same scene without exactly this state asks again, in the
+		// same run, so the block is what stopped it and nothing else in the scene.
+		cs, con, cnight := base()
+		if animBlocked(cs, con, cnight) {
+			t.Errorf("%s: the scene without the block is blocked", name)
+		}
+		rg.in.Blocked = animBlocked(cs, con, cnight)
+		rg.now = rg.now.Add(5 * time.Second)
+		if l := rg.step(); len(l) == 0 {
+			t.Errorf("%s: the scene without the block does not ask", name)
+		}
 	}
 }
 

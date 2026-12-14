@@ -141,9 +141,6 @@ func animBlocked(s scene, on, night bool) bool {
 		s.showAnnouncement || s.popup != nil || s.updateActive || s.showCast || s.showDash
 }
 
-// animBlockFn is animBlocked, a variable for the test that shows the list is what stops the animations.
-var animBlockFn = animBlocked
-
 // animStateOf is the state a place is given, from what the scene shows (nothing but a number leaves here).
 func animStateOf(s scene, slot, anim string) int {
 	if anim != "sky" {
@@ -517,22 +514,34 @@ func (a *animator) register(ctx context.Context) {
 	}
 }
 
-// run is the animator's goroutine: Register for the skin, in the background, at the start and after a change of
-// skin (and again where it could not say); and the renewals.
+// run is the animator's goroutine for the renewals between the frames, and, in a goroutine of its own (a check
+// takes seconds, which the renewals do not wait for), Register for the skin: at the start, after a change of
+// skin, and again where it could not say.
 func (a *animator) run(ctx context.Context) {
-	reg := time.NewTimer(0)
-	defer reg.Stop()
+	registered := make(chan struct{})
+	go func() {
+		defer close(registered)
+		reg := time.NewTimer(0)
+		defer reg.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-a.poke:
+				a.register(ctx)
+			case <-reg.C:
+				a.register(ctx)
+				reg.Reset(animRegisterRetry)
+			}
+		}
+	}()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			<-registered
 			return
-		case <-a.poke:
-			a.register(ctx)
-		case <-reg.C:
-			a.register(ctx)
-			reg.Reset(animRegisterRetry)
 		case <-tick.C:
 			a.renew()
 		}
@@ -583,7 +592,7 @@ func (d *Display) animFrame(s scene, on bool, now time.Time, night bool, idleSin
 	}
 	in := animIn{
 		Now: now, Skin: skin(), Anims: skinAnims(), Slots: d.r.visuSlotsAt(), Ring: ring, W: d.r.w, H: d.r.h,
-		Blocked: animBlockFn(s, on, night), Night: night, Idle: now.Sub(latestTime(idleSince, a.born)), Ink: visuInks(night),
+		Blocked: animBlocked(s, on, night), Night: night, Idle: now.Sub(latestTime(idleSince, a.born)), Ink: visuInks(night),
 		State: func(slot, anim string) int { return animStateOf(s, slot, anim) },
 	}
 	if looks := a.Frame(in); len(looks) > 0 && !d.dev.SetSurfaces(looks) {
