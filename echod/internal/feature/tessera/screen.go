@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -423,6 +424,39 @@ func Entity(id string) (string, map[string]any, bool) {
 	if artist := str(attrs(t.X), "artist"); artist != "" && str(a, "media_artist") == "" {
 		a["media_artist"] = artist
 	}
+	if domain(id) == "alarm_control_panel" {
+		// What the add-on sends a panel's tile beyond Home Assistant's attributes: the option that sends
+		// the code on its own, extras saying the code is saved on Home Assistant's side, and the latest
+		// refusal ([id, "code" or "open", what is open]).
+		n := 0 // "off", or "4" to "8", as text or as a number
+		switch v := attrs(t.O)["send_after"].(type) {
+		case string:
+			n, _ = strconv.Atoi(v)
+		case float64:
+			n = int(v)
+		}
+		if n >= 4 && n <= 8 {
+			a["techo5_send_after"] = float64(n)
+		}
+		x := attrs(t.X)
+		if n, ok := num(x, "dc"); ok && n == 1 {
+			a["techo5_code_saved"] = true
+		}
+		if af, ok := x["af"].([]any); ok {
+			a["techo5_failed"] = af
+		}
+		// The entry delay: when it ends (epoch seconds) and how long it is.
+		if n, ok := num(x, "ae"); ok && n > 0 {
+			a["techo5_ae"] = n
+		}
+		if n, ok := num(x, "ad"); ok && n > 0 {
+			a["techo5_ad"] = n
+		}
+		// A screen that stays quiet when the alarm goes off; its tile still opens the card.
+		if str(attrs(t.O), "alarm_wake") == "off" {
+			a["techo5_wake_off"] = true
+		}
+	}
 	if domain(id) == "light" && str(a, "color_mode") == "" {
 		// The add-on sends a light's white only while it is on one, and its hue whatever it is on.
 		if _, white := num(a, "color_temp_kelvin"); white {
@@ -434,11 +468,55 @@ func Entity(id string) (string, map[string]any, bool) {
 	return t.State, a, true
 }
 
+// Entities are the entities of the layout in force that are of a domain, every tile of them, with or
+// without a cell on a page (a tile the add-on sends only so that its card can open).
+func Entities(domain string) []string {
+	s := current.Load()
+	if s == nil {
+		return nil
+	}
+	var out []string
+	s.recv.with(func(l *Layout) {
+		if l == nil {
+			return
+		}
+		for _, x := range l.Tiles {
+			if strings.HasPrefix(x.Entity, domain+".") && !slices.Contains(out, x.Entity) {
+				out = append(out, x.Entity)
+			}
+		}
+	})
+	return out
+}
+
 // Call runs a Home Assistant action for a sheet, as a tap does: on entity, with data. Every field of a
 // device's call arrives as text, so what is not text - a number, a list, a yes or no - goes as a
 // template, which Home Assistant renders to the thing itself.
 func Call(entity, service string, data map[string]any) {
-	c := component.Call{Service: service, Data: map[string]string{}, Templates: map[string]string{}}
+	call(entity, service, data, false)
+}
+
+// CallSecret is Call for data that carries a code: the call is logged by entity and service alone, and
+// the data stays out of every log.
+func CallSecret(entity, service string, data map[string]any) {
+	call(entity, service, data, true)
+}
+
+// CallSecretReply is CallSecret that asks Home Assistant whether the action ran, going only to one at
+// least minVersion (one older runs an action and never says so): reply gets nil when it
+// did, an error when it failed, and component.ErrNoAnswer when Home Assistant never answered, which is
+// what it does when the device is not allowed to perform actions. Nothing but that is passed back: no
+// data reaches a log.
+func CallSecretReply(entity, service string, data map[string]any, minVersion string, reply func(error)) {
+	callWith(entity, service, data, true, minVersion, func(_ json.RawMessage, err error) { reply(err) })
+}
+
+func call(entity, service string, data map[string]any, secret bool) {
+	callWith(entity, service, data, secret, "", nil)
+}
+
+func callWith(entity, service string, data map[string]any, secret bool, minVersion string, reply func(json.RawMessage, error)) {
+	c := component.Call{Secret: secret, Reply: reply, MinVersion: minVersion, Service: service, Data: map[string]string{}, Templates: map[string]string{}}
 	for k, v := range data {
 		if text, ok := v.(string); ok {
 			c.Data[k] = text

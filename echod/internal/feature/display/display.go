@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -286,6 +287,7 @@ type Display struct {
 	dashMedia     *mediaSheet           // the media sheet, while it is up
 	dashClimate   *climateSheet         // the thermostat sheet, while it is up
 	dashFan       *fanSheet             // the fan sheet, while it is up
+	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
 	dashLibrary   *librarySheet         // the music library, while it is up
 	sheetSent     sliderSent            // what a sheet's slider last sent, while a finger moves it
 	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported
@@ -766,7 +768,7 @@ func build() *Display {
 		d.wake()
 	})
 	btaudio.Get().Changed.Listen(func(btaudio.State) { d.wake() })
-	phone.Get().Changed.Listen(func(phone.State) { d.wake() })
+	phone.Get().Changed.Listen(func(phone.State) { d.alarmWakeCheck(); d.wake() })
 	doorbell.Get().Changed.Listen(func(struct{}) { d.wake() })
 	camstream.Get().Changed.Listen(func(struct{}) {
 		d.relight(true) // a dark panel keeps a little light while the camera is watched (watchedLight)
@@ -789,7 +791,10 @@ func build() *Display {
 	d.watchRoom()
 	dashboard.Get().Changed.Listen(func(struct{}) { d.wake() })
 	cast.Get().Changed.Listen(func(struct{}) { d.wake() })
-	tessera.Changed.Listen(func(struct{}) { d.wake() })
+	tessera.Changed.Listen(func(struct{}) { d.alarmWakeCheck(); d.wake() })
+	if !testing.Testing() {
+		loadAlarmGuard(alarmGuardFile(), time.Now()) // the keypad's back-off from before a restart
+	}
 	tessCams.mu.Lock()
 	tessCams.wake = d.wake
 	tessCams.mu.Unlock()
@@ -928,6 +933,9 @@ func (d *Display) apply(on bool, pct int, save bool) {
 		d.nightDark = false
 	}
 	d.mu.Unlock()
+	if !on {
+		d.alarmSleep() // the screen is going to sleep: an alarm code half typed goes with it
+	}
 	if save && !on {
 		d.turnedOff(time.Now())
 	}
@@ -3200,6 +3208,11 @@ func (d *Display) lightForEvents(now time.Time, on, night bool, call phone.State
 	if coverClosed() {
 		return on
 	}
+	if !on && d.alarmUrgent() {
+		// An alarm going off keeps the screen lit for its keypad, day or night: the entry delay is short.
+		d.apply(true, d.ceilingOrDefault(), false)
+		on = true
+	}
 	if !on && (call.Phase != phone.Idle || (!night && (ring.any() || reminding))) {
 		// A call lights a dark panel, at night to half brightness (relight): its page is how it is
 		// answered. By day a ring and a reminder do too, the ring's page being how it is stopped and a
@@ -3266,6 +3279,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 
 	now := time.Now()
+	d.alarmFrameCheck() // an episode that began under a call or an add-on's page opens once they let go
 	d.boost.update(on && (view.Phase != "idle" || now.Sub(touched) < boostLinger))
 
 	d.mu.Lock()
@@ -3329,7 +3343,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 	busy := updateVisible || view.Phase != "idle" || call.Phase != phone.Idle || ring.any() || reminding || sheetUp || pinIsOpen() ||
 		d.wakeLight(now) > 0 || d.popupUp() != nil || asksAtDevice() || wifiUp || camUp || video.Get().State().Active() ||
-		keepawake.Held()
+		keepawake.Held() || d.alarmUrgent()
 	if d.coverTick(on) { // the night may have lit the panel under a closed cover
 		d.mu.Lock()
 		on = d.on

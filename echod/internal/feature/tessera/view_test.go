@@ -649,3 +649,100 @@ func TestPageOf(t *testing.T) {
 		}
 	}
 }
+
+// An alarm panel's tap opens its card, which has the buttons and the keypad, and calls nothing; one
+// told to do nothing does nothing.
+func TestAnAlarmPanelsTapOpensItsCard(t *testing.T) {
+	got := calls(t)
+	s := screenOf(t,
+		[5]string{"alarm_control_panel.house", "disarmed", `{"supported_features":3}`, `{}`, ""},
+		[5]string{"alarm_control_panel.shed", "disarmed", `{}`, `{"tap":"none"}`, ""},
+	)
+	now := time.Now()
+	if !s.Tap(0, "alarm_control_panel.house", now) || s.Tap(1, "alarm_control_panel.shed", now) {
+		t.Error("the house's tap did not open its card, or the shed's did")
+	}
+	if c := got(); len(c) != 0 {
+		t.Errorf("taps called %+v", c)
+	}
+	if p := s.View(now).Pages[0].Tiles[0]; !p.Taps || !p.Detail {
+		t.Errorf("taps %v detail %v", p.Taps, p.Detail)
+	}
+}
+
+// A sheet's call that carries a code is marked secret, so that the log does not have its data, and
+// carries the code as text; one without a code carries none.
+func TestACallWithACodeIsSecret(t *testing.T) {
+	got := calls(t)
+	CallSecret("alarm_control_panel.house", "alarm_control_panel.alarm_disarm", map[string]any{"code": "4321"})
+	Call("light.desk", "light.turn_on", map[string]any{"brightness_pct": 40})
+	c := got()
+	if len(c) != 2 || !c[0].Secret || c[0].Data["code"] != "4321" || c[0].Data["entity_id"] != "alarm_control_panel.house" || c[1].Secret {
+		t.Errorf("calls %+v", c)
+	}
+}
+
+// A panel's tile gives its sheet what the add-on sends beside Home Assistant's attributes: the option
+// that sends the code on its own (4 to 8 digits, text or number; off or anything else is none), the
+// extra saying the code is saved on Home Assistant's side, and the latest refusal.
+func TestAnAlarmTileGivesItsSheetTheAddonsExtras(t *testing.T) {
+	old := current.Swap(screenOf(t,
+		[5]string{"alarm_control_panel.a", "armed_home", `{}`, `{"send_after":"6"}`, `{"dc":1,"af":[7,"open","Kitchen window"]}`},
+		[5]string{"alarm_control_panel.b", "armed_home", `{}`, `{"send_after":4}`, ""},
+		[5]string{"alarm_control_panel.c", "armed_home", `{}`, `{"send_after":"off"}`, `{"dc":0}`},
+		[5]string{"alarm_control_panel.d", "armed_home", `{}`, `{"send_after":"9"}`, ""},
+	))
+	t.Cleanup(func() { current.Store(old) })
+	_, a, _ := Entity("alarm_control_panel.a")
+	if a["techo5_send_after"] != 6.0 || a["techo5_code_saved"] != true {
+		t.Errorf("a: %v", a)
+	}
+	if af, _ := a["techo5_failed"].([]any); len(af) != 3 || af[0] != 7.0 || af[1] != "open" || af[2] != "Kitchen window" {
+		t.Errorf("refusal %v", a["techo5_failed"])
+	}
+	if _, b, _ := Entity("alarm_control_panel.b"); b["techo5_send_after"] != 4.0 || b["techo5_code_saved"] != nil {
+		t.Errorf("b: %v", b)
+	}
+	for _, e := range []string{"c", "d"} {
+		if _, x, _ := Entity("alarm_control_panel." + e); x["techo5_send_after"] != nil || x["techo5_code_saved"] != nil {
+			t.Errorf("%s: %v", e, x)
+		}
+	}
+}
+
+// A call with a code that asks for Home Assistant's answer is secret too, and hands its answer on.
+func TestACodedCallAsksForAnAnswer(t *testing.T) {
+	got := calls(t)
+	var answered error
+	CallSecretReply("alarm_control_panel.house", "alarm_control_panel.alarm_disarm", map[string]any{"code": "4321"}, "2025.12",
+		func(err error) { answered = err })
+	c := got()
+	if len(c) != 1 || !c[0].Secret || c[0].Reply == nil || c[0].Data["code"] != "4321" || c[0].MinVersion != "2025.12" {
+		t.Fatalf("calls %+v", c)
+	}
+	c[0].Reply(nil, component.ErrNoAnswer)
+	if answered != component.ErrNoAnswer {
+		t.Errorf("answer %v", answered)
+	}
+}
+
+// A panel's tile gives its sheet the entry delay (when it ends, how long) and whether this screen stays
+// quiet, and every alarm tile is listed, those with no cell too.
+func TestAnAlarmTileGivesTheEntryDelayAndTheWakeOption(t *testing.T) {
+	old := current.Swap(screenOf(t,
+		[5]string{"alarm_control_panel.a", "pending", `{}`, `{"alarm_wake":"off"}`, `{"ae":1800000000,"ad":30}`},
+		[5]string{"alarm_control_panel.b", "pending", `{}`, `{}`, ""},
+		[5]string{"light.c", "on", `{}`, `{}`, ""},
+	))
+	t.Cleanup(func() { current.Store(old) })
+	_, a, _ := Entity("alarm_control_panel.a")
+	if a["techo5_ae"] != 1800000000.0 || a["techo5_ad"] != 30.0 || a["techo5_wake_off"] != true {
+		t.Errorf("a: %v", a)
+	}
+	if _, b, _ := Entity("alarm_control_panel.b"); b["techo5_ae"] != nil || b["techo5_wake_off"] != nil {
+		t.Errorf("b: %v", b)
+	}
+	if got := Entities("alarm_control_panel"); len(got) != 2 || got[0] != "alarm_control_panel.a" || got[1] != "alarm_control_panel.b" {
+		t.Errorf("entities %v", got)
+	}
+}
