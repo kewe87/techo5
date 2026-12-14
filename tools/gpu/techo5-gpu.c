@@ -119,6 +119,15 @@ enum {
 				// with ECANCELED until the slot is given a program again (see "the meter of an
 				// add-on's draws"). There is also techo5-gpu --check-shader, run by itself, not
 				// over this socket (see "the check of an add-on's shader").
+	OP_FX_SURFACE = 17,	// a small add-on look for the next frame to draw over its picture, up to SURF_MAX
+				// of them side by side, whatever the frame is (OP_FX_PRESENT's, with its ring, or
+				// OP_PRESENT's, the canvas alone; see "add-on surfaces"): a[0] bits 0 to 7 the
+				// surface's own slot, which holds its numbers' buffer, bit 8 instead: drop the ones
+				// given and not yet drawn, and say what this helper holds them to (a[0] SURF_MAX, a[1]
+				// SURF_PIXELS_MAX, a[2] SURF_BUDGET_US); a[1] to a[6] as OP_FX_ADDON's a[1] to a[6]
+				// (program, rectangle, every, for, textures); fd: the numbers, as OP_FX_ADDON's. The
+				// reply's a[0], a[1], a[2] are the every and the for it was given and the program's
+				// meter, as OP_FX_ADDON's. A helper from before this answers ENOSYS.
 	OP_LIFT = 9,		// the gain every present from now draws its pixels with, for a backlight turned down
 				// by as much (echod's screen/lift.go): a[0] the gain in 1/65536, 0 or 65536 and
 				// under being none; a[1] bit 0: draw the last canvas again with it now, which is
@@ -522,6 +531,20 @@ static const char *fs_planar =
 #define ADDON_F_HARD 2			// the hard threshold was reached: unloaded, and the GPU answered a probe
 #define ADDON_LAST_SHIFT 8
 
+// What surfaces may be (OP_FX_SURFACE; see "add-on surfaces"): how many a frame has, how many pixels they cover
+// together, and how long the draws of all of them together may keep the GPU in one frame. Their program, their
+// rectangle's sides, their numbers, every and for are held to the same limits as OP_FX_ADDON's. Proposals, none
+// measured on a device yet, and kept here and nowhere else (echod's gpu has the same figures, which a test holds
+// to these).
+#define SURF_MAX 3
+#define SURF_PIXELS_MAX 360000	// 600 x 600 in all
+#define SURF_BUDGET_US 8000	// the sum of the draws of one frame's surfaces; the ring is not counted
+#define SURF_REQ_CLEAR 0x100	// OP_FX_SURFACE's a[0]: drop what was given
+#define SURF_SKIP_SHIFT 8	// in the second word of a surface's record of a reply: the skipped redraws, above the state
+// How a surface's record of a reply says the frame went (its low byte): drawn; left out, the frame's surfaces
+// having used the budget; not drawn because its program is gone (let go for being slow, or taken away)
+enum { SF_DRAWN = 0, SF_SKIPPED = 1, SF_GONE = 2, SF_NONE = 3 };
+
 // What the meter of one program has seen. One per program slot, and a program's own: another program's
 // draws neither count against it nor are counted for it. It begins again when its slot is given a program.
 struct addon_meter {
@@ -539,6 +562,19 @@ struct addon_in {
 	float prm[ADDON_PARAMS];
 };
 #define ADDON_FLOATS (sizeof(struct addon_in) / sizeof(float))
+
+// A surface: one add-on look of a frame's up to SURF_MAX, as it was asked for (OP_FX_SURFACE), and how the frame in
+// hand has gone with it.
+struct surface {
+	int used;		// given (in the pending ones), or in the frame in hand
+	int off;		// its program is gone: it is not drawn, and the frame's record says so
+	uint32_t prog;		// the program's slot
+	uint32_t reads, x0, y0, x1, y1, every, dur;
+	struct addon_in in;
+	double t0;		// when the frame was asked for: the numbers' times go on from here
+	uint32_t state;		// SF_*, as the frame's latest draw left it
+	uint32_t us;		// its own latest draw in microseconds, or its program's last if it was left out
+};
 
 // Extension entry points, looked up at start: the libraries do not export them to link against.
 static PFNEGLCREATEIMAGEKHRPROC create_image;
@@ -610,6 +646,15 @@ static struct {
 	int ad_live;
 	GLuint ad_dummy;
 	struct addon_meter ad_meter[FX_PROGRAMS]; // a program's draws, by its slot (see "the meter ...")
+	// surfaces (OP_FX_SURFACE), by their own slot: each one's numbers' buffer, those given for the next frame, those
+	// of the frame in hand (and whether it is the canvas alone, and was just asked for), how many frames in a row each
+	// was left out (what the next frame puts first) and how many of its redraws by itself since a request told, and
+	// the clock of those that move (like fx_every: 0 is none)
+	struct shm sf_mem[SURF_MAX];
+	struct surface sf_pend[SURF_MAX], sf[SURF_MAX];
+	int sf_npend, sf_n, sf_plain, sf_fresh, sf_ndraw;
+	uint32_t sf_streak[SURF_MAX], sf_skips[SURF_MAX];
+	double sf_every, sf_until;
 
 	// effects: each program's source and its variants (by V_LIFT and V_TONE), the textures and their
 	// pixels, the parameters' buffer, and the frame in hand: its program, its parameters as they were
@@ -657,6 +702,7 @@ static struct {
 	uint32_t dw, dh, dbpl;
 } g = { .drm = -1, .canvas.fd = -1, .frame.fd = -1, .raw.fd = -1, .tables.fd = -1, .out.fd = -1,
 	.color.fd = -1, .gain = 1, .fb = -1, .page.fd = -1, .fx_params.fd = -1, .ad_mem.fd = -1,
+	.sf_mem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 } },
 	.fx_mem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } },
 	.fx_imem = { { .fd = -1 }, { .fd = -1 }, { .fd = -1 }, { .fd = -1 } } };
 
@@ -917,6 +963,10 @@ static int display_open(struct req *r, int *fd, struct rep *out)
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g.cw, g.ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 	g.canvas_shown = 0;
 	g.canvas_has = 0;
+	// What was given for a frame of the canvas before is not for this one's.
+	memset(g.sf_pend, 0, sizeof(g.sf_pend)), memset(g.sf, 0, sizeof(g.sf));
+	g.sf_npend = g.sf_n = g.sf_plain = g.sf_fresh = 0;
+	g.sf_every = 0;
 	out->a[0] = g.pw, out->a[1] = g.ph, out->a[2] = g.fb >= 0 ? 60 : g.mode.vrefresh;
 	return 0;
 }
@@ -1084,6 +1134,8 @@ static int lift(struct req *r)
 	return (r->a[1] & 1) ? redraw() : 0;
 }
 
+static int sf_present(struct rep *out);
+
 static int present(struct req *r, struct rep *out)
 {
 	if (!g.open)
@@ -1094,6 +1146,11 @@ static int present(struct req *r, struct rep *out)
 		out->a[0] = brightest(g.canvas.p, (size_t)g.cw * g.ch) + 1;
 	g.canvas_shown = 1;
 	canvas_take();
+	// Surfaces given for this frame (OP_FX_SURFACE) are drawn over it, and it is answered once they are (the
+	// reply says how they went); with none, the frame is as it always was.
+	if (g.sf_npend)
+		return sf_present(out);
+	g.sf_n = g.sf_plain = 0;
 	if (g.fb >= 0 && (r->a[0] & 3) == 2) {
 		later = redraw;
 		return 0;
@@ -2321,7 +2378,9 @@ static void addon_bind(GLuint prog, float tm, float sb, float sf)
 //
 // Test builds only (-DTECHO5_GPU_TEST): TECHO5_GPU_SLOW=<us>[@<time>] has each draw of a program wait that many
 // microseconds more, inside the timed part, when the program's time is at least <time> seconds (0: all);
-// TECHO5_GPU_PROBE_FAIL set has alive_probe say the GPU did not answer.
+// TECHO5_GPU_PROBE_FAIL set has alive_probe say the GPU did not answer; TECHO5_GPU_NOMETER set has the meter let go of
+// no program (a test of something else is not to depend on how busy the machine is); TECHO5_GPU_NOBUDGET set has the
+// surfaces' budget (below) off.
 
 #ifdef TECHO5_GPU_TEST
 static void test_slow(float tm)
@@ -2345,6 +2404,10 @@ static uint32_t meter_note(struct addon_meter *m, double us)
 	m->last_us = us >= (1 << 24) - 1 ? (1 << 24) - 1 : us < 0 ? 0 : (uint32_t)us;
 	if (m->draws++ == 0)
 		return 0;
+#ifdef TECHO5_GPU_TEST
+	if (getenv("TECHO5_GPU_NOMETER"))
+		return 0;
+#endif
 	m->slow = (m->slow << 1 | (us > ADDON_BUDGET_US)) & (uint32_t)((1ull << ADDON_SLOW_WINDOW) - 1);
 	uint32_t f = 0;
 	if (us > ADDON_HARD_US)
@@ -2401,8 +2464,10 @@ static int alive_probe(void)
 	return ok;
 }
 
+static void sf_unloaded(uint32_t slot);
+
 // addon_unload lets slot's program go: its source and everything built of it. A look in hand that was its
-// is not drawn again.
+// is not drawn again, nor is a surface of the frame in hand (see "add-on surfaces"); the others go on.
 static void addon_unload(uint32_t slot)
 {
 	for (int v = 0; v < 4; v++)
@@ -2412,33 +2477,32 @@ static void addon_unload(uint32_t slot)
 		}
 	free(g.fx_src[slot]);
 	g.fx_src[slot] = NULL;
-	if (g.ad_slot == slot) {
+	if (g.ad_live && g.ad_slot == slot) {
 		g.ad_live = 0;
 		g.fx_every = 0;
 	}
+	sf_unloaded(slot);
 }
 
-// addon_draw draws the canvas as it is, then the look in hand over its rectangle, and shows it.
-static int addon_draw(void)
+// addon_times are the numbers' times of a look asked for at t0 (a self-drawn look's clock), as they are now: they
+// go on from the request, never far (it is drawn again for ADDON_FOR_MAX ms at most), so one turn round the hour
+// is all they can need.
+static void addon_times(const struct addon_in *in, double t0, float *tm, float *sb, float *sf)
 {
-	if (panel())
-		return -EIO;
-	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
-		return -EINVAL;
-	GLuint prog = fx_program(g.ad_slot);
-	if (!prog || g.fx_pass[g.ad_slot] != 3)
-		return -EINVAL;
-	const struct addon_in *in = &g.ad_in;
-	// The numbers' times go on from the request, a self-drawn look's clock; never far (it is drawn
-	// again for ADDON_FOR_MAX ms at most), so one turn round the hour is all it can need.
-	float el = (float)((now_ms() - g.ad_t0) / 1000);
+	float el = (float)((now_ms() - t0) / 1000);
 	el = el < 0 ? 0 : el > 1 ? 1 : el;
-	float tm = in->time + el;
-	if (tm >= ADDON_AGE_MAX)
-		tm -= ADDON_AGE_MAX;
-	float sb = in->since_beat + el, sf = in->since_flash + el;
-	sb = sb > ADDON_AGE_MAX ? ADDON_AGE_MAX : sb;
-	sf = sf > ADDON_AGE_MAX ? ADDON_AGE_MAX : sf;
+	*tm = in->time + el;
+	if (*tm >= ADDON_AGE_MAX)
+		*tm -= ADDON_AGE_MAX;
+	*sb = in->since_beat + el, *sf = in->since_flash + el;
+	*sb = *sb > ADDON_AGE_MAX ? ADDON_AGE_MAX : *sb;
+	*sf = *sf > ADDON_AGE_MAX ? ADDON_AGE_MAX : *sf;
+}
+
+// addon_timed draws prog, an add-on's program, for the look in g.ad_in over g.ad_x0 to g.ad_y1 (drawn over what is on
+// the panel, and nowhere else), and says in *us how long the draw took. The errno, or 0.
+static int addon_timed(GLuint prog, float tm, float sb, float sf, double *us)
+{
 	addon_bind(prog, tm, sb, sf);
 	// The rectangle in the panel's pixels, for the scissor: GL counts the window's rows from the bottom
 	// where the panel's top is the window's (DRM), and from the top on the framebuffer's page.
@@ -2462,12 +2526,18 @@ static int addon_draw(void)
 	quad();
 	glFinish();
 	TEST_SLOW(tm);
-	double us = (now_ms() - t0) * 1000;
+	*us = (now_ms() - t0) * 1000;
 	glDisable(GL_BLEND);
 	glDisable(GL_SCISSOR_TEST);
-	if (glGetError() != GL_NO_ERROR)
-		return -EIO;
-	uint32_t slot = g.ad_slot, tripped = meter_note(&g.ad_meter[slot], us);
+	return glGetError() == GL_NO_ERROR ? 0 : -EIO;
+}
+
+// addon_judge takes one draw of slot's program, us microseconds, into its meter, and does what the meter says: a
+// program over a threshold is unloaded, and one over the hard one has the GPU asked whether it still answers. The
+// errno (the panel could not be made the target again), or 0.
+static int addon_judge(uint32_t slot, double us)
+{
+	uint32_t tripped = meter_note(&g.ad_meter[slot], us);
 	if (tripped) {
 		say("add-on program %u unloaded: a draw took %.1f ms, %s", slot, us / 1000,
 		    tripped & ADDON_F_HARD ? "over the hard threshold" : "the soft threshold was reached");
@@ -2481,6 +2551,27 @@ static int addon_draw(void)
 				return -EIO;
 		}
 	}
+	return 0;
+}
+
+// addon_draw draws the canvas as it is, then the look in hand over its rectangle, and shows it.
+static int addon_draw(void)
+{
+	if (panel())
+		return -EIO;
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
+	GLuint prog = fx_program(g.ad_slot);
+	if (!prog || g.fx_pass[g.ad_slot] != 3)
+		return -EINVAL;
+	float tm, sb, sf;
+	double us;
+	addon_times(&g.ad_in, g.ad_t0, &tm, &sb, &sf);
+	int err = addon_timed(prog, tm, sb, sf, &us);
+	if (err)
+		return err;
+	if ((err = addon_judge(g.ad_slot, us)))
+		return err;
 	return show();
 }
 
@@ -2537,6 +2628,10 @@ static int addon_present(struct req *r, int *fd, struct rep *out)
 	g.fx_every = every;
 	g.fx_until = g.ad_t0 + dur;
 	g.ad_live = 1;
+	// The frame is this look's alone: no surfaces, given or in hand, go with it.
+	memset(g.sf_pend, 0, sizeof(g.sf_pend)), memset(g.sf, 0, sizeof(g.sf));
+	g.sf_npend = g.sf_n = g.sf_plain = g.sf_fresh = 0;
+	g.sf_every = 0;
 	out->a[0] = every, out->a[1] = dur;
 	err = addon_draw();
 	if (err)
@@ -2545,6 +2640,281 @@ static int addon_present(struct req *r, int *fd, struct rep *out)
 	return err;
 }
 // ---- end of add-on looks ----
+
+// ---- add-on surfaces ----
+//
+// Small looks of add-ons (rain beside the temperature), up to SURF_MAX at a time, drawn over a frame that is not
+// theirs: OP_FX_SURFACE gives each one, one request each, for the next frame, as OP_FX_ITEMS gives items, and
+// the next OP_FX_PRESENT (its ring and its items first) or OP_PRESENT (the canvas alone) draws them over its
+// picture, then shows it. Each is what OP_FX_ADDON draws, the same class of program (OP_FX_PROGRAM's 3), the same
+// head and tail, the same scissor to its rectangle, no canvas to read; what is new is
+//
+//   - they do not overlap (edges may touch), and cover SURF_PIXELS_MAX pixels together at most, so that the
+//     work of the GPU is bounded by what is asked and not only by how long a draw takes;
+//   - the frame in hand is drawn again by itself for the surfaces that move (every at least ADDON_EVERY_MIN, for at
+//     most ADDON_FOR_MAX after the request, each its own), on the clock of the ring's where there is one: the ring
+//     is never drawn less often for them. A surface whose time is over is no longer drawn by those redraws, and a
+//     frame given no new request has none left after ADDON_FOR_MAX;
+//   - each program is held to the meter as before (its own draws, the soft and the hard threshold), and all the
+//     surfaces of a frame together to a budget, SURF_BUDGET_US of draws. Draws are not left half done, and a
+//     surface that is not drawn cannot keep its last picture (the frame is drawn from the canvas again, and the
+//     GPU holds nothing of it), so what is over the budget is left out of the frame whole, and the record says so:
+//     the surface is SF_SKIPPED, and what is under it shows. They go in an order that is fair: the one left out
+//     the most frames in a row first, then by slot. The first of them is always drawn (so one is never left out
+//     for good), and one is left out when its program's last draw and what the frame's surfaces have used would
+//     pass the budget. The draws are timed one by one (glFinish to glFinish, as the meter does), the frame's own
+//     work before them is finished first and not charged to them. The ring and the items are drawn first, whole,
+//     and never wait for a surface;
+//   - a program let go (the meter, or taken away) takes its surfaces out of the frame, and nothing else: the
+//     others and the ring are drawn on, and a request for a surface of a program let go is refused (ECANCELED,
+//     with the meter's word) while the others of the frame are given as asked.
+//
+// What the frame did with each surface slot is in the reply that drew it (not in the redraws by itself, which
+// have no reply): three records of two words in the reply's text, little-endian, a slot each: the program's meter
+// flags (ADDON_F_*) with the surface's own draw in microseconds above them (the program's last when it was not
+// drawn), then the surface's SF_* state with the redraws by itself that left it out since a request told, above
+// it. A slot not in the frame says SF_NONE.
+
+// sf_clock sets the clock of the frame in hand's surfaces: how often it is drawn again for them, and until when.
+static void sf_clock(void)
+{
+	double now = now_ms(), every = 0, until = 0;
+	for (int i = 0; i < SURF_MAX; i++) {
+		const struct surface *s = &g.sf[i];
+		if (!s->used || s->off || !s->every || now >= s->t0 + s->dur)
+			continue;
+		if (!every || s->every < every)
+			every = s->every;
+		if (s->t0 + s->dur > until)
+			until = s->t0 + s->dur;
+	}
+	g.sf_every = every, g.sf_until = until;
+}
+
+// sf_unloaded takes the surfaces of the frame in hand that are slot's program's out of it.
+static void sf_unloaded(uint32_t slot)
+{
+	for (int i = 0; i < SURF_MAX; i++)
+		if (g.sf[i].used && g.sf[i].prog == slot)
+			g.sf[i].off = 1;
+	sf_clock();
+}
+
+// sf_take makes the surfaces given the frame's own, for a frame asked for now, and drops the last frame's. What was
+// not given is none: a frame with no surface has none.
+static void sf_take(void)
+{
+	double now = now_ms();
+	memset(g.sf, 0, sizeof(g.sf));
+	g.sf_n = 0;
+	for (int i = 0; i < SURF_MAX; i++) {
+		if (!g.sf_pend[i].used) {
+			g.sf_streak[i] = g.sf_skips[i] = 0;
+			continue;
+		}
+		g.sf[i] = g.sf_pend[i];
+		g.sf[i].t0 = now;
+		g.sf_n++;
+	}
+	memset(g.sf_pend, 0, sizeof(g.sf_pend));
+	g.sf_npend = 0;
+	g.sf_fresh = g.sf_n > 0;
+	sf_clock();
+}
+
+// sf_budget_on is whether the frame's surfaces are held to the budget; a test build can have it not (the negative
+// control of the test that shows it holds).
+static int sf_budget_on(void)
+{
+#ifdef TECHO5_GPU_TEST
+	if (getenv("TECHO5_GPU_NOBUDGET"))
+		return 0;
+#endif
+	return 1;
+}
+
+// surfaces_draw draws the surfaces of the frame in hand over the panel as it is, in the fair order, held to the
+// budget. The errno of a draw that failed, or 0: a surface that was left out or has no program is not one.
+static int surfaces_draw(void)
+{
+	int fresh = g.sf_fresh, order[SURF_MAX], n = 0;
+	double now = now_ms();
+	g.sf_fresh = 0;
+	for (int i = 0; i < SURF_MAX; i++)
+		if (g.sf[i].used && (fresh || now < g.sf[i].t0 + g.sf[i].dur))
+			order[n++] = i;
+	g.sf_ndraw = n;
+	if (!n)
+		return 0;
+	// The longest left out first, then the lowest slot: an insertion sort of at most SURF_MAX.
+	for (int a = 1; a < n; a++) {
+		int v = order[a], b = a;
+		while (b > 0 && g.sf_streak[order[b - 1]] < g.sf_streak[v]) {
+			order[b] = order[b - 1];
+			b--;
+		}
+		order[b] = v;
+	}
+	glFinish(); // what the frame has drawn so far is not the first surface's time
+	int budget = sf_budget_on(), drawn = 0;
+	double spent = 0;
+	for (int k = 0; k < n; k++) {
+		int i = order[k];
+		struct surface *s = &g.sf[i];
+		if (s->off || !g.fx_src[s->prog] || g.fx_pass[s->prog] != 3) {
+			s->off = 1, s->state = SF_GONE, g.sf_streak[i] = 0;
+			continue;
+		}
+		// A program's first draw says nothing of it (the driver builds its state then: the meter counts it for
+		// nothing, and so does this): it is not charged, and it is not what the next is guessed from.
+		const struct addon_meter *m = &g.ad_meter[s->prog];
+		int known = m->draws > 0;
+		uint32_t last = m->draws > 1 ? m->last_us : 0;
+		if (drawn && budget && spent + last > SURF_BUDGET_US) {
+			s->state = SF_SKIPPED, s->us = last;
+			g.sf_streak[i]++;
+			if (!fresh && g.sf_skips[i] < 0xffffff)
+				g.sf_skips[i]++;
+			continue;
+		}
+		GLuint prog = fx_program(s->prog);
+		if (!prog) {
+			s->off = 1, s->state = SF_GONE, g.sf_streak[i] = 0;
+			continue;
+		}
+		g.ad_in = s->in, g.ad_reads = s->reads;
+		g.ad_x0 = s->x0, g.ad_y0 = s->y0, g.ad_x1 = s->x1, g.ad_y1 = s->y1;
+		float tm, sb, sf;
+		double us;
+		addon_times(&s->in, s->t0, &tm, &sb, &sf);
+		int err = addon_timed(prog, tm, sb, sf, &us);
+		if (err)
+			return err;
+		drawn++, spent += known ? us : 0;
+		g.sf_streak[i] = 0;
+		s->state = SF_DRAWN;
+		s->us = us >= (1 << 24) - 1 ? (1 << 24) - 1 : (uint32_t)us;
+		if ((err = addon_judge(s->prog, us)))
+			return err;
+	}
+	sf_clock(); // one with no program is no longer a reason to draw the frame again
+	return 0;
+}
+
+// sf_report puts what the frame's surfaces went through in the reply that drew it (see above).
+static void sf_report(struct rep *out)
+{
+	for (int i = 0; i < SURF_MAX; i++) {
+		uint32_t w[2] = { 0, SF_NONE };
+		const struct surface *s = &g.sf[i];
+		if (s->used) {
+			w[0] = (g.ad_meter[s->prog].flags & 0xff) | s->us << ADDON_LAST_SHIFT;
+			w[1] = s->state | g.sf_skips[i] << SURF_SKIP_SHIFT;
+			g.sf_skips[i] = 0;
+		}
+		memcpy(out->text + 8 * i, w, sizeof(w));
+	}
+}
+
+// sf_plain_draw draws the canvas, then the surfaces over it, and shows it: a frame with no program of its own.
+static int sf_plain_draw(void)
+{
+	if (panel())
+		return -EIO;
+	if (!draw_canvas(0, 0, 0, g.cw, g.ch))
+		return -EINVAL;
+	int fresh = g.sf_fresh, err = surfaces_draw();
+	if (err)
+		return err;
+	// Drawn again by itself and every surface's time has run out since the last draw: the frame on the panel, with them
+	// in it, stays as it is (a frame over a ring has to be drawn whole, and has none left, but this one has not).
+	if (!fresh && !g.sf_ndraw)
+		return 0;
+	if (!(err = show()))
+		g.fx_flip = now_ms();
+	return err;
+}
+
+// sf_present is OP_PRESENT with surfaces given: the canvas copied (present did), and a frame of it and them.
+static int sf_present(struct rep *out)
+{
+	g.canvas_shown = 0; // the panel shows more than the canvas: the lift does not draw it again
+	g.ad_live = 0;
+	g.sf_plain = 1;
+	sf_take();
+	int err = sf_plain_draw();
+	if (err)
+		g.sf_every = 0; // refused: it is not drawn again by itself either
+	sf_report(out);
+	return err;
+}
+
+// surface_add is OP_FX_SURFACE: one surface for the next frame, held to what a look may be (addon_present) and to what
+// surfaces together may be. What it refuses is told by the errno: ENOSPC more than SURF_MAX, EEXIST a slot given
+// twice, EBUSY a rectangle that overlaps another's, E2BIG more pixels than SURF_PIXELS_MAX in all, ECANCELED a
+// program the meter let go, EINVAL anything else (a slot, a program, a rectangle, textures, numbers).
+static int surface_add(struct req *r, int *fd, struct rep *out)
+{
+	uint32_t req = r->a[0], idx = req & 0xff, slot = r->a[1], reads = r->a[6], every = r->a[4], dur = r->a[5];
+	uint32_t x0 = r->a[2] & 0xffff, y0 = r->a[2] >> 16, x1 = r->a[3] & 0xffff, y1 = r->a[3] >> 16;
+	if (req & ~(0xffu | SURF_REQ_CLEAR))
+		return -EINVAL;
+	if (req & SURF_REQ_CLEAR) {
+		if (req != SURF_REQ_CLEAR)
+			return -EINVAL;
+		memset(g.sf_pend, 0, sizeof(g.sf_pend));
+		g.sf_npend = 0;
+		out->a[0] = SURF_MAX, out->a[1] = SURF_PIXELS_MAX, out->a[2] = SURF_BUDGET_US;
+		return 0;
+	}
+	if (!g.open)
+		return -ENODEV;
+	if (slot >= ADDON_SLOT0 && slot < FX_PROGRAMS && !g.fx_src[slot] && g.ad_meter[slot].flags) {
+		// The program was let go for being slow (see the meter): said so, with what the meter saw.
+		out->a[2] = meter_word(&g.ad_meter[slot]);
+		return -ECANCELED;
+	}
+	if (g.sf_npend >= SURF_MAX)
+		return -ENOSPC;
+	if (idx >= SURF_MAX)
+		return -EINVAL;
+	if (g.sf_pend[idx].used)
+		return -EEXIST;
+	if (slot < ADDON_SLOT0 || slot >= FX_PROGRAMS || !g.fx_src[slot] || g.fx_pass[slot] != 3)
+		return -EINVAL;
+	if (reads & ~(((1u << ADDON_TEXS) - 1) << ADDON_TEX0))
+		return -EINVAL;
+	for (uint32_t i = ADDON_TEX0; i < ADDON_TEX0 + ADDON_TEXS; i++)
+		if ((reads >> i & 1) && !g.fx_tex[i])
+			return -EINVAL;
+	if (x0 >= x1 || y0 >= y1 || x1 > g.cw || y1 > g.ch || x1 - x0 > ADDON_SIDE_MAX || y1 - y0 > ADDON_SIDE_MAX)
+		return -EINVAL;
+	uint64_t pixels = (uint64_t)(x1 - x0) * (y1 - y0);
+	for (int i = 0; i < SURF_MAX; i++) {
+		const struct surface *o = &g.sf_pend[i];
+		if (!o->used)
+			continue;
+		if (x0 < o->x1 && o->x0 < x1 && y0 < o->y1 && o->y0 < y1)
+			return -EBUSY;
+		pixels += (uint64_t)(o->x1 - o->x0) * (o->y1 - o->y0);
+	}
+	if (pixels > SURF_PIXELS_MAX)
+		return -E2BIG;
+	int err = shm_take(&g.sf_mem[idx], fd, sizeof(struct addon_in));
+	if (err)
+		return err;
+	struct surface s = { .used = 1, .prog = slot, .reads = reads, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+	memcpy(&s.in, g.sf_mem[idx].p, sizeof(s.in)); // a copy, held to what it may be, whatever the buffer holds next
+	if (!addon_in_ok(&s.in))
+		return -EINVAL;
+	s.every = every ? (every < ADDON_EVERY_MIN ? ADDON_EVERY_MIN : every) : 0;
+	s.dur = dur > ADDON_FOR_MAX ? ADDON_FOR_MAX : dur;
+	g.sf_pend[idx] = s;
+	g.sf_npend++;
+	out->a[0] = s.every, out->a[1] = s.dur, out->a[2] = meter_word(&g.ad_meter[slot]);
+	return 0;
+}
+// ---- end of add-on surfaces ----
 
 // ---- the check of an add-on's shader: techo5-gpu --check-shader ----
 //
@@ -3094,6 +3464,12 @@ static int fx_draw(void)
 		if (err)
 			return err;
 	}
+	// The surfaces go over all of it, the ring first and whole (see "add-on surfaces").
+	if (g.sf_n) {
+		int e = surfaces_draw();
+		if (e)
+			return e;
+	}
 	int err = show();
 	if (!err) {
 		g.fx_flip = now_ms();
@@ -3159,7 +3535,7 @@ static int fx_pass_draw(struct req *r, int *fd)
 	return fx_pass_again(&ps);
 }
 
-static int fx_present(struct req *r, int *fd)
+static int fx_present(struct req *r, int *fd, struct rep *out)
 {
 	uint32_t flags = r->a[0], slot = r->a[1], n = r->a[2], reads = r->a[3];
 	if (!g.open)
@@ -3181,6 +3557,8 @@ static int fx_present(struct req *r, int *fd)
 		memcpy(g.fx_p, g.fx_params.p, (size_t)n * 4 * sizeof(float));
 	g.fx_slot = slot, g.fx_n = n, g.fx_reads = reads;
 	g.ad_live = 0; // the frame in hand is a frame's, not an add-on's look
+	g.sf_plain = 0;
+	sf_take(); // the surfaces given for it (none: none)
 	g.canvas_shown = 0; // the panel shows more than the canvas: the lift does not draw it again
 	// The frame's passes, for drawing it again; a frame that moves by itself starts its clock here.
 	g.fx_npasses = g.fx_nasked <= FX_PASSES ? g.fx_nasked : 0;
@@ -3195,13 +3573,16 @@ static int fx_present(struct req *r, int *fd)
 	g.fx_every = moves ? r->a[4] : 0;
 	g.fx_until = g.fx_t0 + r->a[5];
 	fxs_tag(r->a[6]);
-	if (g.fb >= 0 && (flags & 2)) {
+	// A frame with surfaces is answered once drawn, the reply saying how they went.
+	if (g.fb >= 0 && (flags & 2) && !g.sf_n) {
 		later = fx_draw;
 		return 0;
 	}
 	err = fx_draw();
 	if (err)
-		g.fx_every = 0; // refused: it is not drawn again by itself either
+		g.fx_every = g.sf_every = 0; // refused: it is not drawn again by itself either
+	if (g.sf_n)
+		sf_report(out);
 	return err;
 }
 
@@ -3213,6 +3594,8 @@ static int fx_again(void)
 		return -EIO;
 	if (g.ad_live)
 		return addon_again();
+	if (g.sf_plain)
+		return sf_plain_draw();
 	for (int i = 0; i < g.fx_npasses; i++) {
 		int err = fx_pass_again(&g.fx_passes[i]);
 		if (err)
@@ -3233,15 +3616,20 @@ static double panel_period(void)
 // as long as it takes, nothing moving.
 static int fx_wait(void)
 {
-	if (!g.fx_every)
+	if (!g.fx_every && !g.sf_every)
 		return -1;
-	double t = now_ms();
-	if (t >= g.fx_until) {
+	double t = now_ms(), every = 0;
+	// The ring's clock (or the frame's own) first, whatever the surfaces would have: they never slow it. Theirs
+	// takes over where it ends.
+	if (g.fx_every && t >= g.fx_until)
 		g.fx_every = 0;
+	if (g.sf_every && t >= g.sf_until)
+		g.sf_every = 0;
+	every = g.fx_every ? g.fx_every : g.sf_every;
+	if (!every)
 		return -1;
-	}
 	// Against the last flip, not a grid of its own (fxwait.h): the panel's flip is the clock.
-	return (int)(fx_gap_ms(t, g.fx_flip, g.fx_every, panel_period()) + 0.999);
+	return (int)(fx_gap_ms(t, g.fx_flip, every, panel_period()) + 0.999);
 }
 
 // ---- the framebuffer's panel ----
@@ -3884,19 +4272,19 @@ int main(int argc, char **argv)
 			struct pollfd pf = { sock, POLLIN, 0 };
 			int ready = poll(&pf, 1, wait);
 			if (ready == 0) {
-				if (!g.fx_every) {
+				if (!g.fx_every && !g.sf_every) {
 					fxs_flush();
 					continue;
 				}
 				// Stopped by a failure, which the next request is told of.
 				fxs.again = 1;
 				if (err || deferred || (deferred = fx_again()))
-					g.fx_every = 0;
+					g.fx_every = g.sf_every = 0;
 				fxs.again = 0;
 				continue;
 			}
 		}
-		g.fx_every = 0; // any request ends it
+		g.fx_every = g.sf_every = 0; // any request ends it
 		int got = receive(sock, &r, fds);
 		if (got <= 0)
 			break;
@@ -3945,7 +4333,7 @@ int main(int argc, char **argv)
 				out.status = fx_set_texture(&r, &fds[0]);
 				break;
 			case OP_FX_PRESENT:
-				out.status = fx_present(&r, &fds[0]);
+				out.status = fx_present(&r, &fds[0], &out);
 				break;
 			case OP_FX_PASS:
 				out.status = fx_pass_draw(&r, &fds[0]);
@@ -3955,6 +4343,9 @@ int main(int argc, char **argv)
 				break;
 			case OP_FX_ADDON:
 				out.status = addon_present(&r, &fds[0], &out);
+				break;
+			case OP_FX_SURFACE:
+				out.status = surface_add(&r, &fds[0], &out);
 				break;
 			default:
 				out.status = -ENOSYS;
