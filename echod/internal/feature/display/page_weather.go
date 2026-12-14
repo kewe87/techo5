@@ -371,7 +371,7 @@ func pageWeatherBlocks(t pageToday, alerts []home.Alert, night bool) []pageBlock
 			Height: func(r *renderer, w int) int { return r.pageChipH() },
 			Draw: func(pg *pageBuilder, at image.Rectangle) {
 				r := pg.r
-				r.pageChip(at, r.pageChipFace(), a.Event, more, pageChipInks(a.Color, pg.In, night))
+				r.pageChip(at, r.pageChipFace(r.pageChipRoom(at.Dx(), more), a.Event), a.Event, more, pageChipInks(a.Color, pg.In, night))
 			},
 		})
 	}

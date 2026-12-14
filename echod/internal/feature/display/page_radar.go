@@ -509,7 +509,12 @@ func radarWarningsBlock(here []home.Alert, most int, night bool, rects *[]image.
 		Draw: func(pg *pageBuilder, at image.Rectangle) {
 			r := pg.r
 			y := at.Min.Y
-			f := r.pageChipFace() // one face for all the chips, as in the forecast
+			f := r.tiny // one face for all the chips: the smallest any of them needs (pageChipFace)
+			for i, k := range kinds {
+				if g := r.pageChipFace(r.pageChipRoom(at.Dx(), badge(i)), k.event); g.Metrics().Height < f.Metrics().Height {
+					f = g
+				}
+			}
 			for i, k := range kinds {
 				b := image.Rect(at.Min.X, y, at.Max.X, y+r.pageChipH())
 				r.pageChip(b, f, k.event, badge(i), pageChipInks(k.color, pg.In, night))

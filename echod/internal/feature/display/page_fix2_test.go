@@ -111,8 +111,25 @@ func TestFixWarningChipWordsAreTiny(t *testing.T) {
 		wxSetup(t, "de", pct, true)
 		s := wxScenes()["storm-warning"]
 		img, r, a := wxPage(s)
-		if !sameFace(r.pageChipFace(), r.tiny) {
-			t.Fatalf("%d%%: the chips' face is not the tiny one", pct)
+		// The label of the forecast ("Severe Thunderstorm Warning") is whole in no size down to 90%: it is cut, in
+		// the tiny face.
+		room := r.pageChipRoom(a.Column.Dx(), 1)
+		if f := r.pageChipFace(room, s.alerts.Here[0].Event); !sameFace(f, r.tiny) || r.width(r.pageScaled(r.tiny, 90), s.alerts.Here[0].Event) <= room {
+			t.Fatalf("%d%%: the chips' face for a label that does not fit is not the tiny one", pct)
+		}
+		// A label that is whole at 90% and not at 100% ("Sturmwarnung" on the rain map) is set in the 90%, for
+		// all the chips; one pixel less room and it is cut in the tiny face.
+		small := r.pageScaled(r.tiny, 90)
+		word := "Sturmwarnung"
+		fit := r.width(small, word)
+		if r.width(r.tiny, word) <= fit {
+			t.Fatalf("%d%%: the tiny face is not wider than its 90%%: %d, %d", pct, r.width(r.tiny, word), fit)
+		}
+		if f := r.pageChipFace(fit, word, "Frost"); !sameFace(f, small) {
+			t.Errorf("%d%%: a label that is whole at 90%% is not set in it", pct)
+		}
+		if f := r.pageChipFace(fit-1, word, "Frost"); !sameFace(f, r.tiny) {
+			t.Errorf("%d%%: a label that is whole at no size down to 90%% is not set in the tiny face", pct)
 		}
 		c0 := s.alerts.Here[0].Color
 		box := boxOf(img, a.Column, c0, 4)
