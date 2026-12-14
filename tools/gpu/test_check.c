@@ -16,7 +16,7 @@
 //     is slow by the median limit when every draw is, by the max limit when only some are, by the total limit
 //     when it is the sum; each limit has a negative control a hair under it that passes;
 //   - the shipped build has no switch to make a draw slow (the string is not in it);
-//   - as root, with TECHO5_TEST_NODE a render node that root alone may open: the check run as a user with no group is
+//   - as root, with TECHO5_ROOT_NODE a render node that root alone may open: the check run as a user with no group is
 //     given that node open (echod's way), and draws on it (node=given); with no descriptor that user has no node
 //     (node=none); and a descriptor that is not a render node is not taken.
 #define _GNU_SOURCE
@@ -141,15 +141,15 @@ static void corpus(void)
 }
 
 // The render node as echod gives it: the daemon is root and opens it, the check runs as a user that owns nothing and
-// cannot (the Echo's node is root:root 0660). Needs root and TECHO5_TEST_NODE, a render node of that kind; else it
+// cannot (the Echo's node is root:root 0660). Needs root and TECHO5_ROOT_NODE, a render node of that kind; else it
 // says it was not run. The check with no descriptor is the control: that user has no node of its own, and the line
 // says so (node=none), while the same check given the descriptor says node=given and draws on it.
 static void node_given(struct check_result *r)
 {
 	fprintf(stderr, "== a render node given as a descriptor, to a user that may not open it\n");
-	const char *node = getenv("TECHO5_TEST_NODE");
+	const char *node = getenv("TECHO5_ROOT_NODE");
 	if (!node || geteuid()) {
-		fprintf(stderr, "  not run: it needs root and TECHO5_TEST_NODE, a render node that root alone may open\n");
+		fprintf(stderr, "  not run: it needs root and TECHO5_ROOT_NODE, a render node that root alone may open\n");
 		return;
 	}
 	struct stat st;
@@ -194,10 +194,10 @@ static void node_given(struct check_result *r)
 }
 
 // The control of the check that a stray descriptor is closed: a helper that does not close it (the one before this
-// was added, TECHO5_TEST_OLD_HELPER) is seen with it open the same way, so the check above can find what it is for.
+// was added, TECHO5_OLD_HELPER) is seen with it open the same way, so the check above can find what it is for.
 static void leak_control(struct check_result *r)
 {
-	const char *old = getenv("TECHO5_TEST_OLD_HELPER");
+	const char *old = getenv("TECHO5_OLD_HELPER");
 	if (!old)
 		return;
 	fprintf(stderr, "== the control: a helper that keeps what it was started with\n");
