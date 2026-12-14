@@ -6,6 +6,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
 )
 
 // The pages part of a built-in skin pack: how the pages (the forecast, the rain map, the calendar) and the
@@ -20,9 +26,89 @@ const (
 	layoutCommand = "command"
 )
 
+// visuPageBlocks are the blocks each page of the layout "command" has, which a pack's pages part may name
+// in the order and the choice it wants (visu_blocks.go): {"pages": {"blocks": {"weather": ["now", "rain"]}}}.
+// A name not here is an error when the pack is loaded, so a typo is found by the first test run and not by
+// a blank column. The pages put their blocks together in their own files and use these names; a page that
+// needs one more adds it to its line here, and to nothing else.
+var visuPageBlocks = map[string][]string{
+	// The forecast's column.
+	"weather": {"now", "condition", "range", "rain", "warnings"},
+
+	// The rain map's.
+	"radar": {"time", "legend", "warnings"},
+
+	// The calendar's.
+	"calendar": {"day", "count", "next", "upcoming"},
+}
+
 // skinPages is the pages part.
 type skinPages struct {
 	Layout string `json:"layout"`
+	// Blocks is, for a page, the blocks its column has and the order they come in: the names of
+	// visuPageBlocks. A page not here keeps the blocks and the order it has by itself.
+	Blocks map[string][]string `json:"blocks"`
+}
+
+// decodeSkinPages reads the pages part, checks it, and says the layout it names (layoutClassic where it
+// names none). A layout the device does not know, a field it does not know, a page or a block it does not
+// have, a block named twice and a page left without any block are errors, each with what is wrong.
+func decodeSkinPages(raw []byte) (skinPages, string, error) {
+	var p skinPages
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return p, "", fmt.Errorf("pages: %w", err)
+	}
+	layout := layoutClassic
+	switch p.Layout {
+	case "", layoutClassic:
+	case layoutCommand:
+		layout = layoutCommand
+	default:
+		return p, "", fmt.Errorf("pages: layout %q is not one of %q, %q", p.Layout, layoutClassic, layoutCommand)
+	}
+	pages := make([]string, 0, len(p.Blocks))
+	for page := range p.Blocks {
+		pages = append(pages, page)
+	}
+	sort.Strings(pages)
+	for _, page := range pages {
+		known, ok := visuPageBlocks[page]
+		if !ok {
+			return p, "", fmt.Errorf("pages: blocks: %q is not a page with blocks (%s)", page, quoted(sortedKeys(visuPageBlocks)))
+		}
+		names := p.Blocks[page]
+		if len(names) == 0 {
+			return p, "", fmt.Errorf("pages: blocks: %s: the list has no block", page)
+		}
+		for i, name := range names {
+			if !slices.Contains(known, name) {
+				return p, "", fmt.Errorf("pages: blocks: %s: there is no block %q (the blocks are %s)", page, name, quoted(known))
+			}
+			if slices.Contains(names[:i], name) {
+				return p, "", fmt.Errorf("pages: blocks: %s: block %q is listed twice", page, name)
+			}
+		}
+	}
+	return p, layout, nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func quoted(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = fmt.Sprintf("%q", n)
+	}
+	return strings.Join(q, ", ")
 }
 
 // splitSkinPages takes the optional "pages" part out of a built-in pack's JSON, and says the layout it
@@ -38,19 +124,9 @@ func splitSkinPages(data []byte) (rest []byte, layout string, err error) {
 	if !ok {
 		return data, layoutClassic, nil
 	}
-	var p skinPages
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return nil, "", fmt.Errorf("pages: %w", err)
-	}
-	switch p.Layout {
-	case "", layoutClassic:
-		layout = layoutClassic
-	case layoutCommand:
-		layout = layoutCommand
-	default:
-		return nil, "", fmt.Errorf("pages: layout %q is not one of %q, %q", p.Layout, layoutClassic, layoutCommand)
+	_, layout, err = decodeSkinPages(raw)
+	if err != nil {
+		return nil, "", err
 	}
 	delete(top, "pages")
 	rest, err = json.Marshal(top)
@@ -58,4 +134,30 @@ func splitSkinPages(data []byte) (rest []byte, layout string, err error) {
 		return nil, "", err
 	}
 	return rest, layout, nil
+}
+
+// packBlocks is the blocks each built-in pack names, by pack id, read from the embedded pack the first
+// time it is asked for (the loader keeps only the layout).
+var packBlocks sync.Map // string -> map[string][]string
+
+// skinPageBlocks is the blocks the skin in force names for page, in its order, or nil where the pack names
+// none (the page keeps its own). It is the one way a pack reaches the pages' blocks.
+func skinPageBlocks(page string) []string {
+	id := skin()
+	if v, ok := packBlocks.Load(id); ok {
+		return v.(map[string][]string)[page]
+	}
+	var blocks map[string][]string
+	if data, err := fs.ReadFile(embeddedSkinPacks, path.Join("skinpacks", id+".json")); err == nil {
+		var top map[string]json.RawMessage
+		if json.Unmarshal(data, &top) == nil {
+			if raw, ok := top["pages"]; ok {
+				if p, _, err := decodeSkinPages(raw); err == nil {
+					blocks = p.Blocks
+				}
+			}
+		}
+	}
+	packBlocks.Store(id, blocks)
+	return blocks[page]
 }
