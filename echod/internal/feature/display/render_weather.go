@@ -514,6 +514,11 @@ func (r *renderer) weatherToggle(label string) {
 // radarPage is the rain map filling the panel, the loop's time and the credits over it, and home
 // marked in the middle.
 func (r *renderer) radarPage(s scene) {
+	// In the layout "command" the rain map is drawn by visu_radar.go; what follows is the classic page.
+	if commandOn() {
+		r.radarCommand(s)
+		return
+	}
 	v := s.radar
 	fillCanvas(r.dst, walnut)
 	if len(v.Frames) == 0 {
@@ -564,13 +569,7 @@ func (r *renderer) radarPage(s scene) {
 		image.Rect(h.X-r.s(12), h.Y-r.s(12), h.X+r.s(12), h.Y+r.s(12)),
 	}
 	keep = append(keep, pills...)
-	// The foot's lines begin at the margin, or right of the small ring's field in the layout "command",
-	// which no town is put in either.
 	foot, washX := r.footStart(), 0
-	if commandOn() {
-		keep = append(keep, ringFieldFor(r.w, r.h))
-		washX = ringFieldFor(r.w, r.h).Max.X
-	}
 	if v.Note != "" {
 		// The note's line over the credits, as wide as the note draws.
 		room := r.weatherButton().Min.X - r.s(12) - foot

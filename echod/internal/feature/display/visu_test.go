@@ -354,9 +354,7 @@ func TestVisuTheRingFieldIsFreeOnTheForecastAndTheRainMap(t *testing.T) {
 			img, r := visuDraw(s)
 			field := ringFieldFor(show8Wide, show8High)
 			want := walnut
-			if name == "rain map" {
-				want = color.RGBA{0x40, 0x40, 0x40, 255}
-			}
+			// (The rain map of this layout has the ground there too: visu_radar.go.)
 			if at, ok := onlyColor(img, field, want); !ok {
 				t.Errorf("%s at %d%%: the page has drawn in the ring's field, at %v: %v", name, size, at, img.RGBAAt(at.X, at.Y))
 			}
