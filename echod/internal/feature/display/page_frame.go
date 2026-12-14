@@ -350,18 +350,28 @@ func (r *renderer) pageChipRoom(w, more int) int {
 
 // pageChipFace is the face the labels of chips are set in, one for all of them: the page's tiny one at every
 // text size (it grows with the text size), so a chip's words are as large in the forecast as on the rain map.
-// A label that is too wide in it is set in 90% of it where it is whole then ("Sturmwarnung" on the rain map),
-// and for all the chips; where it is not whole at 90% either, the face stays the tiny one and the label is cut
-// (pageChip), never set smaller.
+// A label that is too wide in it is set in the largest whole percent of it, down to pageChipLeast, in which it
+// is whole ("Sturmwarnung" on the rain map), and so are all the chips; where it is not whole at pageChipLeast
+// either, the face stays the tiny one and the label is cut (pageChip), never set smaller.
 func (r *renderer) pageChipFace(room int, labels ...string) font.Face {
-	f, small := r.tiny, r.pageScaled(r.tiny, 90)
+	least := 100
 	for _, l := range labels {
-		if r.width(f, l) > room && r.width(small, l) <= room {
-			f = small
+		if r.width(r.tiny, l) <= room {
+			continue
+		}
+		for pct := 99; pct >= pageChipLeast; pct-- {
+			if r.width(r.pageScaled(r.tiny, pct), l) <= room {
+				least = min(least, pct)
+				break
+			}
 		}
 	}
-	return f
+	return r.pageScaled(r.tiny, least)
 }
+
+// pageChipLeast is the least size of a chip's words, in percent of the tiny face, where a label is made smaller
+// to be whole.
+const pageChipLeast = 80
 
 // pageChipLook is the colors of a chip: its fill, the ink of its words, its edge (the fill's own by day, so none
 // shows), and the badge's fill, darker than the chip in every color, with the ink that reads on that fill.
