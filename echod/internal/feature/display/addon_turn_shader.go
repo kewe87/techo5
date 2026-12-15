@@ -87,6 +87,8 @@ type turnShaders struct {
 	by      *turnShaderReg // whose that is
 	active  *turnShaderReg // whose program the helper draws
 	drawn   bool           // the last frame had one
+	frames  int            // how many frames on end had it, and the longest draw the helper said of them
+	slowest time.Duration
 
 	phase       string
 	since       time.Time
@@ -362,6 +364,8 @@ func (g *turnShaders) present() bool {
 	}
 	if g.active != nil && g.active != by {
 		g.seams.Guard.Unload(g.active.key)
+		slog.Info("display: an add-on's program was drawn", "add-on", g.active.key.Addon, "frames", g.frames, "slowest", g.slowest)
+		g.frames, g.slowest = 0, 0
 	}
 	g.active, g.by, g.drawn = by, nil, by != nil
 	return g.drawn
@@ -385,6 +389,7 @@ func (g *turnShaders) shown(rep screen.SurfaceReport) {
 	case rep.Err != nil:
 		g.seams.Guard.Drew(reg.key, gpu.AddonDrawn{}, rep.Err)
 	case len(rep.Results) > 0:
+		g.frames, g.slowest = g.frames+1, max(g.slowest, rep.Results[0].Drawn.Last)
 		g.seams.Guard.Drew(reg.key, rep.Results[0].Drawn, rep.Results[0].Err)
 	}
 }
@@ -441,7 +446,7 @@ func (g *turnShaders) register(ctx context.Context) {
 		switch {
 		case d.Draw:
 			reg.ok, reg.state = true, addonapi.TurnShaderState{State: addonapi.TurnShaderReady}
-			slog.Info("display: an add-on's program passed its check", "add-on", id, "shader", name)
+			slog.Info("display: an add-on's program passed its check", "add-on", id, "shader", name, "check", d.Detail)
 		case d.Banned:
 			reg.dead, reg.state = true, turnShaderStateOf(d)
 			slog.Warn("display: an add-on's program did not pass its check; its frames are drawn", "add-on", id, "shader", name, "reason", string(d.Reason), "check", d.Detail)

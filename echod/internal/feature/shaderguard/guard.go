@@ -43,9 +43,9 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
-// What the guard holds a shader to. The limits of time are the design's (2d, 2e); the heat is not measured
-// yet, so HeatLimitC is a placeholder to be set once the device's trip points are read, and it is the only
-// place that number is.
+// What the guard holds a shader to. The limits of time are the design's (2d, 2e). On the 2nd gen Show 8 a ring
+// with a cost of 302 takes 1.8 ms a draw and 6 ms at its slowest, and one near the most a source may cost 22 ms,
+// which the check turns down.
 const (
 	// OKAfter is how long a shader runs without being let go before its marker is taken off (state ok).
 	OKAfter = 3 * time.Second
@@ -71,8 +71,9 @@ const (
 	// StoreRetry is how long a file that could not be written is left alone before it is tried again.
 	StoreRetry = time.Minute
 	// HeatLimitC is the temperature (the CPU zone's, in degrees, given as Input.TempC) from which the shaders
-	// pause; HeatRiseK is how much it may rise from the first reading of one run. Not measured.
-	HeatLimitC = 75.0
+	// pause: under 68, from which the kernel of the 2nd gen Show 8 slows the processor down (it rests at about
+	// 35). HeatRiseK is how much it may rise from the first reading of one run; a guess.
+	HeatLimitC = 65.0
 	HeatRiseK  = 12.0
 )
 
@@ -155,8 +156,8 @@ type Decision struct {
 	Banned bool
 	// Retry is the earliest time it is worth asking again, when that is known.
 	Retry time.Time
-	// Detail is what the check said when Register's check did not pass (the text of its error), for a log; it
-	// is empty otherwise, and is not for deciding anything: Reason is.
+	// Detail is what Register's check said, for a log: its times, or the text of its error. It is empty
+	// otherwise, and is not for deciding anything: Reason is.
 	Detail string
 }
 
@@ -319,7 +320,7 @@ func (g *Guard) Register(ctx context.Context, k Key, src string) Decision {
 		return Decision{Reason: OtherGPU, Retry: now.Add(CheckEvery)}
 	}
 	it.checked, it.timeouts = true, 0
-	return Decision{Draw: true}
+	return Decision{Draw: true, Detail: fmt.Sprintf("typical %v, slowest %v", res.Typical, res.Max)}
 }
 
 // checkFailed is what a check that did not pass means for the shader (mu held).

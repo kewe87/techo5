@@ -1143,8 +1143,8 @@ Classic until the next `turn.pack`.
 > promised to upstream.
 >
 > **Experimental.** A Show whose GPU draws its panel (in this fork that is the 2nd gen Show 8) runs a
-> program once it has passed a check there. The limits for time and heat are careful guesses, not measured
-> yet. The Spot, the Shows with the old Mali kernel driver and the fake daemon draw the phase's frames.
+> program once it has passed a check there. How warm it makes the device over a long
+> time has not been measured. The Spot, the Shows with the old Mali kernel driver and the fake daemon draw the phase's frames.
 
 An add-on with `turn.shader` (which needs `turn.style` as well, and `turn1`/`turn3` in its catalog entry's
 `requires`) may give the device a **shader**: a small fragment program in GLSL ES 1.00 that draws a phase

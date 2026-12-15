@@ -143,7 +143,8 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
   a small GLSL program, held to a much smaller language than GLSL by a tokenizer before it goes near a
   compiler (`addonapi.ValidTurnShader`). The 2nd gen Show 8 draws it on the turn's own page once it has passed a
   check on the device; everywhere else, and whenever it may not run (too slow, hot, night), the phase's pictures
-  are drawn. Experimental: its limits for time and heat have not been measured on a device. See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
+  are drawn. Experimental: how warm it
+  makes the device over a long time has not been measured. See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
 
 ### What a device starts with
 
