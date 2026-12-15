@@ -39,7 +39,8 @@ func (r *renderer) skinGrid(s scene) {
 }
 
 // skinBackdrop draws the skin's backdrop behind the home clock: a named backdrop first, else a
-// pack's image background when no photo slideshow is showing on screen.
+// pack's image background when no photo slideshow is showing on screen. What the turn screen rests with has its
+// place in the corner over either (restPlanPlain).
 func (r *renderer) skinBackdrop(s scene) {
 	if b := skinBackdrops[skinBackdropName()]; b != nil {
 		b(r, s)
@@ -53,4 +54,5 @@ func (r *renderer) skinBackdrop(s scene) {
 			draw.Draw(r.dst, image.Rect(0, 0, r.w, r.h), img, image.Point{}, draw.Src)
 		}
 	}
+	r.restPend = r.restPlanPlain(s)
 }

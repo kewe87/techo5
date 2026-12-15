@@ -65,6 +65,21 @@ func (r *renderer) restBackdrop(s scene, line color.RGBA, l restLook) {
 	}
 }
 
+// restPlanPlain is the plan for what the turn screen rests with on a home screen with no grid, in the layout that
+// keeps a corner for it: nil where nothing rests, or behind a clock that fills the middle.
+func (r *renderer) restPlanPlain(s scene) *restPlan {
+	if !commandOn() || restLookNow().none() || !r.jarvisCornerFree(s) || restBlocked(s) {
+		return nil
+	}
+	switch s.style.style() {
+	case styleClassic, styleBig, styleFlip, styleLED, styleGlow, styleNixie, styleStack:
+		return nil
+	}
+	plan := r.restPlanBegin(s)
+	r.restPlanGrid(plan)
+	return plan
+}
+
 // jarvisAtRest draws the ring at rest around cx, cy at scale R, turned to where the minute of now puts
 // it.
 func jarvisAtRest(r *renderer, now time.Time, cx, cy int, R, gain float64) {

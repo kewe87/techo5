@@ -1305,8 +1305,8 @@ the device is still talking:
   page come as they do for any look.
   - `rest` (optional): a turn frame, the still the look rests with. The program gives way to it when the talk is
     over; it stays in the corner of the home screen and of the device's pages where the skin keeps a place free
-    for it (`"layout": "command"`, [skin2](#skin2-the-devices-pages-a-fork-extension)), and stands dimly behind a
-    clock in the middle with the backdrop `grid`. Make it square and as dim as it is to stay; it is made smaller
+    for it (`"layout": "command"`, [skin2](#skin2-the-devices-pages-a-fork-extension)), on any ground of the
+    skin's; behind a clock in the middle it stands dimly, with the backdrop `grid` only. Make it square and as dim as it is to stay; it is made smaller
     for the corner, so 256 pixels a side is plenty. Without it, and elsewhere, the look fades out.
   - `spin` (optional): now and then the still turns once around.
 - `header` (optional): a line across the top of the turn's page, drawn by the device in the skin's accent and in

@@ -6,12 +6,15 @@ import (
 	"image"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 // The Jarvis pack gives the places their animations, and the others give none: the code asks the pack, not the
@@ -112,5 +115,31 @@ func TestPageAnAddonsProgramIsCheckedAsItsOwn(t *testing.T) {
 	a.skinLocked("addon:kit", second)
 	if r := a.reg[second["weather.now"].program()]; r == nil || r.ok {
 		t.Errorf("another source is %+v", r)
+	}
+}
+
+// What a look rests with has its corner on the home screen over any ground of the skin's, not only the grid, and
+// not behind a clock that fills the middle.
+func TestPageAStillRestsOnAPlainHomeScreen(t *testing.T) {
+	k := useDockLook(t, nil, &addonapi.TurnDock{Rest: "still"}, false)
+	useCommandKeep(t)
+	h, _ := useSkinHost(t)
+	if err := config.Set().Screen().TurnStyle(shaderTestStyle); err != nil {
+		t.Fatal(err)
+	}
+	pack, _, err := skinpack.Parse([]byte(strings.Replace(commandSkin, `"backdrop":"grid"`, `"backdrop":""`, 1)), nil, skinpack.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.addons = []addonhost.SkinAddon{{ID: "kit", Name: "Kit"}}
+	h.packs["kit"] = addonhost.SkinPacked{Pack: pack, Gen: 1}
+	refreshAddonSkins()
+	skinPreview = addonSkinPrefix + "kit"
+	applyTheme(current())
+	for style, want := range map[string]bool{styleWords: true, styleClassic: false} {
+		img, _ := pageDraw(scene{now: k.now, phase: "idle", style: styleFacts{kind: style, chosen: true}})
+		if got := lit(img, ringFieldFor(show8Wide, show8High)) > 0; got != want {
+			t.Errorf("%s: the still is there: %v", style, got)
+		}
 	}
 }
