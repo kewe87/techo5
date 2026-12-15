@@ -127,6 +127,9 @@ type screenState struct {
 	homeAskedAt  time.Time
 	tappedAt     time.Time
 	askedInVoice bool
+	// touchedAt is the last time a person touched one of the add-on's own blocks (Touch, Change): answer.call
+	// is allowed for addonapi.ScreenOpenWindow after it.
+	touchedAt time.Time
 	// standinAt is when the device sent page.show (ShowStandIn, standin1): for
 	// addonapi.StandInOpenWindow after it the add-on may screen.open its page once, without counting
 	// against the opens bucket, since the device asked for it.
@@ -137,7 +140,7 @@ const maxVoiceAskHold = 30 * time.Second
 
 func (sc *screenState) clearAsked() {
 	sc.askedAt, sc.homeAskedAt, sc.tappedAt, sc.askedInVoice = time.Time{}, time.Time{}, time.Time{}, false
-	sc.standinAt = time.Time{}
+	sc.standinAt, sc.touchedAt = time.Time{}, time.Time{}
 }
 
 // standinOpen is whether page.show was sent within addonapi.StandInOpenWindow of now.
@@ -818,6 +821,7 @@ func (s *Server) Touch(id, on, block string, rev uint64) bool {
 		return false
 	}
 	s.Asked(id)
+	s.touched(id)
 	s.Emit(id, addonapi.EventTouch, addonapi.TouchEvent{ID: block, On: on})
 	return true
 }
@@ -873,6 +877,7 @@ func (s *Server) Change(id, on, block string, rev uint64, value any) bool {
 		return false
 	}
 	s.Asked(id)
+	s.touched(id)
 	s.Emit(id, addonapi.EventChange, addonapi.ChangeEvent{ID: block, On: on, Value: value})
 	return true
 }
@@ -886,6 +891,15 @@ func (s *Server) Asked(id string) {
 	if a := s.addons[id]; a != nil {
 		now := s.Now()
 		a.screen.askedAt, a.screen.tappedAt, a.screen.askedInVoice = now, now, false
+	}
+	s.mu.Unlock()
+}
+
+// touched is a person's finger on one of the add-on's blocks.
+func (s *Server) touched(id string) {
+	s.mu.Lock()
+	if a := s.addons[id]; a != nil {
+		a.screen.touchedAt = s.Now()
 	}
 	s.mu.Unlock()
 }

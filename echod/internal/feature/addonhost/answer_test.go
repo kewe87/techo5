@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -23,14 +24,16 @@ type house struct {
 	ctx     context.Context
 	asked   [][]string
 	err     error
+	ran     []string
+	rooms   map[string]string
 }
 
-func (h *house) follow(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) error {
+func (h *house) follow(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) (answerLink, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.asked = append(h.asked, ids)
 	if h.err != nil {
-		return h.err
+		return nil, h.err
 	}
 	h.ctx, h.changed, h.removed = ctx, changed, removed
 	for _, id := range ids {
@@ -38,7 +41,20 @@ func (h *house) follow(ctx context.Context, ids []string, changed func(hass.Live
 			changed(e)
 		}
 	}
-	return nil
+	return h, nil
+}
+
+func (h *house) CallService(_ context.Context, domain, service string, data map[string]any) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ran = append(h.ran, fmt.Sprint(domain, ".", service, " ", data))
+	return h.err
+}
+
+func (h *house) Rooms(context.Context) (map[string]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rooms, nil
 }
 
 func (h *house) times() int {

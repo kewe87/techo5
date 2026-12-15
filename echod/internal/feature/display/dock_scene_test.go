@@ -758,13 +758,13 @@ func TestAnswerPaintersTable(t *testing.T) {
 		kinds = append(kinds, k)
 	}
 	slices.Sort(kinds)
-	if !slices.Equal(kinds, []string{"calendar", "custom", "radar", "weather"}) {
+	if !slices.Equal(kinds, []string{"addon", "calendar", "custom", "radar", "weather"}) {
 		t.Fatalf("pages in the table: %v", kinds)
 	}
 	d := &Display{}
 	now := time.Date(2026, 12, 12, 8, 32, 0, 0, time.Local)
 	gens := map[uint64]string{}
-	for _, a := range []answerRef{{kind: "weather"}, {kind: "radar"}, {kind: "calendar"}, {kind: "custom", owner: "notes"}, {kind: "custom", owner: "maps"}} {
+	for _, a := range []answerRef{{kind: "weather"}, {kind: "radar"}, {kind: "calendar"}, {kind: "custom", owner: "notes"}, {kind: "custom", owner: "maps"}, {kind: "addon", owner: "home"}} {
 		p := answerPainters[a.kind](d, a)
 		if !p.Ready(now) || p.Hit(image.Pt(1, 1)) || p.Up(now) {
 			t.Errorf("%s: ready %v, hit %v, up %v of a page nobody asked for", a.want(), p.Ready(now), p.Hit(image.Pt(1, 1)), p.Up(now))

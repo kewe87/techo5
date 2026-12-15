@@ -598,3 +598,13 @@ func yearsAgo(lang string, years int) string {
 		return fmt.Sprintf("%d years ago", years)
 	}
 }
+
+// Decimal is number, written with a point, with the decimal mark lang writes: a point in English and
+// Japanese, a comma in every other language here.
+func Decimal(lang, number string) string {
+	switch lang {
+	case "", "en", "ja":
+		return number
+	}
+	return strings.Replace(number, ".", ",", 1)
+}

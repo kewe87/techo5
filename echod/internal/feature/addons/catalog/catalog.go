@@ -68,7 +68,7 @@ const (
 // docs/addon-wake-plan.md), on every device, "boards2", naming a board added to Boards
 // after the first list (newerBoards: the ThinkSmart View, the Dot 4 and the Dot 5), which an older
 // device would refuse the whole catalog for, and "audio1", an add-on's own audio (audio.play), on
-// every device, and "answer1", the entities an answer is about (answer.entities). A version that
+// every device, and "answer1", the entities an answer is about (answer.entities, answer.control). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
 var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelTurn3, addonapi.LevelSkin1, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelAnswer1, featureBoards2}

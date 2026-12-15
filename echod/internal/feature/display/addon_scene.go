@@ -20,6 +20,7 @@ import (
 	"golang.org/x/image/font"
 	_ "golang.org/x/image/webp" // and WebPs
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/picscale"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
@@ -522,17 +523,18 @@ func (l *sceneLayouter) stepperControls(b *addonapi.Block) int {
 	return 2*l.stepperSide(b) + 2*l.m.gap[2] + w
 }
 
-// stepperValue is a stepper's number as it is drawn, with its unit: as many decimal places as it has.
+// stepperValue is a stepper's number as it is drawn, with its unit: as many decimal places as it has, after
+// the decimal mark of the screen's language. A bare degree sign stands right at the number.
 func stepperValue(b *addonapi.Block) string {
 	v := 0.0
 	if b.Value != nil {
 		v = *b.Value
 	}
-	out := strconv.FormatFloat(v, 'f', -1, 64)
-	if b.Unit != "" {
-		out += " " + b.Unit
+	out := locale.Decimal(screenLang(), strconv.FormatFloat(v, 'f', -1, 64))
+	if b.Unit != "" && b.Unit != "°" {
+		out += " "
 	}
-	return out
+	return out + b.Unit
 }
 
 // columnSize is children one under another in w.

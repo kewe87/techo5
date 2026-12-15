@@ -1,6 +1,10 @@
 package serve
 
-import "github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+import (
+	"context"
+
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
+)
 
 // answers: which Home Assistant entities an answer is about, and their states, told to every add-on
 // granted answer.entities. The device decides which ones and what of them may be told (lib/answerfilter);
@@ -34,6 +38,25 @@ func (s *Server) AnswerState(st addonapi.AnswerState) {
 	for _, id := range s.answerAddons() {
 		s.Emit(id, addonapi.EventAnswerState, st)
 	}
+}
+
+// answerOp is answer.call: something done with one of the last answer's entities, only for a person whose
+// finger was just on the add-on's page or card.
+func (s *Server) answerOp(c *conn, req addonapi.Request) (any, error) {
+	var call addonapi.AnswerCall
+	if err := args(req, &call); err != nil {
+		return nil, err
+	}
+	if s.AnswerControl == nil {
+		return nil, addonapi.Errorf(addonapi.CodeUnavailable, "this device runs no actions for an answer")
+	}
+	s.mu.Lock()
+	at := c.a.screen.touchedAt
+	s.mu.Unlock()
+	if at.IsZero() || s.Now().Sub(at) > addonapi.ScreenOpenWindow {
+		return nil, addonapi.Errorf(addonapi.CodeBusy, "%s is for %v after a touch on the add-on's page or card", addonapi.OpAnswerCall, addonapi.ScreenOpenWindow)
+	}
+	return nil, s.haRun(c, req.Op, func(ctx context.Context) error { return s.AnswerControl(ctx, call) })
 }
 
 // answerAddons is the add-ons told of answers: granted both capabilities, with a connection that has said

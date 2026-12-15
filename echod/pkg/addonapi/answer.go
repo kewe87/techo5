@@ -9,7 +9,16 @@ package addonapi
 // ha.read's are. It is in bold, and needs CapVoiceEvents. What was said is never told.
 const CapAnswerEntities = "answer.entities"
 
-// LevelAnswer1 is answer.entities.
+// CapAnswerControl ("answer1") lets the add-on do a few things with the entities of the last answer
+// (OpAnswerCall): switch a light, set a thermostat. Only right after somebody touched one of its blocks on
+// this device's screen, and never what lets somebody in. It is in bold, and needs CapAnswerEntities and
+// CapScreen.
+const CapAnswerControl = "answer.control"
+
+// OpAnswerCall runs an action on one of the last answer's entities (AnswerCall).
+const OpAnswerCall = "answer.call"
+
+// LevelAnswer1 is answer.entities and answer.control.
 const LevelAnswer1 = "answer1"
 
 const (
@@ -44,4 +53,15 @@ type AnswerState struct {
 	Entity string         `json:"entity"`
 	State  string         `json:"state"`
 	Attrs  map[string]any `json:"attrs,omitempty"`
+	// Area is the name of the room it is in, where Home Assistant has it in one.
+	Area string `json:"area,omitempty"`
+}
+
+// AnswerCall is an answer.call: Action is one of the few its kind of entity has ("turn_on" for a light,
+// docs/addon-api.md), without the domain, which is the entity's.
+type AnswerCall struct {
+	Ask    uint64         `json:"ask"`
+	Entity string         `json:"entity"`
+	Action string         `json:"action"`
+	Data   map[string]any `json:"data,omitempty"`
 }

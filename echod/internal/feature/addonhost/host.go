@@ -162,6 +162,7 @@ func newHost(dir string, root func() string, allowed func(uint32) bool, d *devic
 	h.ha = newHALink()
 	h.srv.HA = h.ha
 	h.answers = h.newAnswers()
+	h.srv.AnswerControl = h.answers.control
 	timer.Get().Owned.Listen(h.timerEvent)
 	hastate.Get().Changed.Listen(func(u hastate.Update) { h.srv.HAChanged(u.Entity, u.Attribute, u.Value) })
 	component.Subscribed.Listen(func(struct{}) { h.ha.subscribed() })

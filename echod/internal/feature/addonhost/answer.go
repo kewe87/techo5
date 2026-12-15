@@ -28,7 +28,7 @@ import (
 type answerTimes struct {
 	after  time.Duration // how long after a turn an answer still belongs to it
 	first  time.Duration // how long the first states are waited for before those that came are told
-	follow time.Duration // how long the states are followed
+	follow time.Duration // how long the states are followed, from the answer or the last thing done with it
 	flush  time.Duration // how often changes are passed on at most
 }
 
@@ -44,7 +44,7 @@ type answers struct {
 	times answerTimes
 	// follow has changed called with each entity as it is and as it changes, until ctx ends: a variable,
 	// so a test needs no Home Assistant.
-	follow func(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) error
+	follow func(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) (answerLink, error)
 	// about is which entities a sentence is about (answer_guess.go); a variable for the same reason.
 	about  func(ctx context.Context, heard string) ([]string, error)
 	wanted func() bool
@@ -59,6 +59,9 @@ type answers struct {
 	shown  []string  // the entities of the last answer
 	ask    uint64
 	cancel context.CancelFunc
+	end    *time.Timer // cancels, when the answer's time is over
+	now    *answerOpen // the answer followed, once it was told (answer_control.go)
+	rooms  answerRooms // kept from one answer to the next
 
 	asked   uint64 // the turn whose words were last asked about
 	replied uint64 // the turn whose reply last began
@@ -153,11 +156,12 @@ func (a *answers) show(list, turn string, seconds int) error {
 func (a *answers) start(ids []string, of uint64, seconds int) {
 	if a.cancel != nil {
 		a.cancel()
+		a.end.Stop()
 	}
-	a.of, a.shown = of, ids
+	a.of, a.shown, a.now = of, ids, nil
 	a.ask++
-	ctx, cancel := context.WithTimeout(context.Background(), a.times.follow)
-	a.cancel = cancel
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel, a.end = cancel, time.AfterFunc(a.times.follow, cancel)
 	go a.run(ctx, cancel, addonapi.AnswerEntities{Ask: a.ask, Voice: of != 0, Entities: ids, Seconds: min(seconds, answerSecondsMax)})
 }
 
@@ -189,12 +193,24 @@ func (a *answers) run(ctx context.Context, cancel context.CancelFunc, ask addona
 			now[id], dirty[id] = e, true
 		}
 	}
-	if err := a.follow(ctx, ask.Entities, put, gone); err != nil {
+	link, err := a.follow(ctx, ask.Entities, put, gone)
+	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("the entities of an answer could not be read", "err", err)
 		}
 		return
 	}
+	// The rooms may come after the first states: what is in one is told again then.
+	var rooms map[string]string
+	go func() {
+		r := a.rooms.of(ctx, link)
+		mu.Lock()
+		defer mu.Unlock()
+		rooms = r
+		for id := range now {
+			dirty[id] = dirty[id] || r[id] != ""
+		}
+	}()
 	select {
 	case <-all:
 	case <-time.After(a.times.first): // one that Home Assistant does not have never comes
@@ -213,9 +229,16 @@ func (a *answers) run(ctx context.Context, cancel context.CancelFunc, ask addona
 		slog.Info("none of an answer's entities can be shown")
 		return
 	}
-	if !a.current(ask.Ask, func() { a.tell(ask) }) {
+	open := &answerOpen{ask: ask.Ask, link: link, attrs: func(id string) (map[string]any, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		e, ok := now[id]
+		return e.Attrs, ok && slices.Contains(ask.Entities, id) && answerfilter.Allowed(id, e.Attrs)
+	}}
+	if !a.current(ask.Ask, func() { a.now = open; a.tell(ask) }) {
 		return
 	}
+	defer a.current(ask.Ask, func() { a.now = nil })
 	t := time.NewTicker(a.times.flush)
 	defer t.Stop()
 	for {
@@ -225,7 +248,7 @@ func (a *answers) run(ctx context.Context, cancel context.CancelFunc, ask addona
 			e := now[id]
 			// One that became something else meanwhile is not told of again.
 			if dirty[id] && answerfilter.Allowed(id, e.Attrs) {
-				out = append(out, addonapi.AnswerState{Ask: ask.Ask, Entity: id, State: answerfilter.Text(e.State), Attrs: answerfilter.Attrs(id, e.Attrs)})
+				out = append(out, addonapi.AnswerState{Ask: ask.Ask, Entity: id, State: answerfilter.Text(e.State), Attrs: answerfilter.Attrs(id, e.Attrs), Area: answerfilter.Text(rooms[id])})
 			}
 		}
 		clear(dirty)
@@ -255,17 +278,17 @@ func (a *answers) current(ask uint64, fn func()) bool {
 }
 
 // followLive follows entities over a connection of its own to Home Assistant, closed when ctx ends.
-func followLive(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) error {
+func followLive(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) (answerLink, error) {
 	if !hass.Get().Ready() {
-		return errors.New("this device is not signed in to Home Assistant")
+		return nil, errors.New("this device is not signed in to Home Assistant")
 	}
 	live, err := hass.Get().OpenLive(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := live.FollowEntities(ctx, ids, changed, removed); err != nil {
 		live.Close()
-		return err
+		return nil, err
 	}
-	return nil
+	return liveLink{live}, nil
 }

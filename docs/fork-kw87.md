@@ -146,6 +146,22 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
   are drawn. Experimental: how warm it
   makes the device over a long time has not been measured. See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
 
+### The devices an answer is about
+
+Ask for a light or a temperature, and an add-on can show it while the device answers (`answer1`, not upstream's API):
+
+- **The firmware tells an add-on which Home Assistant entities the answer is about**, with their state and the room
+  each is in, for two minutes (`answer.entities`). It learns them from the action `show_entities`, which a language
+  model's tool or an automation calls, or from Home Assistant's own reply where no language model answers.
+- **The add-on's page may have controls that work** (`answer.control`): a switch, a brightness, a thermostat's
+  setpoint and mode, a blind. Only for the entities of that answer, and only within five seconds of a touch on the
+  page. Locks, alarms, scenes and scripts are refused; a door, garage, gate or window can be stopped and closed, and
+  not opened.
+- **With the Jarvis turn screen, the page stands in the frame of the weather and the calendar**, and the ring shrinks
+  into its corner beside it.
+
+The firmware brings no such page itself. See [the add-on interface](addon-api.md).
+
 ### What a device starts with
 
 On the Show's builds (Echo Show, Skylight, ThinkSmart; not the Spot, the Dots or the Panel, which keep upstream's

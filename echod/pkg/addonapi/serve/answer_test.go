@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -71,5 +72,37 @@ func TestAnswersNeedTheirCapabilities(t *testing.T) {
 			t.Errorf("%v: open: %v", caps, err)
 		}
 		r.s.Close("meals")
+	}
+}
+
+// Something is done with an answer's entities only for a finger that was just on the add-on's page.
+func TestAnAnswerIsControlledByTouch(t *testing.T) {
+	r, c := answerRig(t, addonapi.CapScreen, addonapi.CapVoiceEvents, addonapi.CapAnswerEntities, addonapi.CapAnswerControl)
+	call := addonapi.AnswerCall{Ask: 1, Entity: "light.example", Action: "turn_on"}
+	ran := 0
+	r.s.AnswerControl = func(_ context.Context, got addonapi.AnswerCall) error {
+		if got.Entity != call.Entity || got.Action != call.Action || got.Ask != call.Ask {
+			t.Errorf("asked to run %+v", got)
+		}
+		ran++
+		return nil
+	}
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Entities: []string{call.Entity}, Seconds: 20})
+	r.s.Asked("meals") // its tile, which is no block of its own
+	if err := c.AnswerCall(ctx(t), call); code(err) != addonapi.CodeBusy || ran != 0 {
+		t.Errorf("untouched: %v, ran %d", err, ran)
+	}
+	r.s.touched("meals")
+	if err := c.AnswerCall(ctx(t), call); err != nil || ran != 1 {
+		t.Errorf("after a touch: %v, ran %d", err, ran)
+	}
+	r.advance(addonapi.ScreenOpenWindow + time.Second)
+	if err := c.AnswerCall(ctx(t), call); code(err) != addonapi.CodeBusy || ran != 1 {
+		t.Errorf("long after: %v, ran %d", err, ran)
+	}
+
+	_, c = answerRig(t, addonapi.CapScreen, addonapi.CapVoiceEvents, addonapi.CapAnswerEntities)
+	if err := c.AnswerCall(ctx(t), call); code(err) != addonapi.CodeDenied {
+		t.Errorf("without the capability: %v", err)
 	}
 }

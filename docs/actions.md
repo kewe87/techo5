@@ -2441,7 +2441,7 @@ action on each device. What a phone notification does maps onto it like this:
 ## Showing the entities an answer is about
 
 `esphome.<node>_show_entities` hands Home Assistant entities to the add-ons on this device that show them
-(the [`answer.entities`](addon-api.md#answers-answer1) capability): the light a voice command switched on,
+(the [`answer.entities`](addon-api.md#answers-answer1) capability), and may have switches for them: the light a voice command switched on,
 or the temperature somebody asked for. The device draws nothing for it by itself; without such an add-on
 the action does nothing. It is on the devices with a screen, and the device has to be signed in to Home
 Assistant ([setup](setup.md)), as it reads the states itself.

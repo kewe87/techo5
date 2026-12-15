@@ -130,6 +130,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	d.srv = s
 	d.ha = newFakeHA(d)
 	s.HA = d.ha
+	s.AnswerControl = d.answerCall
 	// A dot has no screen, and refuses the screen's, libraries' and radio's ops as a device does.
 	if family != "dot" {
 		s.SetScreen(fakeScreen{d: d})
@@ -230,6 +231,8 @@ type fake struct {
 	// What the device's voice is doing, as the keyboard says it: its phase and the turn's words so far.
 	voice addonapi.VoiceEvent
 	ask   uint64 // the number of the last answer (answer.entities)
+	// told is the attributes of each of its entities, as the keyboard gave them, for answer.call.
+	told map[string]map[string]any
 
 	// Stage 4: the device's state, its alarms and its locale, as the keyboard sets them (device.go).
 	state  addonapi.DeviceState
@@ -610,6 +613,10 @@ func (d *fake) answerKeys(rest string) {
 		}
 		d.mu.Lock()
 		d.ask++
+		d.told = map[string]map[string]any{}
+		for _, id := range ids {
+			d.told[id] = nil
+		}
 		a := addonapi.AnswerEntities{Ask: d.ask, Voice: d.voice.State != "" && d.voice.State != addonapi.VoiceIdle, Entities: ids, Seconds: 20}
 		d.mu.Unlock()
 		d.srv.Answer(a)
@@ -629,15 +636,40 @@ func (d *fake) answerKeys(rest string) {
 		d.say("a device tells an add-on nothing of %q with these attributes (a sensor needs its device_class)", id)
 		return
 	}
+	area, _ := attrs["area"].(string)
 	d.mu.Lock()
 	ask := d.ask
+	if _, ok := d.told[id]; ok {
+		d.told[id] = attrs
+	}
 	d.mu.Unlock()
 	if ask == 0 {
 		d.say("there is no answer yet; answer ENTITY... makes one")
 		return
 	}
-	d.srv.AnswerState(addonapi.AnswerState{Ask: ask, Entity: id, State: answerfilter.Text(state), Attrs: answerfilter.Attrs(id, attrs)})
+	d.srv.AnswerState(addonapi.AnswerState{Ask: ask, Entity: id, State: answerfilter.Text(state), Attrs: answerfilter.Attrs(id, attrs), Area: answerfilter.Text(area)})
 	d.say("%s is %s", id, state)
+}
+
+// answerCall is answer.call, held to what a device would run. It changes nothing: what comes of it is the
+// keyboard's to say (answer state).
+func (d *fake) answerCall(_ context.Context, call addonapi.AnswerCall) error {
+	d.mu.Lock()
+	attrs, ok := d.told[call.Entity]
+	ask := d.ask
+	d.mu.Unlock()
+	switch {
+	case call.Ask != ask:
+		return addonapi.Errorf(addonapi.CodeUnavailable, "the answer is over, or another took its place")
+	case !ok:
+		return addonapi.Errorf(addonapi.CodeDenied, "%q is not one of the answer's entities", call.Entity)
+	}
+	data, err := answerfilter.Control(call.Entity, call.Action, call.Data, attrs)
+	if err != nil {
+		return addonapi.Errorf(addonapi.CodeDenied, "%v", err)
+	}
+	d.say("has Home Assistant run %s.%s on %s %v", answerfilter.Domain(call.Entity), call.Action, call.Entity, data)
+	return nil
 }
 
 const help = `the keyboard's commands:

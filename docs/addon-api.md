@@ -115,7 +115,8 @@ Each is one line on the consent screen, word for word:
 | `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
-| `answer.entities` | **Is told which Home Assistant entities an answer is about, whichever they are, and the state they are in for two minutes: lights, locks, temperatures and the like, never cameras, people or calendars, and never what was said.** | the `answer.entities` and `answer.state` events (requires `voice1` and `answer1`; only beside `voice.events`; never sent on the Dots) |
+| `answer.entities` | **Is told which Home Assistant entities an answer is about, whichever they are, the rooms they are in, and the state they are in for two minutes: lights, locks, temperatures and the like, never cameras, people or calendars, and never what was said.** | the `answer.entities` and `answer.state` events (requires `voice1` and `answer1`; only beside `voice.events`; never sent on the Dots) |
+| `answer.control` | **Controls the Home Assistant entities an answer is about when somebody touches its page or card, and is told their state for as long as that goes on: lights, switches, fans, heating, blinds and volume. Never locks, alarms, scenes or scripts, and it opens nothing Home Assistant has as a door, garage, gate or window.** | `answer.call` (requires `answer1`; only beside `answer.entities` and `screen`) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
 | `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -127,7 +128,7 @@ Each is one line on the consent screen, word for word:
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`turn.shader`, `voice.transcripts`, `answer.entities`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+`turn.shader`, `voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
@@ -217,7 +218,7 @@ at all is answered with id 0.
 | Code | Means |
 | --- | --- |
 | `bad_request` | the arguments are wrong, or the first request wasn't `hello` |
-| `denied` | the capability for it was not granted; for `ha.get` and `ha.call`, also an entity, attribute or action its `ha_read` or `ha_call` does not list |
+| `denied` | the capability for it was not granted; for `answer.call`, also an entity or an action that is not for it; for `ha.get` and `ha.call`, also an entity, attribute or action its `ha_read` or `ha_call` does not list |
 | `unknown_op` | no such op at this level |
 | `too_large` | a message, or a field, past its limit |
 | `rate_limited` | past a rate limit |
@@ -2183,11 +2184,13 @@ once Home Assistant has taken the question). An entity Home Assistant does not h
 ### answer.state
 
 ```json
-{"ask": 7, "entity": "light.example", "state": "on", "attrs": {"friendly_name": "Example", "brightness": 128}}
+{"ask": 7, "entity": "light.example", "state": "on", "attrs": {"friendly_name": "Example", "brightness": 128}, "area": "Living room"}
 ```
 
 One for each entity right after `answer.entities`, and again whenever it changes, at most 5 a second for
-each, for 2 minutes or until the next answer. `attrs` is whole each time. An entity that goes away is
+each, for 2 minutes or until the next answer; each `answer.call` starts the 2 minutes again. `attrs` is
+whole each time. `area` is the name of the entity's room, or of its device's, and absent where it has none;
+the first event may come without it and be followed by one with it. An entity that goes away is
 `unavailable`.
 
 A light switched on by voice can still be `off` in the first event and `on` in the next: the action may
@@ -2200,6 +2203,33 @@ once for 5 seconds after `answer.entities`, and where it came during a voice tur
 the turn ends. So: set the page with what `answer.state` said, call `screen.open`, and after `seconds` call
 `screen.close`. Where a page is already up in answer to the last one, setting it anew is enough. An answer
 does not allow `screen.hold`, and the red night clock stays as it is.
+
+### answer.call
+
+```json
+{"op": "answer.call", "args": {"ask": 7, "entity": "light.example", "action": "turn_on", "data": {"brightness_pct": 40}}}
+```
+
+With `answer.control` beside `answer.entities` and `screen`, the add-on's page can have switches that work.
+It answers once Home Assistant has run the action; the new state comes as an `answer.state`. It is for 5
+seconds after somebody touched one of the add-on's blocks on this device's screen (`touch`, `change`), and
+`busy` at any other time: an add-on does nothing with an answer by itself. `entity` is one `answer.entities`
+named (`denied` otherwise) and `ask` the last answer's, while it is followed (`unavailable` otherwise).
+`action` goes without the domain, which is the entity's:
+
+| Entity | Actions, with their `data` |
+| --- | --- |
+| `light` | `turn_on` (`brightness_pct`, 1 to 100, if you like), `turn_off` |
+| `switch`, `input_boolean` | `turn_on`, `turn_off` |
+| `fan` | `turn_on`, `turn_off`, `set_percentage` (`percentage`) |
+| `humidifier` | `turn_on`, `turn_off`, `set_humidity` (`humidity`) |
+| `cover` | `open_cover`, `close_cover`, `stop_cover`, `set_cover_position` (`position`); one of the class `door`, `garage`, `gate` or `window` only `close_cover` and `stop_cover` |
+| `climate` | `set_temperature` (`temperature`, or `target_temp_low` and `target_temp_high`, from its `min_temp` to its `max_temp`), `set_hvac_mode` (`hvac_mode`, one of its `hvac_modes`) |
+| `media_player` | `media_play`, `media_pause`, `volume_set` (`volume_level`, 0 to 1) |
+
+Anything else is `denied`: locks, alarms, valves, scenes and scripts cannot be used this way. The calls count
+with `ha.call`'s: 5 at once, then one a second (`rate_limited`), and 4 waiting (`busy`). A row of taps on a
+stepper is best sent as one call, a moment after the last.
 
 ### What is told
 
@@ -2226,7 +2256,8 @@ most 200 characters and a list at most 16 values.
 
 `answer light.example sensor.example_temperature` is an answer about two entities, and
 `answer state sensor.example_temperature 21.5 {"device_class": "temperature", "unit_of_measurement": "°C"}`
-what one of them says.
+what one of them says. An `"area"` among them is its room. An `answer.call` is checked as a device checks it
+and logged, and changes nothing: the next `answer state` is yours to type.
 
 ## Stage 3: Home Assistant
 
