@@ -216,11 +216,19 @@ source's key is believed for that source's catalog alone. Not yet run on a devic
 The kernel is upstream's of the release it is built on, byte for byte (its image is the same file as in v1.6.73; the
 source archive is upstream's too). The root filesystem is upstream's, member by member, with these
 differences: **Tailscale and Spotify Connect are left out** (their features report that they are not available,
-the code is unchanged), the daemon `usr/local/bin/techo5` and the GPU helper `usr/local/bin/techo5-gpu` are this
+the code is unchanged; [as add-ons](#tailscale-and-spotify-connect) they are in preparation), the daemon `usr/local/bin/techo5` and the GPU helper `usr/local/bin/techo5-gpu` are this
 fork's builds (mode and owner as upstream's), and `etc/techo5-release` names the fork's version and commit. Nothing
 else differs. Releases are built on the maintainer's computer and signed
 there; unlike upstream's, they carry no build provenance for the kernel and the root filesystem, which are
 upstream's files.
+
+### Tailscale and Spotify Connect
+
+This edition keeps to the core: what can be an add-on is to come as one, and the firmware knows nothing of any one
+add-on. Two add-ons are being made for what is left out: **Spotify Connect**, and **Tailscale** as the way in for a
+Home Assistant somewhere else. Neither needs root, and neither needs anything from this fork: they use the add-on
+interface every TECHO5 has. They have passed their tests on a computer and start on an Echo Show 8 2nd gen; playing
+music and joining a real tailnet have not been tried on a device yet, and they are not released.
 
 ## What has been tried
 
