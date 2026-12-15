@@ -8,10 +8,32 @@
 
 <p align="center">
   <b>This is a fork</b> of <a href="https://github.com/HuskerMinion/techo5">HuskerMinion/techo5</a>, with a Jarvis look
-  for the Echo Show 8 2nd gen, its ring drawn and animated by the GPU, and weather, rain map and calendar pages laid
-  out anew for it (skin Jarvis, Show 8 only). Built on TECHO5 v1.6.76. What is different, and what has been tried:
-  <a href="docs/fork-kw87.md">docs/fork-kw87.md</a>.
+  for the Echo Show 8 2nd gen: a ring the GPU draws and animates, and weather, rain map and calendar pages laid out
+  anew for it.
 </p>
+
+<p align="center">
+  <img src="docs/images/pages/talk.gif" alt="The home screen; the ring grows out of the corner and listens, thinks and answers; the weather page comes up and the ring shrinks into the bottom left corner, where it stays" width="640">
+</p>
+
+> [!IMPORTANT]
+> **Tested on one device only: the Echo Show 8 2nd gen (`athena`, A8H3N2). It runs great there.**
+> Every other build of this fork is **experimental**: it compiles and passes the automatic tests, and we have not run
+> it on a device. This fork's releases hold files for the Echo Show 8 2nd gen only. For any other device take
+> [the original](https://github.com/HuskerMinion/techo5). What the rest of this page says about other devices
+> ("in daily use", "working on one unit") is the original project's experience, not this fork's.
+
+| | TECHO5 | Jarvis Edition |
+|---|---|---|
+| **Talking to it** | Several turn screens, Classic at first | The Jarvis ring, drawn by the GPU, from the start |
+| **After a talk** | The turn screen goes | The ring shrinks into the corner and stays, on the home screen and on every page |
+| **Weather, rain map, calendar** | Every skin the same layout | A layout of their own in the skin Jarvis, with small animations |
+| **Wake word of a new device** | Alexa | Hey Jarvis |
+| **Tailscale, Spotify Connect** | In the image | Left out |
+| **Tested on** | [Many devices](#techo5-devices) | Echo Show 8 2nd gen only |
+
+Pictures side by side, every difference and how to go back: **[docs/fork-kw87.md](docs/fork-kw87.md)**.
+Installing: [the latest release](https://github.com/kewe87/techo5/releases/latest) says how.
 
 ## Thanks
 
@@ -70,6 +92,11 @@ kamakiri open the 2016–2021 MediaTek Echos, saiyaku-athena opens the Show 8 2n
 [firebreak](https://github.com/Gamer92000/firebreak) opens the 2022 Echo Dot 5th gen and, through its
 Echo 4th gen route adapted, the 2020 Echo Dot 4th gen. The Echo 4th gen itself (`laser`) has an unlock
 but no port yet. All of them run the same daemon:
+
+<a id="techo5-devices"></a>
+
+> **The Status column is the original project's.** This fork has been tested on the Echo Show 8 2nd gen only; its
+> builds for every other device here are experimental.
 
 | Device | Model | Repository | Status |
 |---|---|---|---|
@@ -770,6 +797,11 @@ needs no such helper. The built-in processing has improved a lot over the releas
 getting better.
 
 ## Install
+
+> **This section is the original's and installs the original.** This fork's releases are for the Echo Show 8 2nd gen
+> only: a unit that runs TECHO5 already takes one as
+> [the release page](https://github.com/kewe87/techo5/releases/latest) says, a new one is set up first as in
+> [docs/install-athena.md](docs/install-athena.md).
 
 **New to this? Start with [Getting started](docs/getting-started.md)**: every step from a stock Echo
 Show 5, Dot or Spot, with the unlock guides linked, what to check after each step, and notes for

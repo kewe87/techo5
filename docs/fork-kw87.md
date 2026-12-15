@@ -1,7 +1,7 @@
 # TECHO5 Jarvis Edition (this fork)
 
 This repository is a fork of [HuskerMinion/techo5](https://github.com/HuskerMinion/techo5), kept by
-[kewe87](https://github.com/kewe87). It is TECHO5 with a few additions, made for one device and tried on it: an
+[kewe87](https://github.com/kewe87). It is TECHO5 with a few additions, made for one device and tested on it: the
 **Echo Show 8 2nd gen**. Everything else is TECHO5 as it is upstream, under the same MIT license, and the credit
 for it is the original authors'.
 
@@ -15,6 +15,29 @@ the name TECHO5 (paths, services, binaries, the Go module, the add-on API, the u
 original and running its add-ons keep working.
 
 > **Disclaimer.** This is an independent, non-commercial fan project. It is not affiliated with, endorsed by or sponsored by Marvel, The Walt Disney Company or their affiliates. "J.A.R.V.I.S." is used only to describe the style of the look; all trademarks belong to their owners. No artwork, logos, audio or footage from any film or franchise is included: every graphic is drawn by code.
+
+## Which devices
+
+| Device | This fork |
+|---|---|
+| **Echo Show 8 2nd gen** (`athena`, A8H3N2) | **Tested, and runs great.** The releases are for this device |
+| Every other device TECHO5 runs on (the other Shows, the Spot, the Dots, the Echo, the Input, ThinkSmart View, Skylight, the Panel app) | **Experimental.** Compiles and passes the automatic tests; never run on a device by us, and no release files. Take [the original](https://github.com/HuskerMinion/techo5) |
+
+## At a glance
+
+![A talk: the home screen, the ring listens, thinks and answers, the weather page comes up and the ring shrinks into the corner and stays](images/pages/talk.gif)
+
+The same made-up data in TECHO5's own look (no skin, its defaults) and in this edition's:
+
+| TECHO5 | Jarvis Edition |
+|---|---|
+| ![Home screen, TECHO5](images/pages/techo5-home.png) | ![Home screen, Jarvis Edition](images/pages/jarvis-home.png) |
+| ![Weather, TECHO5](images/pages/techo5-weather.png) | ![Weather, Jarvis Edition](images/pages/jarvis-weather.png) |
+| ![Rain map, TECHO5](images/pages/techo5-radar.png) | ![Rain map, Jarvis Edition](images/pages/jarvis-radar.png) |
+| ![Calendar, TECHO5](images/pages/techo5-calendar.png) | ![Calendar, Jarvis Edition](images/pages/jarvis-calendar.png) |
+
+The pictures are drawn by the daemon's own code on a computer
+([how](images/pages/README.md)); the moving ones do not show the pace on the device.
 
 ## Thanks
 
@@ -46,8 +69,7 @@ add-ons, see [techo5-jarvis](#as-an-add-on) below).
 "Radar" key opens) and the calendar are laid out anew for that skin, in one frame: the name of the page and the
 time at the top, a column on the left, a board with corner brackets, and the small ring at the bottom left. The
 skin's pack names the layout (`"pages": {"layout": "command"}`, `skinpacks/jarvis.json`); every other skin, and
-every other device, has these pages as they were. The pictures below are rendered from example data (the screen
-language is German).
+every other device, has these pages as they were. The pictures are [above](#at-a-glance).
 
 - **Weather.** Today fills the column: the picture of the sky, the reading, the words, the day's high and low and
   the chance of rain. The next five days are rows on the board, each with a bar for its range of temperature,
@@ -61,10 +83,6 @@ language is German).
   the narrow column and the broad board, Day and Coming up the wide column. What a finger can do is what it could
   before. The Day is always on its hours here: the list the "Day timeline" switch turns on is not drawn in this
   layout.
-
-![The weather page of the skin Jarvis](images/pages/jarvis-weather.png)
-![The rain map of the skin Jarvis; a plain ground stands in for the map](images/pages/jarvis-radar.png)
-![The calendar of the skin Jarvis, Month](images/pages/jarvis-calendar.png)
 
 **The ring stays.** In this layout the ring is small, at the bottom left, on the home screen and on every page
 that is up. After a talk it does not go: it comes into the corner and stays there. (In the other layouts it is in
@@ -81,6 +99,10 @@ helper, the shader guard says no, the helper is lost) the still stays whole and 
 two places run at once, a run lasts at most 115 s and rests 2.5 s, and the animations stop softly after two
 minutes in which nobody used the device or spoke to it. They are the device's own: add-ons cannot use them. How
 much they cost has not been measured here, and nothing is claimed about it.
+
+![The rain map's loop with the pulse at home](images/pages/radar.gif)
+
+![The six skies: clear, cloudy, rain, snow, fog, storm](images/pages/sky.gif)
 
 ### The ring drawn by the GPU
 
@@ -105,7 +127,9 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
 
 - **A pack is drawn at the pace it asks for**, up to 30 frames a second (it was at most about 15), counted from the
   start of one frame to the next. Measured on the Show 8 2nd gen with one add-on's look: 6.4 frames a second
-  before, 13.7 after.
+  before, 13.7 with release v1.6.76.1_kw87. The code here has changed since: after a frame it now waits at least as
+  long as the frame took to draw, so that a look that is dear to draw leaves the processor half of the time. Such a
+  look is slower than in that release; it has not been measured again.
 - **A level between two loud steps draws both**, so a swell passes from one step to the next.
 - **Drawing programs for a look (`turn3`, `turn.shader`), not upstream's API**: an add-on may give a phase
   a small GLSL program, held to a much smaller language than GLSL by a tokenizer before it goes near a
@@ -188,10 +212,10 @@ upstream's files.
 
 ## What has been tried
 
-Only the **Echo Show 8 2nd gen**, on its Mali-G72. The Spot, the Dots, the Panel and the other Shows build and pass
-their tests here (every device's build tags), and have not run on a device. The GPU effects have run on one GPU.
-The new pages, the ring in the corner and the page animations are shown above as the daemon's tests draw them from
-example data; this page gives no figures for their load on the device.
+Only the **Echo Show 8 2nd gen**, on its Mali-G72, and there it runs great. The Spot, the Dots, the Panel and the
+other Shows build and pass their tests here (every device's build tags), and have not run on a device: take them as
+experimental. The GPU effects have run on one GPU. This page gives no figures for the load of the new pages, the ring
+in the corner and the page animations on the device.
 
 ## As an add-on
 
@@ -207,13 +231,14 @@ changes to add-on turn looks above offered to upstream, with their numbers.
 
 ## Keeping up with upstream
 
-This fork is built on TECHO5 v1.6.76 (the release's root filesystem and kernel) and on the original's code up to
-commit `34e64cba`, eleven commits after the tag, with the changes above on top. What those eleven bring that is not
-for another device: the speaker's write thread runs at nice -10 and add-ons at nice 10, so an add-on that fills the
-CPU no longer starves the speaker (the original's measurement: crackle on a Show 5 2nd gen); a video controller stops
-only its own video or pending question; the setup page's Resources tries again when the connection comes back. The
-rest is for other devices (the Show 5 2nd gen on Linux 6.18, an Echo Dot 5th gen updating in place, the Dot 4th gen
-in the Dot releases) or for tests and documents. None of the changes to the root filesystem's scripts in that range
-is for the Show 8: they are for the Show 5 2nd gen, so this release's root filesystem keeps upstream's v1.6.76
-scripts. Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the
-catalogs (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
+The release v1.6.76.1_kw87 is built on TECHO5 v1.6.76 (its root filesystem and kernel) and on the original's code up
+to commit `34e64cba`, eleven commits after the tag.
+
+The code on `main` is further than that release: it holds the original's up to commit `1f05c1ed`, thirty commits more,
+and has not run on a device yet. What they bring for a Show, among others: running timers on Now Playing; history
+graphs, a vacuum's sheet and cover art on the Tessera dashboard; camera snapshots in the camera's own shape; a choice
+of the clock styles a swipe goes through; weather art between photos; the wake sound waiting for Home Assistant's
+Voice Support; and phone accounts behind a session border controller. They are in no release of this fork yet.
+
+Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
+(`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
