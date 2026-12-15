@@ -206,6 +206,10 @@ what appears in the Add-ons card, as it does for any other device; an add-on is 
 owner agrees to what it asks for, and every file it downloads (its manifest, binary and extra files) is checked
 against the size and SHA-256 the catalog gives; and firmware comes from this fork alone.
 
+**More add-on sources.** A device can take add-ons from other sources beside the original's: hold a source's QR code
+up to the Show's camera, or type its address, and trust its key once ([how](setup.md#more-than-one-source)). A
+source's key is believed for that source's catalog alone. Not yet run on a device, nor in a release.
+
 ### What a release holds
 
 The kernel is upstream's of the release it is built on, byte for byte (its image is the same file as in v1.6.73; the

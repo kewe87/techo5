@@ -164,6 +164,9 @@ type scene struct {
 	// qrscan is the QR scan while it is up (qrscan_page.go), over everything but a call.
 	qrscan *qrScanView
 
+	// sources is the add-on sources' page while it is up (addonsources_page.go), under the camera's.
+	sources *sourcesView
+
 	// portal is the sign-in page of a hotel's or guest network while it is up (portal_page.go), over
 	// everything but a call, a ring, the PIN pad and the setup page's questions.
 	portal *portalView
@@ -986,6 +989,13 @@ func (r *renderer) draw(s scene) {
 		}
 	}()
 
+	if s.sources != nil {
+		r.sourcesPageDraw(s)
+		if s.showVolume {
+			r.volumeBar(s)
+		}
+		return
+	}
 	if s.camtest != nil {
 		r.cameraTestPage(s)
 		if s.showVolume {

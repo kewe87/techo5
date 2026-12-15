@@ -85,6 +85,19 @@ func (d *Display) handleBTKey(k btKey) {
 		return
 	}
 
+	if d.sourcesUp() && !d.qrScanUp() {
+		if tok, ok := k.touchToken(); ok {
+			d.mu.Lock()
+			d.touchedAt = now
+			if d.sources != nil {
+				d.sources.shift = false // the key came as it was typed
+			}
+			d.mu.Unlock()
+			d.sourcesKey(tok)
+		}
+		return
+	}
+
 	if d.qrScanUp() || d.cameraTestUp() || d.customShowing() || d.deckShowing() || d.addonPageShowing() {
 		return
 	}

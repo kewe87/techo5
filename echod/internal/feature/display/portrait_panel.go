@@ -264,7 +264,7 @@ func tallClear(s *scene) bool {
 	}
 	page := s.showVideo || (s.redClockFace() && s.camtest == nil && s.qrscan == nil) || s.callPageUp() || s.ring.any() ||
 		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.bt.Pairing || s.qrscan != nil ||
-		s.showWifi || s.camtest != nil || s.showSheet || s.showCamera || s.showAlert || s.showCalendar ||
+		s.showWifi || s.camtest != nil || s.sources != nil || s.showSheet || s.showCamera || s.showAlert || s.showCalendar ||
 		s.addonPage != nil || s.custom.name != "" || s.showCast || s.showDeck || s.showRadar || s.showWeather
 	over := s.call.Phase != phone.Idle || s.announceRecording || s.showAnnouncement || s.showReminder ||
 		s.showNotification || s.popup != nil || s.updateActive || s.appsPop || s.cue != "" || s.photoHide != nil

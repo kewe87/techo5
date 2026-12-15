@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
@@ -492,5 +494,15 @@ func TestThereIsALimitToSources(t *testing.T) {
 	asked.ID, asked.Address = sourceID("example.org"), "example.org"
 	if err := r.m.TrustSource(context.Background(), asked); !errors.Is(err, ErrSourcesFull) || len(r.m.Sources()) != maxSources {
 		t.Errorf("one asked about before the list filled: %v", err)
+	}
+}
+
+// Every error of adding a source has words, on the device and the setup page both.
+func TestSourceErrorsHaveWords(t *testing.T) {
+	for _, err := range []error{ErrSourceAddress, ErrNoSource, ErrSourceInvalid, ErrSourceKey, ErrSourceSigned, ErrSourcesFull, ErrSourceHave,
+		fmt.Errorf("%w: timeout", ErrSourceOffline)} {
+		if key := SourceErrorKey(err); key == "" || !slices.Contains(locale.Keys("addonsrc_err_"), key) {
+			t.Errorf("%v: no words (%q)", err, key)
+		}
 	}
 }

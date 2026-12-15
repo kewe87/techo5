@@ -21,6 +21,9 @@
 // by, so an entry is never typed by hand; with -file as well, the pin is an extra file's, under that
 // name (catalog.File).
 //
+// For a source of add-ons of one's own (feature/addons, sources.go), -new-key makes a key to sign with,
+// and -source writes source.json, the source's name and public key, beside the signed files.
+//
 // A catalog never holds an add-on's shader source (turn.shader, a fork extension): the add-on sends it
 // when it runs, and the catalog entry only pins its binary and says it has the capability. So a catalog
 // cannot be held to the shader rules, and a reviewer checks the source itself with -shader, which runs
@@ -28,7 +31,9 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -57,6 +62,8 @@ func main() {
 		file     = flag.String("file", "", "with -pin: the name an extra file is installed under, to print its pin as an entry's \"files\" lists it")
 		shader   = flag.String("shader", "", "an add-on's shader source (turn.shader) to check as a device checks it, and nothing else")
 	)
+	newKey := flag.String("new-key", "", "make a signing key for an add-on source of your own, into this new file, and nothing else")
+	source := flag.String("source", "", "with -out: the name of an add-on source of your own, to write its source.json too")
 	flag.Var(&previous, "previous", "a catalog published now, of either format, whose serial this one has to be above; once for each")
 	flag.Parse()
 
@@ -66,6 +73,17 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+	if *newKey != "" {
+		if err := makeKey(*newKey); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *source != "" && (*out == "" || !catalog.ValidSourceName(*source)) {
+		fmt.Fprintln(os.Stderr, "mkcatalog: -source goes with -out, and is a name of at most 40 printable characters")
+		os.Exit(1)
 	}
 	if *manifest != "" {
 		if err := checkManifest(os.Stderr, *manifest, *in); err != nil {
@@ -89,6 +107,53 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if *source != "" {
+		if err := writeSource(os.Stderr, *out, *source, *signKey); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+}
+
+// makeKey writes a new signing key, as update.Sign reads one, to a file that is not there yet.
+func makeKey(path string) error {
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(base64.StdEncoding.EncodeToString(key.Seed()) + "\n")
+	return errors.Join(err, f.Close())
+}
+
+// writeSource writes source.json for the key the catalog was signed with, and says what the source's
+// link ends in, which lets a device check the key (a QR code of the link adds the source).
+func writeSource(w io.Writer, out, name, keyFile string) error {
+	b, err := os.ReadFile(keyFile)
+	if err != nil {
+		return err
+	}
+	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return errors.New("mkcatalog: the signing key does not read")
+	}
+	public := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
+	body, err := json.MarshalIndent(struct {
+		Name string `json:"name"`
+		Key  string `json:"key"`
+	}{name, base64.StdEncoding.EncodeToString(public)}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "source.json"), append(body, '\n'), 0o644); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(public)
+	fmt.Fprintf(w, "mkcatalog: wrote source.json; its link is the source's address and #%s%s\n", catalog.SourceLinkKey, hex.EncodeToString(sum[:16]))
+	return nil
 }
 
 // previousList is -previous, given once for each published file.

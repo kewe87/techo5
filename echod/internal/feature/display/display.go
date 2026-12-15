@@ -404,6 +404,9 @@ type Display struct {
 	// qrscan is the QR scan Home Assistant asked for (qrscan_page.go), while it is up.
 	qrscan *qrScan
 
+	// sources is the add-on sources' page (addonsources_page.go), while it is up.
+	sources *sourcesPage
+
 	// quiet is a turn that was a screen command ("go home", "show the deck"): its words and reply
 	// are not shown, so the screen moves at once. radioCue is when Home Assistant last named a
 	// station as playing, which comes seconds before the stream does.
@@ -831,7 +834,7 @@ func styleCycleEligible(s *scene, boring, answerUp bool) bool {
 		!s.showNotification && !s.showReminder && s.popup == nil &&
 		!s.showAnnouncement && !s.announceRecording &&
 		s.addonCard == nil && s.photoHide == nil &&
-		!s.updateActive && s.portal == nil && s.camtest == nil && s.qrscan == nil &&
+		!s.updateActive && s.portal == nil && s.camtest == nil && s.sources == nil && s.qrscan == nil &&
 		!s.showVolume && !s.volSlider.open && !s.showVideoAsk && !s.showCastAsk &&
 		s.dashColor == nil && s.dashMedia == nil && s.dashClimate == nil &&
 		s.dashFan == nil && s.dashAlarm == nil && s.dashLibrary == nil
@@ -1781,6 +1784,15 @@ func (d *Display) gesture(g touch.Gesture) {
 	if d.cameraTestUp() {
 		if g.Kind == touch.Tap && d.r != nil {
 			d.cameraTestTap(g.X, g.Y)
+		}
+		d.wake()
+		return
+	}
+
+	// And the add-on sources.
+	if d.sourcesUp() {
+		if g.Kind == touch.Tap && d.r != nil {
+			d.sourcesTap(g.X, g.Y)
 		}
 		d.wake()
 		return
@@ -3382,7 +3394,7 @@ func (d *Display) frame() (next time.Duration) {
 		on = lit // the night may have just turned the panel back on: this frame is its first
 	}
 	d.mu.Lock()
-	sheetUp, wifiUp, camUp := d.sheet, d.wifiOpen, d.camtest != nil || d.qrscan != nil
+	sheetUp, wifiUp, camUp := d.sheet, d.wifiOpen, d.camtest != nil || d.sources != nil || d.qrscan != nil
 	updateVisible := d.updateShown(now)
 	d.mu.Unlock()
 	busy := updateVisible || view.Phase != "idle" || call.Phase != phone.Idle || ring.any() || reminding || sheetUp || pinIsOpen() ||
@@ -3577,7 +3589,7 @@ func (d *Display) frame() (next time.Duration) {
 	// The network address page is one of the settings, opened from them and going back to them: the
 	// lock stays open behind it. So is the camera test.
 	// The apps list over the clock is behind the lock too (openTabletApps): it closing locks again.
-	relockOnClose(s.showSheet || (d.wifiOpen && d.wifi.addr != nil) || d.camtest != nil || d.appsPop)
+	relockOnClose(s.showSheet || (d.wifiOpen && d.wifi.addr != nil) || d.camtest != nil || d.sources != nil || d.appsPop)
 	s.showWifi, s.wifi = d.wifiOpen, d.wifi
 	if d.wifi.addr != nil {
 		// The page's form as it is now: the taps and the change running in the background write it
@@ -3655,6 +3667,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 	s.camtest = d.cameraTestView(now)
 	s.qrscan = d.qrScanView(now)
+	s.sources = d.sourcesView(now)
 	s.portal = d.portalViewAt(now)
 	if s.showDrawer && s.drawerTab == drawerCameras {
 		s.cameras = home.Get().Cameras()

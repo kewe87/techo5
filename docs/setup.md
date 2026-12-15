@@ -3655,6 +3655,46 @@ add-ons; a Dot only while it runs TECHO5's Linux, not Fire OS. TECHO5 Panel does
 later don't let an app run programs it downloads, and its setup page says so in a line instead of the
 card.
 
+#### More than one source
+
+Add-ons come from **sources**: signed lists, each on its own address. The original project's is built in. You can
+add others, up to eight in all, and everything above holds for their add-ons too: the warning, the box, what
+each asks for. Whoever keeps a source decides what it offers, so add only those you trust.
+
+- **On an Echo Show:** Settings, **General**, **Add-on sources**. *Scan its QR code* opens the camera: hold a phone
+  with the source's code up to it. *Type its address* takes an address such as `github.com/owner/repo`.
+- **On the setup page:** at the foot of the **Add-ons** card, by address.
+
+Either way the device looks the source up, keeps nothing yet, and asks whether to trust it, with its name, its
+address and its key. The name is the keeper's to choose, so go by the address. A link or QR code can carry the
+key's fingerprint; then the device checks the key itself, and refuses another. Otherwise compare the key shown
+with the one on the source's page. You are asked once. Its add-ons are then on the **Add-ons** card, where each says
+which source it is from.
+
+- A source's key is good for that source's list alone: not for another source's, and never for firmware.
+- An add-on is updated only from the source it was installed from.
+- When two sources list an add-on of the same name, one can be installed. What a removed add-on left on the device
+  is never handed to one of the same name from another source: installing that one deletes it, and the card says so.
+- When a source's key changes, nothing new is taken from it until you add it again and trust the new key.
+- A source you added can be removed, and the built-in one switched off, on the setup page. Add-ons installed
+  from it stay and keep running, without updates.
+- The files of an added source and of its add-ons are fetched over HTTPS from the internet only, never from an
+  address on your own network.
+
+**Keeping a source.** It is a folder on the web with `source.json` (its name and public key), `catalog-v2.json` and
+`catalog-v2.json.sig`; for a GitHub repository, the top folder of its default branch. The catalog is in the
+form of [techo5-addons](https://github.com/HuskerMinion/techo5-addons)' `catalog.json`. `echod/cmd/mkcatalog` writes
+all three:
+
+```
+go run ./cmd/mkcatalog -new-key my-source.key
+go run ./cmd/mkcatalog -in catalog.json -sign-key my-source.key -out public -source "My add-ons"
+```
+
+Keep the key file to yourself and out of the repository. The second command also prints what the source's link ends in
+(`#techo5-addons=…`): the address with that after it, as a QR code, is what a Show scans. A catalog is good for 30 days, so
+sign it again within them, with `-previous` naming the published `catalog-v2.json`.
+
 #### Getting an add-on listed
 
 The catalog has its own repository, [techo5-addons](https://github.com/HuskerMinion/techo5-addons).

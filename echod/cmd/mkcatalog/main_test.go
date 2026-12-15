@@ -400,3 +400,38 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+// A key of one's own signs a catalog the key in source.json verifies, and is never written over.
+func TestASourceOfOnesOwn(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "my.key")
+	if err := makeKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeKey(key); err == nil {
+		t.Error("a key that was there was written over")
+	}
+	seed := readFile(t, key)
+	var said strings.Builder
+	if err := writeSource(&said, dir, "My add-ons", key); err != nil {
+		t.Fatal(err)
+	}
+	var s struct{ Name, Key string }
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(dir, "source.json"))), &s); err != nil || s.Name != "My add-ons" {
+		t.Fatalf("source.json: %+v, %v", s, err)
+	}
+	if strings.Contains(readFile(t, filepath.Join(dir, "source.json"))+said.String(), strings.TrimSpace(seed)) {
+		t.Fatal("the private key was written out")
+	}
+	body := []byte("{}\n")
+	sig, err := update.SignCatalogV2(body, seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := update.VerifyCatalogBy(s.Key, body, []byte(sig)); err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(said.String(), "#techo5-addons=") {
+		t.Errorf("the link is not said: %s", said.String())
+	}
+}

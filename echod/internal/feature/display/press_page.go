@@ -18,6 +18,8 @@ type pageID struct {
 	cat                                                   category
 	custom                                                string
 	tessPage, drawerTab                                   int
+	// sources is the step of the add-on sources' page, from 1; 0 while it is down.
+	sources int
 	// cal is the calendar's view, and over the dashboard which sheet is up and the library's page: a
 	// tap on a day, on Library or on a tab puts something else under the finger.
 	cal      calPage
@@ -48,6 +50,9 @@ func pageOf(s *scene) pageID {
 		strip: s.strip, drawer: s.showDrawer, drawerPick: s.showDrawer && s.drawerPick != "",
 		saver: s.slideshowScreensaver != nil, sunrise: s.sunrise > 0, redClock: s.redClock,
 		cat: s.sheet.cat, custom: s.custom.name, tessPage: s.tessPage, drawerTab: s.drawerTab,
+	}
+	if s.sources != nil {
+		p.sources = int(s.sources.step) + 1
 	}
 	if s.showCalendar {
 		v := s.cal

@@ -18,8 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -95,13 +93,28 @@ var (
 	ErrSourceOffline = errors.New("addons: the add-on source could not be reached")
 )
 
-// linkKey is the fragment of a source's link that carries its key's fingerprint:
-// https://github.com/owner/repo#techo5-addons=<fingerprint>. A phone that opens the link gets the
-// repository's page; the fragment is not even sent.
-const linkKey = "techo5-addons="
+// SourceErrorKey is the key (lib/locale) of what the device says about an error of adding a source, and
+// "" for one it has no words for.
+func SourceErrorKey(err error) string {
+	for _, e := range []struct {
+		err error
+		key string
+	}{
+		{ErrSourceAddress, "addonsrc_err_address"}, {ErrNoSource, "addonsrc_err_none"}, {ErrSourceInvalid, "addonsrc_err_invalid"},
+		{ErrSourceKey, "addonsrc_err_key"}, {ErrSourceSigned, "addonsrc_err_signed"}, {ErrSourcesFull, "addonsrc_err_full"},
+		{ErrSourceHave, "addonsrc_err_have"}, {ErrSourceOffline, "addonsrc_err_offline"},
+	} {
+		if errors.Is(err, e.err) {
+			return e.key
+		}
+	}
+	return ""
+}
 
 // SourceLink is the link, for a QR code, that adds the source with its key checked.
-func SourceLink(s Source) string { return "https://" + s.Address + "#" + linkKey + s.Fingerprint() }
+func SourceLink(s Source) string {
+	return "https://" + s.Address + "#" + catalog.SourceLinkKey + s.Fingerprint()
+}
 
 // parseAddress reads what was typed or scanned: the source's address in the one form it is kept in,
 // the folder its files are in, and the fingerprint the link carries, if it does.
@@ -119,7 +132,7 @@ func parseAddress(text string) (address, base, print string, err error) {
 		!strings.Contains(u.Hostname(), ".") || strings.ContainsAny(u.EscapedPath(), `\%`) {
 		return "", "", "", ErrSourceAddress
 	}
-	if f, ok := strings.CutPrefix(u.Fragment, linkKey); ok {
+	if f, ok := strings.CutPrefix(u.Fragment, catalog.SourceLinkKey); ok {
 		print = strings.ToLower(f)
 		if b, err := hex.DecodeString(print); err != nil || len(b) != 16 {
 			return "", "", "", ErrSourceAddress
@@ -158,13 +171,8 @@ type description struct {
 	Key  string `json:"key"`
 }
 
-// maxSourceName is the longest name a source may have, in characters.
-const maxSourceName = 40
-
 func (d description) valid() bool {
-	// Printable only: no line breaks, and none of the marks that turn the direction of the text around it.
-	if d.Name != strings.TrimSpace(d.Name) || d.Name == "" || utf8.RuneCountInString(d.Name) > maxSourceName ||
-		strings.ContainsFunc(d.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+	if !catalog.ValidSourceName(d.Name) {
 		return false
 	}
 	raw, err := base64.StdEncoding.DecodeString(d.Key)

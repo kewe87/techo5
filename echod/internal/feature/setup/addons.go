@@ -313,6 +313,7 @@ func addonsSection(w http.ResponseWriter, token string) {
 	addonsAvailable(w, token, available)
 	addonsFound(w, f)
 	addonsCatalogLine(w, token, f)
+	addonsSources(w, token, f.Sources())
 	sectionClose(w)
 }
 
@@ -434,6 +435,7 @@ func addonsInstalled(w http.ResponseWriter, token string, f *addons.Feature, ins
 			html.EscapeString(s.ID), open, dotCls, wordEsc, wordEsc, html.EscapeString(s.Name), wordEsc,
 			addonRowTags(s, addonhost.Get()), verBy)
 		fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0">%s</p>`, verBy)
+		addonInstalledFrom(w, s.Source)
 		state := addonStateWord(s.State)
 		if !s.Enabled && s.State == addons.StateStopped {
 			state = tr("web_addons_state_stopped_until_start")
@@ -667,6 +669,7 @@ func addonsAvailable(w http.ResponseWriter, token string, available []addons.Lis
 			fmt.Fprintf(w, `<p style="margin:.2rem 0">%s</p>`, html.EscapeString(a.Summary))
 		}
 		fmt.Fprintf(w, `<p class="note" style="margin:.2rem 0">%s</p>`, verBy)
+		addonOfferedFrom(w, l)
 		page := a.Page
 		if page == "" {
 			page = a.Repo
@@ -694,8 +697,8 @@ func addonsAvailable(w http.ResponseWriter, token string, available []addons.Lis
 		fmt.Fprintf(w, `<form method="post" action="/setup/save"%s>`, busy(busyInstall))
 		hidden(w, token, "addon-install")
 		// What the card showed goes back with the form, so the install is of what was read (catalog.Shown).
-		fmt.Fprintf(w, `<input type="hidden" name="id" value="%s"><input type="hidden" name="version" value="%s"><input type="hidden" name="shown" value="%s">`,
-			html.EscapeString(a.ID), html.EscapeString(v.Version), html.EscapeString(l.Shown))
+		fmt.Fprintf(w, `<input type="hidden" name="source" value="%s"><input type="hidden" name="id" value="%s"><input type="hidden" name="version" value="%s"><input type="hidden" name="shown" value="%s">`,
+			html.EscapeString(l.Source.ID), html.EscapeString(a.ID), html.EscapeString(v.Version), html.EscapeString(l.Shown))
 		fmt.Fprintf(w, `<div class="banner bad addon-warn" data-cancel="%s">%s%s</div>`,
 			trAttr("web_cancel"), addonWarning(), addonsBox(a.Name, a.Author))
 		fmt.Fprintf(w, `<p class="btns"><button type="submit">%s</button> %s</p></form></div></details>`, trf("web_addons_install_s", html.EscapeString(a.Name)), addonCloseButton())
@@ -800,10 +803,11 @@ func saveAddonInstall(r *http.Request) string {
 	if r.PostFormValue("understood") != "yes" {
 		return tr("web_addons_tick_box_install")
 	}
-	version, shown := r.PostFormValue("version"), r.PostFormValue("shown")
-	slog.Info("setup page: installing an add-on", "id", id, "version", version)
+	// No source named is the original's, as everywhere; one that is not there installs nothing.
+	source, version, shown := r.PostFormValue("source"), r.PostFormValue("version"), r.PostFormValue("shown")
+	slog.Info("setup page: installing an add-on", "id", id, "version", version, "source", source)
 	safe.Go("add-on install", func() {
-		if err := addons.Get().Install(context.Background(), id, version, shown, true); err != nil {
+		if err := addons.Get().InstallFrom(context.Background(), source, id, version, shown, true); err != nil {
 			slog.Warn("setup page: the add-on was not installed", "id", id, "err", err)
 		}
 	})

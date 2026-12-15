@@ -186,6 +186,12 @@ func (d *Display) deviceRowTap(id string, p part, opt int) bool {
 			d.openCameraTest()
 			d.showSheet(false)
 		}
+	case "addonsources":
+		// And so is this one.
+		if sourcesSupported() {
+			d.openSources()
+			d.showSheet(false)
+		}
 	default:
 		return d.lookRowTap(id)
 	}
@@ -242,7 +248,7 @@ func (d *Display) sheetIdleLocked(now time.Time) {
 		d.sheetAt = time.Time{}
 		return
 	}
-	busy := pinIsOpen() || d.draft != nil || d.colors || d.dragging || d.wifiOpen || d.camtest != nil
+	busy := pinIsOpen() || d.draft != nil || d.colors || d.dragging || d.wifiOpen || d.camtest != nil || d.sources != nil
 	if d.sheetAt.IsZero() || busy {
 		d.sheetAt = now
 	}

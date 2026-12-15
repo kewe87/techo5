@@ -67,7 +67,7 @@ func (d *Display) castLights(on, night bool) bool {
 func (d *Display) castLatch(s *scene, id uint64, now time.Time) {
 	drawn := uint64(0)
 	if s.showCastAsk && !s.callPageUp() && !s.ring.any() && !s.pin.open && !s.setupAsking && !s.showVideoAsk &&
-		!s.bt.Pairing && !s.showWifi && s.qrscan == nil && s.camtest == nil && !s.showAlert {
+		!s.bt.Pairing && !s.showWifi && s.qrscan == nil && s.camtest == nil && s.sources == nil && !s.showAlert {
 		drawn = id
 	}
 	d.cask.drawn(drawn, now)

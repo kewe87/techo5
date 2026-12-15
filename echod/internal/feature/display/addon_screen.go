@@ -281,7 +281,7 @@ func (d *Display) addonScene(s *scene, now time.Time) {
 			s.pin = pinView{}
 		}
 		s.bt.Pairing = false
-		s.showWifi, s.qrscan, s.camtest = false, nil, nil
+		s.showWifi, s.qrscan, s.camtest, s.sources = false, nil, nil, nil
 		s.showSheet, s.showDrawer, s.appsPop = false, false, false
 		s.showCamera, s.showAlert, s.showCalendar = false, false, false
 		s.showWeather, s.showRadar, s.showCast, s.showCastAsk = false, false, false, false
@@ -294,7 +294,7 @@ func (d *Display) addonScene(s *scene, now time.Time) {
 	}
 	over := s.showSheet || s.showDrawer || s.showCamera || s.showWifi || s.showAlert || s.showCalendar ||
 		s.showWeather || s.showRadar || s.bt.Pairing || s.showCast || s.showVideo || s.showVideoAsk || s.setupAsking ||
-		s.portal != nil || s.pin.open || s.ring.any() || s.callPageUp() || s.camtest != nil || s.qrscan != nil ||
+		s.portal != nil || s.pin.open || s.ring.any() || s.callPageUp() || s.camtest != nil || s.sources != nil || s.qrscan != nil ||
 		s.redClockFace() || s.phase != "idle"
 	d.mu.Lock()
 	id, name, touched := d.addon.page, d.addon.name, d.addon.touched
@@ -320,7 +320,7 @@ func (d *Display) addonFaceScene(s *scene, boring bool, now time.Time) {
 		return
 	}
 	fullCover := !boring || s.nowPlaying || s.redClock || s.sunrise > 0 || s.slideshowScreensaver != nil ||
-		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil ||
+		s.pin.open || s.setupAsking || s.showVideoAsk || s.portal != nil || s.qrscan != nil || s.camtest != nil || s.sources != nil ||
 		(timerStyle() == timerBig && len(runningTimers(*s)) > 0)
 	if fullCover {
 		d.addonFaceClearDue()
