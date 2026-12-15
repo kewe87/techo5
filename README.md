@@ -32,7 +32,7 @@
 | **Asking for a light or a temperature** | Answered in words | With an add-on, shown on the screen as well, with its switch or thermostat |
 | **Add-on sources** | The original's | The original's, this edition's own, and others you trust |
 | **Wake word of a new device** | Alexa | Hey Jarvis |
-| **Tailscale, Spotify Connect** | In the image | Left out; [add-ons in preparation](docs/fork-kw87.md#tailscale-and-spotify-connect) |
+| **Tailscale, Spotify Connect** | In the image | Left out; [experimental add-ons](docs/fork-kw87.md#tailscale-and-spotify-connect) |
 | **Tested on** | [Many devices](#techo5-devices) | Echo Show 8 2nd gen only |
 
 Pictures side by side, every difference and how to go back: **[docs/fork-kw87.md](docs/fork-kw87.md)**.
