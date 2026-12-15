@@ -2163,6 +2163,9 @@ and a version that uses it requires `answer1` beside `api1` and `voice1`.
 | `entities` | 1 to 12 entity ids, in the order Home Assistant gave them |
 | `seconds` | how long Home Assistant asks for them to be shown, 1 to 60 |
 
+Called again in the same turn, the action adds to the answer: the next `answer.entities` has a higher
+`ask` and names the entities of both calls.
+
 It comes once the first states are known, so a moment after the action was called (2 seconds at most
 once Home Assistant has taken the question). An entity Home Assistant does not have is left out.
 

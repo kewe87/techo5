@@ -21,7 +21,8 @@ import (
 // the answer is fresh. An add-on is handed values, never the connection or its token, and only what
 // lib/answerfilter lets through, whatever Home Assistant asked to have shown.
 //
-// One answer is followed at a time: a newer one ends the one before it.
+// One answer is followed at a time: a newer one ends the one before it. Within one turn it adds to it, as
+// an assistant may call the script once for each thing it was asked about.
 
 // answerTimes are an answer's times: variables of the host's, so a test need not wait.
 type answerTimes struct {
@@ -51,6 +52,9 @@ type answers struct {
 	mu     sync.Mutex
 	phase  string
 	ended  time.Time // when the last turn ended
+	turns  uint64    // the turns so far
+	of     uint64    // the turn shown belongs to, 0 for an automation's
+	shown  []string  // the entities of the last answer
 	ask    uint64
 	cancel context.CancelFunc
 }
@@ -65,6 +69,9 @@ func (a *answers) voiceChanged(st voice.State) {
 	defer a.mu.Unlock()
 	if st.Phase == addonapi.VoiceIdle && a.phase != "" && a.phase != addonapi.VoiceIdle {
 		a.ended = time.Now()
+	}
+	if st.Phase != addonapi.VoiceIdle && (a.phase == "" || a.phase == addonapi.VoiceIdle) {
+		a.turns++
 	}
 	a.phase = st.Phase
 }
@@ -108,6 +115,20 @@ func (a *answers) show(list, turn string, seconds int) error {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	of := uint64(0)
+	if spoken {
+		of = a.turns
+		if a.of == of {
+			all := slices.Clone(a.shown)
+			for _, id := range ids {
+				if !slices.Contains(all, id) && len(all) < addonapi.MaxAnswerEntities {
+					all = append(all, id)
+				}
+			}
+			ids = all
+		}
+	}
+	a.of, a.shown = of, ids
 	a.ask++
 	ctx, cancel := context.WithTimeout(context.Background(), a.times.follow)
 	a.cancel = cancel

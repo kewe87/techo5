@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -215,6 +216,38 @@ func TestANewerAnswerReplacesTheOneBefore(t *testing.T) {
 	}
 	old(entity("light.example", "off", ""))
 	noAnswer(t, c)
+}
+
+// Two calls in one turn are one answer about both; the next turn starts afresh.
+func TestCallsInOneTurnAddUp(t *testing.T) {
+	r, h, _ := answerRig(t, addonapi.CapVoiceEvents, addonapi.CapAnswerEntities)
+	show := func(id, turn, want string) {
+		t.Helper()
+		n := h.times()
+		if err := r.h.answers.show(id, turn, 0); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(5 * time.Second); h.times() == n; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("not followed")
+			}
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if got := strings.Join(h.asked[n], " "); got != want {
+			t.Errorf("%s: followed %q, want %q", id, got, want)
+		}
+	}
+	turn := func() {
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceIdle})
+		r.h.voiceChanged(voice.State{Phase: addonapi.VoiceThinking})
+	}
+	turn()
+	show("light.example", "a", "light.example")
+	show("sensor.warm,light.example", "a", "light.example sensor.warm")
+	turn()
+	show("sensor.warm", "b", "sensor.warm")
+	show("light.example", "", "light.example") // an automation's stands alone
 }
 
 // Nothing is read from Home Assistant for nobody: without an add-on told of answers, or with nothing
