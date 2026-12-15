@@ -1,66 +1,18 @@
-//go:build !dot
+//go:build !dot && !spot
 
 package display
 
 import (
+	"image"
+	"maps"
 	"slices"
-	"strings"
 	"testing"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addonhost"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/gpu"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
-
-// The pages part's blocks: a pack may name, for a page, the blocks it keeps and their order; a name the device
-// has no block by is an error when the pack is loaded, and says which name, on which page, and what there is.
-func TestPagePagesPartBlocks(t *testing.T) {
-	for _, tc := range []struct {
-		name, json string
-		want       string // "" is ok, else what the error says
-	}{
-		{"none", `{"pages":{"layout":"command"}}`, ""},
-		{"choice and order", `{"pages":{"layout":"command","blocks":{"weather":["rain","now"],"calendar":["next"]}}}`, ""},
-		{"classic with blocks", `{"pages":{"blocks":{"radar":["legend"]}}}`, ""},
-		{"unknown block", `{"pages":{"blocks":{"weather":["now","sunshine"]}}}`, `weather: there is no block "sunshine" (the blocks are "now", "temp", "condition"`},
-		{"unknown page", `{"pages":{"blocks":{"tides":["now"]}}}`, `"tides" is not a page with blocks ("calendar", "radar", "weather")`},
-		{"twice", `{"pages":{"blocks":{"radar":["time","time"]}}}`, `block "time" is listed twice`},
-		{"empty list", `{"pages":{"blocks":{"radar":[]}}}`, `radar: the list has no block`},
-		{"not a list", `{"pages":{"blocks":{"radar":"time"}}}`, `pages:`},
-	} {
-		_, _, err := splitSkinPages([]byte(`{"skin":1,` + strings.TrimPrefix(tc.json, "{")))
-		switch {
-		case tc.want == "" && err != nil:
-			t.Errorf("%s: %v", tc.name, err)
-		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-			t.Errorf("%s: error %v, want one saying %q", tc.name, err, tc.want)
-		}
-	}
-}
-
-// The pages part's anims: a pack gives a place for an animation one of the animations the device has; a place or
-// an animation it has not is an error when the pack is loaded, and says which, and what there is.
-func TestPagePagesPartAnims(t *testing.T) {
-	for _, tc := range []struct {
-		name, json string
-		want       string // "" is ok, else what the error says
-	}{
-		{"none", `{"pages":{"layout":"command"}}`, ""},
-		{"empty", `{"pages":{"anims":{}}}`, ""},
-		{"one", `{"pages":{"layout":"command","anims":{"weather.now":"sky"}}}`, ""},
-		{"all", `{"pages":{"anims":{"weather.day.5":"sky","radar.home":"pulse","calendar.next":"glow"}}}`, ""},
-		{"with blocks", `{"pages":{"blocks":{"radar":["time"]},"anims":{"radar.home":"pulse"}}}`, ""},
-		{"unknown place", `{"pages":{"anims":{"weather.tomorrow":"sky"}}}`, `"weather.tomorrow" is not a place for an animation (the places are "weather.now", "weather.day.1"`},
-		{"unknown animation", `{"pages":{"anims":{"weather.now":"snowglobe"}}}`, `weather.now: there is no animation "snowglobe" (the animations are "glow", "pulse", "sky")`},
-		{"not a map", `{"pages":{"anims":["sky"]}}`, `pages:`},
-		{"not a name", `{"pages":{"anims":{"weather.now":3}}}`, `pages:`},
-		{"a field of its own", `{"pages":{"anims":{"weather.now":"sky"},"speed":2}}`, `pages:`},
-	} {
-		_, _, err := splitSkinPages([]byte(`{"skin":1,` + strings.TrimPrefix(tc.json, "{")))
-		switch {
-		case tc.want == "" && err != nil:
-			t.Errorf("%s: %v", tc.name, err)
-		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
-			t.Errorf("%s: error %v, want one saying %q", tc.name, err, tc.want)
-		}
-	}
-}
 
 // The Jarvis pack gives the places their animations, and the others give none: the code asks the pack, not the
 // skin's name.
@@ -69,12 +21,12 @@ func TestPageTheBuiltInPacksAnims(t *testing.T) {
 	t.Cleanup(func() { skinPreview = was })
 	skinPreview = skinJarvis
 	got := skinAnims()
-	for _, slot := range pageAnimSlots {
-		if got[slot] == "" {
+	for _, slot := range skinpack.AnimSlots {
+		if got[slot].Name == "" {
 			t.Errorf("jarvis gives %s no animation", slot)
 		}
 	}
-	if got["weather.now"] != "sky" || got["radar.home"] != "pulse" || got["calendar.next"] != "glow" {
+	if got["weather.now"].Name != "sky" || got["radar.home"].Name != "pulse" || got["calendar.next"].Name != "glow" {
 		t.Errorf("jarvis's animations are %v", got)
 	}
 	for _, id := range builtinSkinOrder {
@@ -88,14 +40,77 @@ func TestPageTheBuiltInPacksAnims(t *testing.T) {
 	}
 }
 
-// Every name a page has is a name the pack may use, and the pages' lists are not empty.
-func TestPagePageBlocksAreListed(t *testing.T) {
-	if got := sortedKeys(pageBlocks); !slices.Equal(got, []string{"calendar", "radar", "weather"}) {
-		t.Errorf("the pages with blocks are %v", got)
+// commandSkin is an add-on's skin that lays the pages out, with an animation of its own among the device's.
+const commandSkin = `{"skin":1,"id":"harbor","name":"Harbor",
+	"colors":{"ground":"#0f1c26","accent":"#e0b45c","text":"#eef3f6","dim":"#a9b8c4","rules":"#2c4152"},
+	"clock":{"backdrop":"grid"},
+	"pages":{"layout":"command","blocks":{"weather":["rain","now"]},
+		"anims":{"weather.now":{"shader":"glimmer","params":[0.4,-2]},"radar.home":"pulse","calendar.next":{"shader":"gone"}}}}`
+
+// An add-on's skin lays the pages out as a built-in one does: its layout, its blocks, the device's animations and
+// its own, and without the pack everything is as it was.
+func TestPageAnAddonsSkinLaysOutThePages(t *testing.T) {
+	useCommand(t)
+	h, _ := useSkinHost(t)
+	pack, _, err := skinpack.Parse([]byte(commandSkin), nil, skinpack.Options{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for page, names := range pageBlocks {
-		if len(names) == 0 {
-			t.Errorf("page %s has no blocks listed", page)
-		}
+	h.addons = []addonhost.SkinAddon{{ID: "kit", Name: "Kit"}}
+	h.packs["kit"] = addonhost.SkinPacked{Pack: pack, Gen: 1, Shaders: map[string]string{"glimmer": "vec4 shade(vec2 p) { return vec4(0.0); }"}}
+	refreshAddonSkins()
+	skinPreview = addonSkinPrefix + "kit"
+	if !commandOn() {
+		t.Error("the add-on's skin does not lay out the pages")
+	}
+	if got := skinPageBlocks("weather"); !slices.Equal(got, []string{"rain", "now"}) {
+		t.Errorf("the forecast's blocks are %v", got)
+	}
+	anims := skinAnims()
+	own := anims["weather.now"]
+	if own.Name != "glimmer" || own.Addon != "kit" || own.Source == "" || own.Params != [3]float64{0.4, -2, 0} {
+		t.Errorf("weather.now has %+v", own)
+	}
+	if anims["radar.home"] != (pageAnim{Name: "pulse"}) {
+		t.Errorf("radar.home has %+v", anims["radar.home"])
+	}
+	if a, ok := anims["calendar.next"]; ok {
+		t.Errorf("a program that was not put has a place: %+v", a)
+	}
+	look := animLook(gpu.AddonSlot0+3, own, skyRain, 7, image.Rect(0, 0, 100, 100), pageInks(false), false, time.Second, 1)
+	if look.Program.Src != own.Source || look.Program.Slot != gpu.AddonSlot0+3 || look.Params[0] != skyRain || look.Params[7] != 0.4 || look.Params[11] != -2 {
+		t.Errorf("the program is given %+v", look)
+	}
+
+	delete(h.packs, "kit")
+	refreshAddonSkins()
+	if commandOn() || skinAnims() != nil || skinPageBlocks("weather") != nil {
+		t.Error("without its pack the skin still lays out the pages")
+	}
+}
+
+// The animator checks an add-on's program under the add-on's name, and the device's under its own; a program put
+// again with another source is checked anew.
+func TestPageAnAddonsProgramIsCheckedAsItsOwn(t *testing.T) {
+	a := newAnimator(animatorSeams{})
+	first := map[string]pageAnim{"weather.now": {Name: "sky", Addon: "kit", Source: "one"}, "weather.day.1": {Name: "sky"},
+		"weather.day.2": {Name: "sky", Addon: "kit", Source: "one", Params: [3]float64{1}}}
+	a.skinLocked("addon:kit", first)
+	if len(a.reg) != 2 {
+		t.Fatalf("%d programs for two", len(a.reg))
+	}
+	slots := map[int]bool{}
+	for _, r := range a.reg {
+		slots[r.slot] = true
+	}
+	if len(slots) != 2 {
+		t.Errorf("the programs share a slot: %v", slots)
+	}
+	a.reg[first["weather.now"].program()].ok = true
+	second := maps.Clone(first)
+	second["weather.now"] = pageAnim{Name: "sky", Addon: "kit", Source: "two"}
+	a.skinLocked("addon:kit", second)
+	if r := a.reg[second["weather.now"].program()]; r == nil || r.ok {
+		t.Errorf("another source is %+v", r)
 	}
 }

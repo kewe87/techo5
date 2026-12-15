@@ -33,7 +33,12 @@
 //	    "blur": 0
 //	  },
 //	  "on": { "style": "fill" },
-//	  "background": { "kind": "color", "image": "" }
+//	  "background": { "kind": "color", "image": "" },
+//	  "pages": {
+//	    "layout": "command",
+//	    "blocks": { "weather": ["now", "temp", "rain"] },
+//	    "anims": { "weather.now": "sky", "calendar.next": { "shader": "glimmer", "params": [0.4] } }
+//	  }
 //	}
 //
 // Required fields are skin (must be 1), id (1 to 24 lowercase ASCII letters and digits), name (1 to
@@ -54,6 +59,12 @@
 //     behind it blurred, under its fill made see-through by as much. They are drawn on every screen.
 //   - on.style: "", "fill", "glow", "brightness", or "outline".
 //   - background.kind: "", "color", "image" (requiring background.image), or "slideshow".
+//   - pages: how the device's own pages (the forecast, the rain map, the calendar) are laid out: layout
+//     ("classic", or "command": a column of what matters now beside a board), blocks (for a page, the
+//     blocks its column has and their order, from PageBlocks) and anims (for a place, from AnimSlots, one
+//     of the device's animations, from Anims, or a drawing program of the add-on's own with up to three
+//     params). A device whose screen has no room for a layout draws "classic". The device fills the pages
+//     and keeps the clock, the buttons and the warnings: a pack only says how they are arranged.
 //
 // Files: a pack may carry at most 8 image files and at most 4 MiB total across the JSON and all
 // files. File names must match ^[a-z0-9_-]{1,32}\.(png|jpg|jpeg)$. Every file named by the manifest

@@ -27,7 +27,9 @@ type skinStore struct {
 	files map[string]*keptImage
 	used  int
 	pack  *skinpack.Pack
-	gen   uint64 // goes up with every change, so the display decodes again
+	// shaders are the programs the pack's pages name, by name, as they were when it was taken.
+	shaders map[string]string
+	gen     uint64 // goes up with every change, so the display decodes again
 
 	// The pack in force as it came, what the device set aside of it, and filesGen as it was then
 	// (filesGen goes up with every file put): the same pack given again, nothing put since, is
@@ -55,6 +57,8 @@ var skinNow = time.Now
 type SkinPacked struct {
 	Pack *skinpack.Pack
 	Gen  uint64
+	// Shaders are the sources of the programs its pages name (Pack.Pages.Shaders), never changed once kept.
+	Shaders map[string]string
 }
 
 // SetSkin gives the server the display's side of skins; nil (a Dot) answers the skin ops unavailable.
@@ -133,7 +137,7 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeBusy, "a skin pack of this add-on's is being checked; give the next when it is answered")
 		}
-		if st.pack != nil && st.filesGen == st.packGen && bytes.Equal(st.json, p.Pack) {
+		if st.pack != nil && st.filesGen == st.packGen && bytes.Equal(st.json, p.Pack) && a.turn.sameShaders(st.shaders) {
 			// The pack in force, again: nothing to check or draw anew.
 			out := addonapi.SkinResult{Warnings: st.warnings}
 			s.mu.Unlock()
@@ -171,7 +175,12 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, addonapi.Errorf(addonapi.CodeUnavailable, "the skin's files were cleared while the pack was checked; put them and the pack again")
 		}
-		st.pack = pack
+		shaders, err := a.turn.pageShaders(pack.Pages.Shaders())
+		if err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
+		st.pack, st.shaders = pack, shaders
 		st.gen++
 		st.json = append([]byte(nil), p.Pack...)
 		st.warnings = warnings
@@ -185,6 +194,36 @@ func (s *Server) skinOp(a *addon, req addonapi.Request) (any, error) {
 		return nil, nil
 	}
 	return nil, addonapi.Errorf(addonapi.CodeUnknownOp, "there is no op %q", req.Op)
+}
+
+// pageShaders is the sources of the programs a skin's pages name, which the add-on puts first (turn.shader). A
+// page has no pictures to give one. Under the server's mu.
+func (st *turnStore) pageShaders(names []string) (map[string]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(names))
+	for _, n := range names {
+		k := st.shaders[n]
+		if k == nil {
+			return nil, bad("the skin pack is refused: its pages name the shader %q, which the add-on has not put (turn.shader)", n)
+		}
+		if len(k.textures) > 0 {
+			return nil, bad("the skin pack is refused: its pages name the shader %q, which reads pictures; a page's animation has none", n)
+		}
+		out[n] = k.source
+	}
+	return out, nil
+}
+
+// sameShaders is whether the programs are as they were when taken. Under the server's mu.
+func (st *turnStore) sameShaders(taken map[string]string) bool {
+	for n, src := range taken {
+		if k := st.shaders[n]; k == nil || k.source != src {
+			return false
+		}
+	}
+	return true
 }
 
 // skinDrop lets the add-on's pack and files go, as its last connection closes, it stops, or it clears
@@ -209,5 +248,5 @@ func (s *Server) SkinPack(id string) (SkinPacked, bool) {
 	if a == nil || a.skin.pack == nil {
 		return SkinPacked{}, false
 	}
-	return SkinPacked{Pack: a.skin.pack, Gen: a.skin.gen}, true
+	return SkinPacked{Pack: a.skin.pack, Gen: a.skin.gen, Shaders: a.skin.shaders}, true
 }

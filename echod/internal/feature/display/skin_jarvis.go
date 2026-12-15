@@ -4,6 +4,7 @@ package display
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"time"
 )
@@ -43,7 +44,7 @@ func (r *renderer) jarvisBackdrop(s scene) {
 			R, gain = float64(b.Dx())/2/jarvisReach, 0.8
 		}
 	}
-	r.jarvisGrid(cx, cy, int(R*jarvisReach))
+	r.gridBackdrop(jarvisCyan, cx, cy, int(R*jarvisReach))
 	if plan != nil {
 		r.restPlanGrid(plan)
 	}
@@ -77,11 +78,10 @@ func (r *renderer) jarvisCornerFree(s scene) bool {
 	return len(s.alerts.Here) == 0 && s.style.style() != styleOverlap
 }
 
-// jarvisGrid is the display's faint grid over the screen, a little brighter where its lines cross,
+// gridBackdrop is a heads-up display's faint grid in line over the screen, a little brighter where its lines cross,
 // stopping short of the ring reach pixels around cx, cy (none for a reach of 0), and a bracket in each
 // corner.
-func (r *renderer) jarvisGrid(cx, cy, reach int) {
-	line := jarvisCyan
+func (r *renderer) gridBackdrop(line color.RGBA, cx, cy, reach int) {
 	step := r.s(64)
 	off := func(x, y int) bool {
 		dx, dy := x-cx, y-cy

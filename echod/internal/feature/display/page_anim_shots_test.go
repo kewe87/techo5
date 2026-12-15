@@ -153,7 +153,7 @@ func TestPageAnimShots(t *testing.T) {
 			base = 23 * time.Second // the glow of the lightning, for the start value 7, comes between 23 and 30 s
 		}
 		for k := 0; k < 6; k++ {
-			img, res := rig.show(animLook("sky", state, 7, at, pg.In, false, base+time.Duration(k)*900*time.Millisecond, 1))
+			img, res := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: "sky"}, state, 7, at, pg.In, false, base+time.Duration(k)*900*time.Millisecond, 1))
 			note(fmt.Sprintf("sky %s %d", names[state], k), res)
 			rig.save(sideBySide(stillCrop, crop(img, at, 12, 3)), fmt.Sprintf("sky-%s-%d.png", names[state], k+1))
 		}
@@ -163,7 +163,7 @@ func TestPageAnimShots(t *testing.T) {
 			gifBase = 23 * time.Second
 		}
 		for k := 0; k < 30; k++ {
-			img, _ := rig.show(animLook("sky", state, 7, at, pg.In, false, gifBase+time.Duration(k)*100*time.Millisecond, 1))
+			img, _ := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: "sky"}, state, 7, at, pg.In, false, gifBase+time.Duration(k)*100*time.Millisecond, 1))
 			rig.save(crop(img, at, 12, 3), fmt.Sprintf("gif/sky-%s/%02d.png", names[state], k))
 			means = append(means, meanLuma(img, at))
 		}
@@ -180,13 +180,13 @@ func TestPageAnimShots(t *testing.T) {
 		still, _ := rig.show()
 		stillCrop := crop(still, at, 12, 3)
 		for k := 0; k < 6; k++ {
-			img, res := rig.show(animLook(c.anim, 0, 7, at, pg.In, false, time.Duration(k)*time.Second, 1))
+			img, res := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: c.anim}, 0, 7, at, pg.In, false, time.Duration(k)*time.Second, 1))
 			note(c.name+" "+fmt.Sprint(k), res)
 			rig.save(sideBySide(stillCrop, crop(img, at, 12, 3)), fmt.Sprintf("%s-%d.png", c.name, k+1))
 		}
 		var means []float64
 		for k := 0; k < 30; k++ {
-			img, _ := rig.show(animLook(c.anim, 0, 7, at, pg.In, false, 20*time.Second+time.Duration(k)*100*time.Millisecond, 1))
+			img, _ := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: c.anim}, 0, 7, at, pg.In, false, 20*time.Second+time.Duration(k)*100*time.Millisecond, 1))
 			rig.save(crop(img, at, 12, 3), fmt.Sprintf("gif/%s/%02d.png", c.name, k))
 			means = append(means, meanLuma(img, at))
 		}
@@ -204,7 +204,7 @@ func TestPageAnimShots(t *testing.T) {
 		}{{"sky", skyClear}, {"sky", skyCloudy}, {"sky", skyRain}, {"sky", skyPour}, {"sky", skySnow}, {"sky", skySleet}, {"sky", skyFog}, {"sky", skyStorm}, {"sky", skyWind}, {"pulse", 0}, {"glow", 0}} {
 			var ds []time.Duration
 			for k := 0; k < 41; k++ {
-				_, res := rig.show(animLook(c.name, c.state, 7, at, ink, false, time.Duration(k)*137*time.Millisecond+23*time.Second, 1))
+				_, res := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: c.name}, c.state, 7, at, ink, false, time.Duration(k)*137*time.Millisecond+23*time.Second, 1))
 				if k > 0 {
 					ds = append(ds, res[0].Drawn.Last)
 				}

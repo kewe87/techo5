@@ -78,27 +78,15 @@ func loadSkinPackFiles(fsys fs.FS, id string) (map[string][]byte, error) {
 // loadSkinPackFromFS reads skinpacks/<id>.json and any files in skinpacks/<id>/ from fsys and
 // parses them through skinpack.Parse.
 func loadSkinPackFromFS(fsys fs.FS, id string, opt skinpack.Options) (*skinpack.Pack, []string, error) {
-	pack, warnings, _, err := loadBuiltinPackFromFS(fsys, id, opt)
-	return pack, warnings, err
-}
-
-// loadBuiltinPackFromFS is loadSkinPackFromFS for a built-in pack, which may have the pages part
-// (page_pack.go): it also says the pack's layout.
-func loadBuiltinPackFromFS(fsys fs.FS, id string, opt skinpack.Options) (*skinpack.Pack, []string, string, error) {
 	data, err := fs.ReadFile(fsys, path.Join("skinpacks", id+".json"))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, err
 	}
 	files, err := loadSkinPackFiles(fsys, id)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, err
 	}
-	rest, layout, err := splitSkinPages(data)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	pack, warnings, err := skinpack.Parse(rest, files, opt)
-	return pack, warnings, layout, err
+	return skinpack.Parse(data, files, opt)
 }
 
 // builtinSkins are the built-in packs, loaded when the package's variables are, not in an init: the
@@ -111,8 +99,8 @@ var (
 	skins     = builtinSkins.choices
 	skinLooks = builtinSkins.looks
 	skinPacks = builtinSkins.packs
-	// skinLayouts is each built-in pack's layout (page_pack.go); an add-on's skin has none, and is classic.
-	skinLayouts = builtinSkins.layouts
+	// skinPageAnims is the animations each built-in pack gives the pages (page_pack.go).
+	skinPageAnims = builtinSkins.anims
 )
 
 // skinSet is what the built-in packs make: the select's choices, None first, and each one's look and
@@ -121,7 +109,7 @@ type skinSet struct {
 	choices []skinChoice
 	looks   map[string]skinLook
 	packs   map[string]*skinpack.Pack
-	layouts map[string]string
+	anims   map[string]map[string]pageAnim
 }
 
 // loadBuiltinSkins parses every built-in pack; one that does not parse, or warns, is a bug that every
@@ -131,12 +119,12 @@ func loadBuiltinSkins() skinSet {
 		choices: make([]skinChoice, 0, len(builtinSkinOrder)+1),
 		looks:   make(map[string]skinLook, len(builtinSkinOrder)),
 		packs:   make(map[string]*skinpack.Pack, len(builtinSkinOrder)),
-		layouts: make(map[string]string, len(builtinSkinOrder)),
+		anims:   make(map[string]map[string]pageAnim, len(builtinSkinOrder)),
 	}
 	set.choices = append(set.choices, skinChoice{label: "None", value: skinNone})
 	opt := skinpack.Options{KnownFont: skinKnownFont}
 	for _, id := range builtinSkinOrder {
-		pack, warnings, layout, err := loadBuiltinPackFromFS(embeddedSkinPacks, id, opt)
+		pack, warnings, err := loadSkinPackFromFS(embeddedSkinPacks, id, opt)
 		if err != nil {
 			panic(fmt.Sprintf("display: parse built-in skin pack %q: %v", id, err))
 		}
@@ -148,7 +136,7 @@ func loadBuiltinSkins() skinSet {
 		}
 		set.choices = append(set.choices, skinChoice{label: pack.Name, value: pack.ID, font: pack.Font})
 		set.packs[pack.ID] = pack
-		set.layouts[pack.ID] = layout
+		set.anims[pack.ID] = packAnims(pack, "", nil)
 		set.looks[pack.ID] = packLook(pack)
 	}
 	return set

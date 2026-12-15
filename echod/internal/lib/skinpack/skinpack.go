@@ -40,7 +40,7 @@ var Filters = []string{"eink"}
 
 // Backdrops lists the named home clock backdrops a skin pack may request.
 var Backdrops = []string{
-	"lcars", "c64", "basic", "synthwave", "hal", "prairie", "earthrise", "controlroom", "jarvis",
+	"lcars", "c64", "basic", "synthwave", "hal", "prairie", "earthrise", "controlroom", "grid", "jarvis",
 }
 
 var (
@@ -69,6 +69,7 @@ type Pack struct {
 	Card       Card
 	On         On
 	Background Background
+	Pages      Pages
 	Files      map[string][]byte
 }
 
@@ -134,6 +135,7 @@ type rawPack struct {
 	Card       rawCard       `json:"card"`
 	On         rawOn         `json:"on"`
 	Background rawBackground `json:"background"`
+	Pages      *rawPages     `json:"pages"`
 }
 
 type rawColors struct {
@@ -255,6 +257,10 @@ func Parse(manifest []byte, files map[string][]byte, opt Options) (*Pack, []stri
 	bg, bgErrs := validateBackground(raw.Background)
 	pack.Background = bg
 	errs = append(errs, bgErrs...)
+
+	pages, pageErrs := validatePages(raw.Pages)
+	pack.Pages = pages
+	errs = append(errs, pageErrs...)
 
 	validImages, fileErrs := validateFiles(&pack, files)
 	errs = append(errs, fileErrs...)

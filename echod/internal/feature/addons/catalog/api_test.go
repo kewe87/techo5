@@ -1504,3 +1504,23 @@ func TestScreenStandInVersion(t *testing.T) {
 		t.Errorf("manifest matching screen.standin entry: %v", err)
 	}
 }
+
+// skin2 is for an add-on with a skin: it may ask for it beside screen.skin, and no other may.
+func TestSkin2IsForASkin(t *testing.T) {
+	for _, tc := range []struct {
+		caps []string
+		ok   bool
+	}{{[]string{addonapi.CapScreenSkin}, true}, {nil, false}} {
+		c, a := valid(), meals()
+		a.Versions[0].Capabilities = append(a.Versions[0].Capabilities, tc.caps...)
+		a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelSkin2)
+		if tc.ok {
+			a.Versions[0].Requires = append(a.Versions[0].Requires, addonapi.LevelSkin1)
+		}
+		c.Addons = append(c.Addons, a)
+		b, _ := json.Marshal(c)
+		if _, err := ParseKnown(b); (err == nil) != tc.ok {
+			t.Errorf("with %v: %v", tc.caps, err)
+		}
+	}
+}

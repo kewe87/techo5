@@ -22,6 +22,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
 // The rain map in the layout "command" (page_radar.go): where what stands on the map is, the reduction held
@@ -735,8 +736,8 @@ func TestRadarPackChoosesBlocks(t *testing.T) {
 		t.Error("the state is gone")
 	}
 	// The pack's list accepts the name.
-	if _, _, err := decodeSkinPages([]byte(`{"blocks":{"radar":["state","time"]}}`)); err != nil {
-		t.Error(err)
+	if !slices.Contains(skinpack.PageBlocks["radar"], "state") {
+		t.Error("a pack cannot name the state")
 	}
 }
 

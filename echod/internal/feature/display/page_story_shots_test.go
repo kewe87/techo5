@@ -213,7 +213,7 @@ func TestStoryFrames(t *testing.T) {
 		at := time.Duration(k) * 100 * time.Millisecond
 		radar.now = from.Add(at)
 		r.draw(radar)
-		img, _ := rig.show(animLook("pulse", 0, 7, slotAt(t, r, "radar.home"), ink, false, 20*time.Second+at, 1))
+		img, _ := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: "pulse"}, 0, 7, slotAt(t, r, "radar.home"), ink, false, 20*time.Second+at, 1))
 		rig.save(img, fmt.Sprintf("radar/%02d.png", k))
 	}
 
@@ -261,7 +261,7 @@ func TestStoryFrames(t *testing.T) {
 		r.draw(s)
 		at := slotAt(t, r, "weather.now")
 		for k := range 36 {
-			img, _ := rig.show(animLook("sky", c.state, 7, at, ink, false, 23*time.Second+time.Duration(k)*100*time.Millisecond, 1))
+			img, _ := rig.show(animLook(gpu.AddonSlot0, pageAnim{Name: "sky"}, c.state, 7, at, ink, false, 23*time.Second+time.Duration(k)*100*time.Millisecond, 1))
 			out := image.NewRGBA(image.Rect(0, 0, at.Dx()+24, at.Dy()+24))
 			draw.Draw(out, out.Rect, img, at.Min.Sub(image.Pt(12, 12)), draw.Src)
 			rig.save(out, fmt.Sprintf("sky/%s-%02d.png", c.name, k))

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -19,7 +20,7 @@ func TestPageAnimShadersAreTheNamedOnes(t *testing.T) {
 	for _, e := range entries {
 		files[strings.TrimSuffix(e.Name(), ".glsl")] = true
 	}
-	for _, n := range pageAnimNames {
+	for _, n := range skinpack.Anims {
 		if !files[n] || pageAnimSource(n) == "" {
 			t.Errorf("the animation %q has no shader", n)
 		}
@@ -33,7 +34,7 @@ func TestPageAnimShadersAreTheNamedOnes(t *testing.T) {
 // The built-in shaders pass the Go checker an add-on's shader goes through, with no allowance, and keep to
 // the cost the check allows; the real helper's own check is run against them by the shots test.
 func TestPageAnimShadersPassTheChecker(t *testing.T) {
-	for _, n := range pageAnimNames {
+	for _, n := range skinpack.Anims {
 		src := pageAnimSource(n)
 		if strings.Contains(src, "\r") {
 			t.Errorf("%s: carriage returns in the source", n)

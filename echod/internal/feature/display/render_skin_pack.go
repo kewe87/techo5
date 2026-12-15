@@ -48,6 +48,7 @@ func RenderSkinPack(screen string, p *skinpack.Pack) (map[string]*image.RGBA, er
 		all:   all,
 		looks: map[string]skinLook{previewID: packLook(&cp)},
 		packs: map[string]*skinpack.Pack{previewID: &cp},
+		anims: map[string]map[string]pageAnim{previewID: packAnims(&cp, "", nil)},
 	}
 
 	skinKeptDrop() // another pack's frost and pictures, drawn under this one's cards

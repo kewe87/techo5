@@ -23,7 +23,7 @@ import (
 // (weatherNow, conditionWords, weatherRain, the forecast of the scene); it adds nothing to fetch.
 //
 // Drawn by pageWeatherDraw, which weatherPage branches to in the layout "command". The column's blocks are
-// named in pageBlocks["weather"] ("now", "temp", "condition", "range", "rain", "warnings"), so a pack
+// named in skinpack.PageBlocks["weather"] ("now", "temp", "condition", "range", "rain", "warnings"), so a pack
 // may order them or leave some out; the warnings are never left out. The places for animations are
 // "weather.now" (the icon in the column) and "weather.day.1" to "weather.day.5" (the icons of the rows).
 

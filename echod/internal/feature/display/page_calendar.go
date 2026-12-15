@@ -353,7 +353,7 @@ func (c *pageCal) upcoming(day time.Time, evs []hass.Event) []pageUpcoming {
 	return append(out, allDay...) // the ones with a time first
 }
 
-// column deals the column's blocks (pageBlocks "calendar"): the day, how many events it has, the next
+// column deals the column's blocks (skinpack.PageBlocks "calendar"): the day, how many events it has, the next
 // one, and in the wide column the ones coming. The narrow column has the first three.
 func (c *pageCal) column(wide bool) {
 	r, pg, in := c.r, c.pg, c.pg.In

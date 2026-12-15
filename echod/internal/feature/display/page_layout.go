@@ -15,11 +15,10 @@ import (
 // There is no look at the skin's name anywhere: the pack says, and the Show 8 is the one panel it is
 // laid out for.
 
-// skinLayout is the layout of the skin in force: the one its built-in pack names, classic for every other
-// (an add-on's skin has none: the format is not open to it).
+// skinLayout is the layout of the skin in force: the one its pack names, classic without a skin.
 func skinLayout() string {
-	if l, ok := skinLayouts[skin()]; ok {
-		return l
+	if p := skinPack(); p != nil && p.Pages.Layout != "" {
+		return p.Pages.Layout
 	}
 	return layoutClassic
 }

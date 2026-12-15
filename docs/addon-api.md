@@ -200,7 +200,7 @@ message.
 
 Each message, either way, is a 4-byte big-endian length and then that many bytes of UTF-8 JSON, at most
 64 KB. Messages are read strictly: a key that isn't known, a key given twice or in another case, keys
-that aren't lowercase ASCII letters, digits and underscores, more than 256 keys in an object, nesting
+that aren't lowercase ASCII letters, digits and underscores (with dots between, as in `weather.now`), more than 256 keys in an object, nesting
 deeper than 32 (a scene nests two for each level of its blocks), or anything after the value refuses
 the message.
 
@@ -1378,7 +1378,9 @@ is) and at most once a second, taken or refused (`rate_limited`, saying how long
   live Talk, or Spot camera mark).
 - `clock` (optional): `{"backdrop": "…"}` — `""`, `"none"`, or one of the device's built-in home clock
   backdrops (`lcars`, `c64`, `basic`, `synthwave`, `hal`, `prairie`, `earthrise`, `controlroom`, `jarvis`),
-  drawn on Echo Show home clocks.
+  drawn on Echo Show home clocks. With `skin2` also `grid`, a fine grid in the skin's `rules` color.
+- `pages` (optional, `skin2`): how the device's own pages are laid out, see
+  [below](#skin2-the-devices-pages-a-fork-extension).
 - `card` (optional):
   - `radius`: `0` to `40`, in pixels at the Show 5's 960 px width (scaled to other screens and capped
     at half the card's shorter side). `0` draws square corners; leaving `radius` out keeps each card's
@@ -1439,11 +1441,55 @@ func TestTheSkinFits(t *testing.T) {
 }
 ```
 
-**No `pages` part.** The device's own skins can name how the pages are laid out (`"pages": {"layout":
-"command"}`, which puts the small Jarvis ring at the bottom left of the Show 8 and keeps it there after a
-talk). That format is not open to add-ons yet: a pack with a `pages` part is refused. `ValidSkinPack` and
-`SetSkinPack` in Go say why (`its "pages" part is for the device's own skins and is not open to add-ons
-yet; leave it out`); the device itself refuses it as an unknown field.
+### skin2: the device's pages, a fork extension
+
+> **Not part of the upstream API.** `skin2` is an extension of this fork. A device without it refuses a pack
+> with a `pages` part or the backdrop `grid`, and its catalog skips a version that requires `skin2`. An add-on
+> that gives such a pack requires `skin2` beside `skin1`.
+
+A skin can also arrange the device's own pages, the forecast, the rain map and the calendar, and have places on
+them move:
+
+```json
+"pages": {
+  "layout": "command",
+  "blocks": {"weather": ["now", "temp", "rain"], "calendar": ["day", "next"]},
+  "anims": {"weather.now": "sky",
+            "calendar.next": {"shader": "glimmer", "params": [0.4]}}
+}
+```
+
+- `layout`: `"classic"` (the default, the pages as they are without a skin) or `"command"`: what matters now in
+  a column at the left, the rest on a board beside it, and a field at the bottom left kept free for a small
+  picture of the turn look. Only the Show 8 has the room for `command`; other devices draw `classic`.
+- `blocks`: for a page, which blocks its column has, and their order. `weather`: `now`, `temp`, `condition`,
+  `range`, `rain`, `warnings`. `radar`: `time`, `legend`, `warnings`, `state`. `calendar`: `day`, `count`,
+  `next`, `upcoming`. A page not named keeps its own.
+- `anims`: for a place, what runs over it. The places: `weather.now`, `weather.day.1` to `weather.day.5`,
+  `radar.home`, `calendar.next`. The device's own animations: `glow`, `pulse`, `sky` (the weather there). Or a
+  drawing program of the add-on's, put with [`turn.shader`](#turnshader) before the pack, with up to 3 `params`
+  from -1000 to 1000. At most 4 different animations in a pack.
+
+The device fills the pages and keeps the clock, the buttons, the warnings and the microphone's sign: the add-on
+never learns what is on a page. Warnings are shown even where `blocks` leaves them out.
+
+An add-on's own program needs `turn.shader` (and so `turn.style` and `turn3`), and is checked, limited and timed
+as every one is. It reads no pictures here. The device takes the source as it is when the pack is given: after
+putting another under the name, give the pack again. A pack naming a program that has not been put is refused.
+It is given:
+
+| Name | Meaning on a page |
+| --- | --- |
+| `prm0.x` | at `weather.*` the weather: 0 clear, 1 cloudy, 2 rain, 3 pouring, 4 snow, 5 sleet, 6 fog, 7 storm, 8 wind; elsewhere 0 |
+| `prm0.y` | a number of its own for each place, so that two do not move alike |
+| `prm0.z` | strength, 1 |
+| `prm0.w` | 1 at night, else 0 |
+| `prm1.rgb`, `prm2.rgb`, `prm3.rgb` | the skin's colors: accent, the lightest, a warm one |
+| `prm1.w`, `prm2.w`, `prm3.w` | the pack's `params`, in order; 0 where not given |
+| `time`, `size` | as in a turn look |
+
+Animations stand still at night, while the device is hot or slow, when nobody has touched it for a while, and
+where the graphics chip is not used: the page has to look right without them.
 
 ### skin.clear
 

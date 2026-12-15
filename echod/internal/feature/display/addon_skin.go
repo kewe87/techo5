@@ -48,6 +48,7 @@ type addonSkinTable struct {
 	all   []skinChoice
 	looks map[string]skinLook
 	packs map[string]*skinpack.Pack
+	anims map[string]map[string]pageAnim
 }
 
 // addonSkinsNow is the table in force; nil until an add-on skin is installed, when skins alone are
@@ -69,8 +70,9 @@ var addonSkin struct {
 // addonSkinPack is an add-on's pack as the display keeps it: renamed to its skin value so the
 // picture caches keep it apart from a built-in of the same id, and the generation it came at.
 type addonSkinPack struct {
-	gen  uint64
-	pack *skinpack.Pack
+	gen   uint64
+	pack  *skinpack.Pack
+	anims map[string]pageAnim
 }
 
 // skinList is every skin choice: the built-in skins, then the add-ons'.
@@ -102,6 +104,17 @@ func skinPackOf(id string) *skinpack.Pack {
 		return nil
 	}
 	return skinPacks[id]
+}
+
+// skinAnimsOf is the animations the skin with value id gives the pages, or nil.
+func skinAnimsOf(id string) map[string]pageAnim {
+	if strings.HasPrefix(id, addonSkinPrefix) {
+		if t := addonSkinsNow.Load(); t != nil {
+			return t.anims[id]
+		}
+		return nil
+	}
+	return skinPageAnims[id]
 }
 
 // addonSkinSink is the display as the add-on host's skin side (addonhost.SkinSink).
@@ -155,6 +168,7 @@ func refreshAddonSkins() {
 		all:   append(make([]skinChoice, 0, len(skins)+len(list)), skins...),
 		looks: map[string]skinLook{},
 		packs: map[string]*skinpack.Pack{},
+		anims: map[string]map[string]pageAnim{},
 	}
 	changed := false // a pack came, changed or went: what was kept for the old one is let go
 	taken := make(map[string]bool, len(t.all)+len(list))
@@ -169,11 +183,12 @@ func refreshAddonSkins() {
 			if kept.pack == nil || kept.gen != sp.Gen {
 				p := *sp.Pack
 				p.ID = value
-				kept = addonSkinPack{gen: sp.Gen, pack: &p}
+				kept = addonSkinPack{gen: sp.Gen, pack: &p, anims: packAnims(&p, a.ID, sp.Shaders)}
 				addonSkin.packs[a.ID] = kept
 				changed = true
 			}
 			t.packs[value] = kept.pack
+			t.anims[value] = kept.anims
 			t.looks[value] = packLook(kept.pack)
 			c.font = kept.pack.Font
 			if _, named := addonSkin.names[a.ID]; !named {

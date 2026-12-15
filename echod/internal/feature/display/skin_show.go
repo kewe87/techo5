@@ -18,6 +18,7 @@ var skinBackdrops = map[string]func(r *renderer, s scene){
 	"prairie":     (*renderer).prairiePhoto,
 	"earthrise":   (*renderer).earthrisePhoto,
 	"controlroom": (*renderer).controlFrame,
+	"grid":        (*renderer).skinGrid,
 	"jarvis":      (*renderer).jarvisBackdrop,
 }
 
@@ -26,6 +27,13 @@ func applySkin(p skinPanel, w, h int) {
 	applyTheme(current()) // the skin's palette, if it has one (applyTheme)
 	if p != nil {
 		p.SetFilter(skinFilterOn(w, h))
+	}
+}
+
+// skinGrid is the backdrop "grid": the faint grid alone, in the skin's accent.
+func (r *renderer) skinGrid(s scene) {
+	if p := skinPack(); p != nil && s.slideshow == nil {
+		r.gridBackdrop(rgb(p.Colors.Accent), 0, 0, 0)
 	}
 }
 

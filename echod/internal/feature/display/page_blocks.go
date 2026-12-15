@@ -36,7 +36,7 @@ import (
 
 // pageBlock is one block of a column.
 type pageBlock struct {
-	// Name is the block's name in a pack's pages part (pageBlocks).
+	// Name is the block's name in a pack's pages part (skinpack.PageBlocks).
 	Name string
 	// Weight is how much the block matters: where the column is too short the lightest is left out first, the
 	// later of two as light.

@@ -246,3 +246,47 @@ func lightPNG(t *testing.T, w, h int) []byte {
 	}
 	return b.Bytes()
 }
+
+// A pack whose pages name programs takes them as they are put then: one that is not there, or reads pictures, is
+// refused, and the same pack given again after another source takes the new one.
+func TestSkinPackPagesShaders(t *testing.T) {
+	skinClock(t)
+	r := newRig(t, everything)
+	k := &skinSink{}
+	r.s.SetSkin(k)
+	r.s.SetTurn(&shaderSink{})
+	c := r.dial()
+	pack := []byte(`{"skin": 1, "id": "harbor", "name": "Harbor",
+		"colors": {"ground": "#0f1c26", "accent": "#e0b45c", "text": "#eef3f6", "dim": "#a9b8c4", "rules": "#2c4152"},
+		"pages": {"layout": "command", "anims": {"weather.now": "sky", "calendar.next": {"shader": "glimmer"}}}}`)
+	if _, err := c.SetSkinPack(ctx(t), pack); code(err) != addonapi.CodeBadRequest || !strings.Contains(err.Error(), `"glimmer"`) {
+		t.Fatalf("a program never put: %v", err)
+	}
+	const first, second = "vec4 shade(vec2 p) { return vec4(0.1); }", "vec4 shade(vec2 p) { return vec4(0.2); }"
+	for i, src := range []string{first, second} {
+		if _, err := c.PutTurnShader(ctx(t), "glimmer", src, nil); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // the second time nothing is new
+			if _, err := c.SetSkinPack(ctx(t), pack); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, ok := r.s.SkinPack("meals")
+		if !ok || got.Shaders["glimmer"] != src || len(got.Shaders) != 1 {
+			t.Errorf("the display reads the programs %v", got.Shaders)
+		}
+		if k.count("meals") != i+1 {
+			t.Errorf("the display was told %d times after %d packs", k.count("meals"), i+1)
+		}
+	}
+	if _, err := c.PutTurnFrame(ctx(t), "a", lightPNG(t, 16, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutTurnShader(ctx(t), "glimmer", ringSource, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetSkinPack(ctx(t), pack); code(err) != addonapi.CodeBadRequest || !strings.Contains(err.Error(), "pictures") {
+		t.Errorf("a program that reads pictures: %v", err)
+	}
+}

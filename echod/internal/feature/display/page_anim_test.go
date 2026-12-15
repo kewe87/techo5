@@ -179,7 +179,7 @@ func buildAnimRig(t *testing.T) *animRig {
 	rg.in = animIn{
 		Skin: skin(), Anims: skinAnims(), Slots: rg.r.pageSlotsAt(), Ring: ringFieldFor(show8Wide, show8High),
 		W: show8Wide, H: show8High, Ink: pageInks(false),
-		State: func(slot, anim string) int { return skyRain },
+		State: func(slot string, anim pageAnim) int { return skyRain },
 	}
 	return rg
 }
@@ -249,8 +249,8 @@ func TestAnimSelectionOrderAndLimit(t *testing.T) {
 
 	// Without the main place the days from the top; a place with nothing to show is passed by.
 	in := rg.in
-	in.Anims = map[string]string{"weather.day.2": "sky", "weather.day.1": "sky", "weather.day.3": "sky"}
-	in.State = func(slot, _ string) int {
+	in.Anims = map[string]pageAnim{"weather.day.2": {Name: "sky"}, "weather.day.1": {Name: "sky"}, "weather.day.3": {Name: "sky"}}
+	in.State = func(slot string, _ pageAnim) int {
 		if slot == "weather.day.1" {
 			return skyNoState
 		}
@@ -262,7 +262,7 @@ func TestAnimSelectionOrderAndLimit(t *testing.T) {
 
 	// A place over the ring's field, outside the canvas, empty, too big, or over another is not run.
 	in = rg.in
-	in.Anims = map[string]string{"weather.now": "sky", "weather.day.1": "sky", "weather.day.2": "sky"}
+	in.Anims = map[string]pageAnim{"weather.now": {Name: "sky"}, "weather.day.1": {Name: "sky"}, "weather.day.2": {Name: "sky"}}
 	in.Slots = []pageSlot{
 		{Name: "weather.now", At: in.Ring},
 		{Name: "weather.day.1", At: image.Rect(-5, 0, 50, 50)},
@@ -272,7 +272,7 @@ func TestAnimSelectionOrderAndLimit(t *testing.T) {
 	if sel := animSelect(in); len(sel) != 0 {
 		t.Errorf("selected %v from places that are not to be run", sel)
 	}
-	in.Anims = map[string]string{"weather.now": "sky", "weather.day.1": "sky"}
+	in.Anims = map[string]pageAnim{"weather.now": {Name: "sky"}, "weather.day.1": {Name: "sky"}}
 	in.Slots = []pageSlot{
 		{Name: "weather.now", At: image.Rect(300, 100, 400, 200)},
 		{Name: "weather.day.1", At: image.Rect(350, 150, 450, 250)},

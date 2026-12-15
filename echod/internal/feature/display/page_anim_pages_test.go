@@ -96,7 +96,7 @@ func TestAnimOnTheRealPages(t *testing.T) {
 				in := animIn{
 					Now: s.now, Skin: skin(), Anims: skinAnims(), Slots: r.pageSlotsAt(), Ring: ring, W: r.w, H: r.h,
 					Night: night, Ink: pageInks(night),
-					State: func(slot, anim string) int { return animStateOf(s, slot, anim) },
+					State: func(slot string, anim pageAnim) int { return animStateOf(s, slot, anim) },
 				}
 				sel := animSelect(in)
 				var got []string

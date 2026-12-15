@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
 // Step 1 of the Jarvis pages: the small ring at the bottom left (page_layout.go, page_ring.go) in the
@@ -131,11 +129,11 @@ func TestPageTheLayoutIsThePacksAndTheShow8s(t *testing.T) {
 		if id == skinJarvis {
 			want = layoutCommand
 		}
-		if skinLayouts[id] != want {
-			t.Errorf("%s: layout %q, want %q", id, skinLayouts[id], want)
+		if got := skinPacks[id].Pages.Layout; got != want {
+			t.Errorf("%s: layout %q, want %q", id, got, want)
 		}
 	}
-	// An add-on's skin has none, whatever it is called.
+	// An add-on's skin without its pack has none, whatever it is called.
 	useCommand(t)
 	skinPreview = addonSkinPrefix + "jarvis"
 	if skinLayout() != layoutClassic || commandOn() {
@@ -164,47 +162,6 @@ func TestPageTheRingFieldIsOneFunction(t *testing.T) {
 	top := image.Rect(right-d, r.s(20), right, r.s(20)+d)
 	if got, home := r.dockCorner(), r.jarvisCornerAt(pageHome(styleAnalog)); got != top || home != top {
 		t.Errorf("classic: the dock's corner %v, the home screen's %v, want %v", got, home, top)
-	}
-}
-
-// The pages part: a built-in pack names its layout, and what it names it must be one the device has.
-func TestPageThePagesPart(t *testing.T) {
-	for _, tc := range []struct {
-		json   string
-		layout string
-		ok     bool
-	}{
-		{`{"skin":1}`, layoutClassic, true},
-		{`{"skin":1,"pages":{}}`, layoutClassic, true},
-		{`{"skin":1,"pages":{"layout":"classic"}}`, layoutClassic, true},
-		{`{"skin":1,"pages":{"layout":"command"}}`, layoutCommand, true},
-		{`{"skin":1,"pages":{"layout":"orbit"}}`, "", false},
-		{`{"skin":1,"pages":{"layout":"command","dock":"left"}}`, "", false},
-		{`{"skin":1,"pages":"command"}`, "", false},
-	} {
-		rest, layout, err := splitSkinPages([]byte(tc.json))
-		if (err == nil) != tc.ok || layout != tc.layout {
-			t.Errorf("%s: layout %q, err %v; want %q, ok %v", tc.json, layout, err, tc.layout, tc.ok)
-		}
-		if tc.ok && string(rest) != "" {
-			if _, again, err := splitSkinPages(rest); err != nil || again != layoutClassic {
-				t.Errorf("%s: what is left still has a pages part (%q, %v)", tc.json, again, err)
-			}
-		}
-	}
-}
-
-// An add-on's pack has no pages part: the device's parser (which the add-on's pack goes through) refuses it as
-// a field it does not know, and the add-on library gives the reason before it gets there.
-func TestPageAnAddonsPackHasNoPagesPart(t *testing.T) {
-	pack := `{"skin": 1, "id": "harbor", "name": "Harbor",
-		"colors": {"ground": "#0f1c26", "accent": "#e0b45c", "text": "#eef3f6", "dim": "#a9b8c4", "rules": "#2c4152"}}`
-	if _, _, err := skinpack.Parse([]byte(pack), nil, skinpack.Options{}); err != nil {
-		t.Fatalf("the pack without the part: %v", err)
-	}
-	with := strings.Replace(pack, `"name": "Harbor",`, `"name": "Harbor", "pages": {"layout": "command"},`, 1)
-	if _, _, err := skinpack.Parse([]byte(with), nil, skinpack.Options{}); err == nil {
-		t.Error("the parser took a pages part")
 	}
 }
 

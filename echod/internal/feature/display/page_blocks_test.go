@@ -10,6 +10,7 @@ import (
 	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
 func names(blocks []pageBlock) []string {
@@ -148,7 +149,7 @@ func TestPageTheBuiltInPacksNameNoBlocks(t *testing.T) {
 	useCommand(t)
 	for _, id := range []string{skinJarvis, skinLCARS, skinNone} {
 		skinPreview = id
-		for page := range pageBlocks {
+		for page := range skinpack.PageBlocks {
 			if got := skinPageBlocks(page); got != nil {
 				t.Errorf("%q: page %s has the blocks %v", id, page, got)
 			}

@@ -14,6 +14,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/skinpack"
 )
 
 // wxPage draws the forecast page alone (the page weatherPageKept keeps, no ring, no sky) on a Show 8 at the
@@ -561,8 +562,8 @@ func TestPageWeatherBlocksAreTheNamedOnes(t *testing.T) {
 	}
 	warn := []home.Alert{{Event: "Wind Advisory", Color: color.RGBA{0xe9, 0xa2, 0x3b, 0xff}, Here: true}}
 	all := names(pageWeatherBlocks(pageForecastOf(wxScene("sunny", "7°", wxDraft(pageTestTime))).Today, warn, false))
-	if !slices.Equal(all, pageBlocks["weather"]) {
-		t.Errorf("the blocks are %v, the pack's names %v", all, pageBlocks["weather"])
+	if !slices.Equal(all, skinpack.PageBlocks["weather"]) {
+		t.Errorf("the blocks are %v, the pack's names %v", all, skinpack.PageBlocks["weather"])
 	}
 	was := pageOrderOf
 	t.Cleanup(func() { pageOrderOf = was })

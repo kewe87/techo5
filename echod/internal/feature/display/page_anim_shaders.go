@@ -9,7 +9,7 @@ import (
 
 // The animations the device has, one shader of the class `addon` each (hardware/gpu fx_addon.go), held to
 // the same rules and the same check as an add-on's: no exception for being built in. The files are in
-// pageanim/, one to an animation; the names are those a pack's pages part may use (pageAnimNames).
+// pageanim/, one to an animation; the names are those a pack's pages part may use (skinpack.Anims).
 
 //go:embed pageanim/*.glsl
 var pageAnimFiles embed.FS

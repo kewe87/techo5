@@ -3,11 +3,13 @@
 package display
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"image"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,8 +24,9 @@ import (
 
 // The animations of the new pages: small shaders the GPU draws over a place of a page, over the page's own still.
 // The page keeps drawing its still; an animation that fails (no GPU helper, an old one, the guard says no, the
-// check fails, the helper goes) leaves the still whole, and the reason is logged once. Nothing here is for
-// add-ons: the animations are the built-in ones (pageanim/*.glsl), named by the skin pack's pages part.
+// check fails, the helper goes) leaves the still whole, and the reason is logged once. The skin pack's pages part
+// says which runs where: one of the device's (pageanim/*.glsl), or a program of the add-on's own that gave the
+// skin, held to the same check.
 //
 // What the shaders are given is time, colors, a number for the state and a start value (page_anim_look.go).
 // How it runs: the page's frame (about once a second) carries the first request, the canvas copied as for any
@@ -54,24 +57,25 @@ const (
 
 // animSel is one place that runs: its name, the animation, where it is on the canvas, and the state it is given.
 type animSel struct {
-	Slot, Anim string
-	At         image.Rectangle
-	State      int
+	Slot  string
+	Anim  pageAnim
+	At    image.Rectangle
+	State int
 }
 
 // animIn is what a frame gives the animator.
 type animIn struct {
 	Now     time.Time
 	Skin    string
-	Anims   map[string]string // place -> animation, from the pack
-	Slots   []pageSlot        // the places of the frame just drawn
-	Ring    image.Rectangle   // the ring's field, which nothing goes over
-	W, H    int               // the canvas
-	Blocked bool              // something is up that no animation goes over (animBlocked)
+	Anims   map[string]pageAnim // place -> animation, from the pack
+	Slots   []pageSlot          // the places of the frame just drawn
+	Ring    image.Rectangle     // the ring's field, which nothing goes over
+	W, H    int                 // the canvas
+	Blocked bool                // something is up that no animation goes over (animBlocked)
 	Night   bool
 	Idle    time.Duration // since the last touch or speech
 	Ink     pageInk
-	State   func(slot, anim string) int // skyNoState for a place with nothing to show
+	State   func(slot string, anim pageAnim) int // skyNoState for a place with nothing to show
 }
 
 // animRank orders the places: the main one of a page first, then the days from the top.
@@ -142,8 +146,8 @@ func animBlocked(s scene, on, night bool) bool {
 }
 
 // animStateOf is the state a place is given, from what the scene shows (nothing but a number leaves here).
-func animStateOf(s scene, slot, anim string) int {
-	if anim != "sky" {
+func animStateOf(s scene, slot string, anim pageAnim) int {
+	if anim.Name != "sky" && !anim.program().own() {
 		return 0
 	}
 	cond := ""
@@ -203,12 +207,12 @@ type animator struct {
 
 	mu     sync.Mutex
 	skin   string
-	anims  map[string]string
+	anims  map[string]pageAnim
 	poke   chan struct{}
 	logged map[string]bool
 	born   time.Time // when the animator began: the idle time counts from no later than that
 
-	reg map[string]*animReg // by animation name, for the skin in force
+	reg map[animProgram]*animReg // for the skin in force
 
 	state    animState
 	runStart time.Time
@@ -230,6 +234,7 @@ type animator struct {
 
 // animReg is where an animation stands with the guard.
 type animReg struct {
+	slot int // the helper's slot for the program
 	key  shaderguard.Key
 	ok   bool
 	dead bool // banned or failed for good: the still
@@ -239,7 +244,7 @@ func newAnimator(s animatorSeams) *animator {
 	if s.Now == nil {
 		s.Now = time.Now
 	}
-	return &animator{seams: s, poke: make(chan struct{}, 1), logged: map[string]bool{}, reg: map[string]*animReg{}, since: map[string]time.Time{}}
+	return &animator{seams: s, poke: make(chan struct{}, 1), logged: map[string]bool{}, reg: map[animProgram]*animReg{}, since: map[string]time.Time{}}
 }
 
 // once logs msg for a reason the first time only.
@@ -296,7 +301,7 @@ func (a *animator) Frame(in animIn) []*gpu.AddonLook {
 func (a *animator) usable(sel []animSel) []animSel {
 	var out []animSel
 	for _, s := range sel {
-		if r := a.reg[s.Anim]; r != nil && r.ok && !r.dead {
+		if r := a.reg[s.Anim.program()]; r != nil && r.ok && !r.dead {
 			out = append(out, s)
 		}
 	}
@@ -323,19 +328,19 @@ func (a *animator) requestLocked(now time.Time) []*gpu.AddonLook {
 	var looks []*gpu.AddonLook
 	var sent []animSel
 	for _, s := range a.plan {
-		r := a.reg[s.Anim]
+		r := a.reg[s.Anim.program()]
 		if r == nil || !r.ok || r.dead {
 			continue
 		}
 		d := a.seams.Guard.May(r.key, shaderguard.Input{Night: a.night})
 		if !d.Draw {
-			a.once("guard-"+string(d.Reason), "the guard keeps an animation on the still", "animation", s.Anim, "reason", string(d.Reason), "banned", d.Banned)
+			a.once("guard-"+string(d.Reason), "the guard keeps an animation on the still", "animation", s.Anim.Name, "reason", string(d.Reason), "banned", d.Banned)
 			if d.Banned {
 				r.dead = true
 			}
 			continue
 		}
-		looks = append(looks, animLook(s.Anim, s.State, a.seed+float64(len(sent)), s.At, a.ink, a.night, now.Sub(a.runStart), a.fadeLocked(s.Slot, now)))
+		looks = append(looks, animLook(r.slot, s.Anim, s.State, a.seed+float64(len(sent)), s.At, a.ink, a.night, now.Sub(a.runStart), a.fadeLocked(s.Slot, now)))
 		sent = append(sent, s)
 	}
 	a.sent = sent
@@ -376,22 +381,30 @@ func (a *animator) endLocked() {
 }
 
 // skinLocked takes the skin in force: another one lets the old go and registers the new.
-func (a *animator) skinLocked(skin string, anims map[string]string) {
-	if skin == a.skin && a.reg != nil && (len(anims) == len(a.anims)) {
+func (a *animator) skinLocked(skin string, anims map[string]pageAnim) {
+	if skin == a.skin && maps.Equal(anims, a.anims) {
 		return
 	}
 	a.endLocked()
 	a.skin, a.anims, a.failed, a.pauseTo = skin, anims, false, time.Time{}
-	a.reg = map[string]*animReg{}
-	for _, n := range anims {
-		if a.reg[n] == nil {
-			a.reg[n] = &animReg{}
-		}
+	a.reg = map[animProgram]*animReg{}
+	for _, an := range anims {
+		a.reg[an.program()] = &animReg{}
+	}
+	for i, p := range animPrograms(a.reg) {
+		a.reg[p].slot = gpu.AddonSlot0 + i%gpu.AddonSlots
 	}
 	select {
 	case a.poke <- struct{}{}:
 	default:
 	}
+}
+
+// animPrograms is the programs of reg in a fixed order.
+func animPrograms(reg map[animProgram]*animReg) []animProgram {
+	return slices.SortedFunc(maps.Keys(reg), func(a, b animProgram) int {
+		return cmp.Or(strings.Compare(a.Addon, b.Addon), strings.Compare(a.Name, b.Name), strings.Compare(a.Source, b.Source))
+	})
 }
 
 // Shown is what the frame's Present did with the surfaces it carried.
@@ -425,7 +438,7 @@ func (a *animator) reportLocked(rep screen.SurfaceReport) {
 	}
 	for i, r := range rep.Results {
 		if i < len(a.sent) {
-			if reg := a.reg[a.sent[i].Anim]; reg != nil {
+			if reg := a.reg[a.sent[i].Anim.program()]; reg != nil {
 				a.seams.Guard.Drew(reg.key, r.Drawn, r.Err)
 			}
 		}
@@ -474,16 +487,15 @@ func (a *animator) renew() bool {
 // answered. It is the only place that calls Register, and it is never on the path of a frame.
 func (a *animator) register(ctx context.Context) {
 	a.mu.Lock()
-	var todo []string
-	for n, r := range a.reg {
-		if !r.ok && !r.dead {
-			todo = append(todo, n)
+	var todo []animProgram
+	for _, p := range animPrograms(a.reg) {
+		if r := a.reg[p]; !r.ok && !r.dead {
+			todo = append(todo, p)
 		}
 	}
 	skin := a.skin
 	a.mu.Unlock()
-	slices.Sort(todo)
-	for _, n := range todo {
+	for _, p := range todo {
 		name, ok := a.seams.GPUName()
 		if !ok {
 			a.mu.Lock()
@@ -491,25 +503,28 @@ func (a *animator) register(ctx context.Context) {
 			a.mu.Unlock()
 			return
 		}
-		src := pageAnimSource(n)
-		k := a.seams.Guard.KeyFor("techo5.anim."+n, src, name)
+		owner, src := "techo5.anim."+p.Name, pageAnimSource(p.Name)
+		if p.own() {
+			owner, src = p.Addon, p.Source
+		}
+		k := a.seams.Guard.KeyFor(owner, src, name)
 		d := a.seams.Guard.Register(ctx, k, src)
 		a.mu.Lock()
-		if a.skin != skin || a.reg[n] == nil {
+		if a.skin != skin || a.reg[p] == nil {
 			a.mu.Unlock()
 			return // the skin changed meanwhile: the next round is its
 		}
-		r := a.reg[n]
+		r := a.reg[p]
 		switch {
 		case d.Draw:
 			r.key, r.ok = k, true
 		case d.Banned || d.Reason == shaderguard.HelperOld:
 			r.dead = true
-			a.once("register-"+string(d.Reason), "an animation did not pass the check; the still stays", "animation", n, "reason", string(d.Reason), "check", d.Detail)
+			a.once("register-"+string(d.Reason), "an animation did not pass the check; the still stays", "animation", p.Name, "reason", string(d.Reason), "check", d.Detail)
 		default:
 			// Not said yet (busy, rate, no helper): asked again later, the still meanwhile. The check's own words
 			// are said once with the reason: a reason alone ("unavailable") does not say what is missing.
-			a.once("register-wait-"+string(d.Reason), "an animation is not checked yet; the still stays for now", "animation", n, "reason", string(d.Reason), "check", d.Detail)
+			a.once("register-wait-"+string(d.Reason), "an animation is not checked yet; the still stays for now", "animation", p.Name, "reason", string(d.Reason), "check", d.Detail)
 		}
 		if a.allCheckedLocked() {
 			a.once("animations-ok", "animations are checked and may run")
@@ -608,7 +623,7 @@ func (d *Display) animFrame(s scene, on bool, now time.Time, night bool, idleSin
 	in := animIn{
 		Now: now, Skin: skin(), Anims: skinAnims(), Slots: d.r.pageSlotsAt(), Ring: ring, W: d.r.w, H: d.r.h,
 		Blocked: animBlocked(s, on, night), Night: night, Idle: now.Sub(latestTime(idleSince, a.born)), Ink: pageInks(night),
-		State: func(slot, anim string) int { return animStateOf(s, slot, anim) },
+		State: func(slot string, anim pageAnim) int { return animStateOf(s, slot, anim) },
 	}
 	if looks := a.Frame(in); len(looks) > 0 && !d.dev.SetSurfaces(looks) {
 		a.unavailable()
@@ -631,4 +646,4 @@ func (a *animator) unavailable() {
 	a.endLocked()
 }
 
-func (s animSel) String() string { return fmt.Sprintf("%s:%s@%v", s.Slot, s.Anim, s.At) }
+func (s animSel) String() string { return fmt.Sprintf("%s:%s@%v", s.Slot, s.Anim.Name, s.At) }

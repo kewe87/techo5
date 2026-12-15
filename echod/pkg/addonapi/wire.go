@@ -374,10 +374,11 @@ func Unmarshal(b []byte, v any) error {
 }
 
 // keyPattern is every key the protocol has, and every name an add-on gives a command's argument, a
-// setting or an entity: lowercase ASCII, digits and underscores. Go matches a key to a field with
+// setting or an entity: lowercase ASCII, digits and underscores, with dots between for the places a skin
+// pack's pages name ("weather.now"). Go matches a key to a field with
 // Unicode case folding, so a key outside ASCII (U+017F, the long s, folds to s) could name a field
 // spelled otherwise.
-var keyPattern = regexp.MustCompile(`^[a-z0-9_]+$`)
+var keyPattern = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*$`)
 
 // checkKeys walks the tokens and refuses a key that is not lowercase ASCII, or one its object has
 // already.
@@ -411,7 +412,7 @@ func checkKeys(b []byte) error {
 			// Lowercase ASCII only, so a key in another case is refused here and two alike are the same
 			// string: a map finds them, where comparing each with every other grows with the square.
 			if !keyPattern.MatchString(k) {
-				return fmt.Errorf("the key %q is not lowercase ASCII letters, digits and underscores", k)
+				return fmt.Errorf("the key %q is not lowercase ASCII letters, digits and underscores, with dots between", k)
 			}
 			if top.keys[k] {
 				return fmt.Errorf("the key %q is given twice in one object", k)
