@@ -96,7 +96,8 @@ page's there.
 **Now and then it turns.** Every few minutes the small ring turns once around, in three seconds, and is back where
 it was. The GPU draws it over the page, which is drawn anew only once a second meanwhile. It does not at night,
 during a talk, a call or an alarm, or while something else moves on the page (rain, the rain map's loop), and where
-the GPU does not draw the screen the ring stays still. Not yet run on a device, nor in a release.
+the GPU does not draw the screen the ring stays still. It has run on the Show 8 2nd gen as a test, and is in no
+release yet.
 
 **Small animations, drawn by the GPU.** Three built-in shaders lay a little movement over one place of a page:
 `sky` over the weather's pictures (today's and the five rows': streaks, flakes, rays, veils and fog for the
@@ -246,7 +247,7 @@ The release v1.6.76.1_kw87 is built on TECHO5 v1.6.76 (its root filesystem and k
 to commit `34e64cba`, eleven commits after the tag.
 
 The code on `main` is further than that release: it holds the original's up to commit `1f05c1ed`, thirty commits more,
-and has not run on a device yet. What they bring for a Show, among others: running timers on Now Playing; history
+and has run on a Show 8 2nd gen only as a test. What they bring for a Show, among others: running timers on Now Playing; history
 graphs, a vacuum's sheet and cover art on the Tessera dashboard; camera snapshots in the camera's own shape; a choice
 of the clock styles a swipe goes through; weather art between photos; the wake sound waiting for Home Assistant's
 Voice Support; and phone accounts behind a session border controller. They are in no release of this fork yet.
