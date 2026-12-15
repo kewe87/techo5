@@ -574,7 +574,8 @@ func turnPackEvery(style string) (time.Duration, bool) {
 	if turnShaderDrawn() {
 		fps = max(fps, 10) // the voice, for the program drawn
 	}
-	return time.Second / time.Duration(fps), true
+	// Never past MaxTurnFPS: a phase of loud frames only may carry any fps (turn1 packs ignored it).
+	return time.Second / time.Duration(min(fps, addonapi.MaxTurnFPS)), true
 }
 
 // turnPackSettled is whether an add-on's look has finished animating in v's phase at now: a

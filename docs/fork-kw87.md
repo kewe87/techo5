@@ -281,7 +281,7 @@ are to be offered as well.
 ## Keeping up with upstream
 
 The release v1.6.77.1_kw87 is built on TECHO5 v1.6.77 (its root filesystem and kernel) and on the original's code up to commit
-`8f02460a`, fourteen commits after the tag.
+`522de601`, twenty commits after the tag.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
