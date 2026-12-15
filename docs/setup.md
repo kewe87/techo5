@@ -3669,8 +3669,8 @@ card.
 
 #### More than one source
 
-Add-ons come from **sources**: signed lists, each on its own address. The original project's is built in. You can
-add others, up to eight in all, and everything above holds for their add-ons too: the warning, the box, what
+Add-ons come from **sources**: signed lists, each on its own address. The original project's is built in, and
+so is this edition's own, [kewe87 add-ons](https://github.com/kewe87/techo5-addons). You can add others, up to eight in all, and everything above holds for their add-ons too: the warning, the box, what
 each asks for. Whoever keeps a source decides what it offers, so add only those you trust.
 
 - **On an Echo Show:** Settings, **General**, **Add-on sources**. *Scan its QR code* opens the camera: hold a phone
@@ -3688,7 +3688,7 @@ which source it is from.
 - When two sources list an add-on of the same name, one can be installed. What a removed add-on left on the device
   is never handed to one of the same name from another source: installing that one deletes it, and the card says so.
 - When a source's key changes, nothing new is taken from it until you add it again and trust the new key.
-- A source you added can be removed, and the built-in one switched off, on the setup page. Add-ons installed
+- A source you added can be removed, and a built-in one switched off, on the setup page. Add-ons installed
   from it stay and keep running, without updates.
 - The files of an added source and of its add-ons are fetched over HTTPS from the internet only, never from an
   address on your own network.

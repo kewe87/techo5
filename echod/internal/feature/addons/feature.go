@@ -75,6 +75,7 @@ var (
 func Get() *Feature {
 	once.Do(func() {
 		f := &Feature{Manager: newManager(Root, realClock{}, runTool), entities: map[string]*esphome.Update{}, summarized: map[string]string{}}
+		f.edition = f.newSource(editionSource)
 		f.changed = f.publish
 		// A loopback controller of the DLNA renderer stands for the owner when it is an installed
 		// add-on's: the owner agreed to it, and its warning says add-ons can drive the device.

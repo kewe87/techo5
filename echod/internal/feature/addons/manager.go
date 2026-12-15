@@ -280,11 +280,12 @@ type Manager struct {
 	ctx    context.Context // the supervisor's, while Run runs
 	addons map[string]*addon
 	added  []*source // the sources the owner added; replaced whole, never changed in place
-	// originalOff is the original's source switched off.
-	originalOff bool
-	busy        *job
-	lastJob     string // how the last install, update or removal ended, when it did not go through
-	loaded      atomic.Bool
+	off    []string  // the ids of the built-in sources switched off
+	// edition is this edition's own source (editionSource), nil in most tests. Set before load, never after.
+	edition *source
+	busy    *job
+	lastJob string // how the last install, update or removal ended, when it did not go through
+	loaded  atomic.Bool
 }
 
 func newManager(root string, c clock, run func(string, ...string) error) *Manager {
@@ -590,7 +591,7 @@ func (m *Manager) Refresh(ctx context.Context) error {
 	for _, s := range m.onSources() {
 		changed, err := s.cat.refresh(ctx)
 		any = any || changed
-		if err != nil && !s.BuiltIn {
+		if err != nil && s.ID != OriginalSource {
 			err = fmt.Errorf("%s: %w", s.Name, err)
 		}
 		errs = append(errs, err)

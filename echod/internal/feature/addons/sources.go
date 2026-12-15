@@ -24,7 +24,7 @@ import (
 )
 
 // Add-ons come from sources: catalogs, each signed by whoever keeps it. The original project's is
-// compiled in; the owner can add others, on the device or on its setup page, by trusting a source's key
+// compiled in, and this edition's own (editionSource); the owner can add others, on the device or on its setup page, by trusting a source's key
 // once. A key speaks for its own source's catalog and nothing else: not for another source, and never
 // for the firmware. What an add-on from a source may do is agreed to add-on by add-on, as ever.
 //
@@ -35,6 +35,14 @@ import (
 // OriginalSource is the id of the original project's catalog. An add-on whose record names no source
 // is from it: it was installed before there were others.
 const OriginalSource = "original"
+
+// editionSource is this edition's own add-ons, compiled in beside the original's: its own catalog under its
+// own key, which is not the key of the firmware. The owner can switch it off.
+var editionSource = builtIn("kewe87 add-ons", "kewe87.github.io/techo5-addons", "ksxXiNw+VAqLl4xMXBfVEQ1ELMcU9HpLoeJhqvPQEYM=")
+
+func builtIn(name, address, key string) Source {
+	return Source{ID: sourceID(address), Name: name, Address: address, Key: key, BuiltIn: true}
+}
 
 // maxSources is how many sources a device has at most, those compiled in included.
 const maxSources = 8
@@ -224,7 +232,7 @@ func (m *Manager) LookSource(ctx context.Context, text string) (Asked, error) {
 	a.Addons = listed(c)
 	all := m.allSources()
 	if i := slices.IndexFunc(all, func(s *source) bool { return s.ID == a.ID }); i >= 0 {
-		if all[i].Key == a.Key {
+		if all[i].Key == a.Key || all[i].BuiltIn {
 			return a, ErrSourceHave
 		}
 		a.KeyChanged = true
@@ -264,6 +272,9 @@ func (m *Manager) TrustSource(ctx context.Context, a Asked) error {
 	m.srcOp.Lock()
 	defer m.srcOp.Unlock()
 	s := a.Source
+	if m.comesWith(s.ID) {
+		return errors.New("addons: the key of a source TECHO5 came with is not changed here; only an update brings another")
+	}
 	s.AddedAt, s.BuiltIn, s.Off = m.clock.Now(), false, false
 	m.mu.Lock()
 	added := slices.Clone(m.added)
@@ -271,7 +282,7 @@ func (m *Manager) TrustSource(ctx context.Context, a Asked) error {
 	i := slices.IndexFunc(added, func(x *source) bool { return x.ID == s.ID })
 	newKey := i >= 0
 	switch {
-	case i < 0 && len(added)+1 >= maxSources:
+	case i < 0 && len(m.allSources()) >= maxSources:
 		return ErrSourcesFull
 	case i >= 0 && added[i].Key == s.Key:
 		return nil
@@ -288,7 +299,7 @@ func (m *Manager) TrustSource(ctx context.Context, a Asked) error {
 	} else {
 		added = append(added, n)
 	}
-	if err := m.setSources(added, m.isOriginalOff()); err != nil {
+	if err := m.setSources(added, m.switchedOff()); err != nil {
 		return err
 	}
 	slog.Info("addons: a source was added", "name", s.Name, "address", s.Address, "key", s.Fingerprint(), "new_key", newKey)
@@ -310,7 +321,7 @@ func (m *Manager) RemoveSource(id string) error {
 		return errors.New("addons: that add-on source is not one that can be removed")
 	}
 	gone := added[i]
-	if err := m.setSources(slices.Delete(added, i, i+1), m.isOriginalOff()); err != nil {
+	if err := m.setSources(slices.Delete(added, i, i+1), m.switchedOff()); err != nil {
 		return err
 	}
 	gone.cat.end()
@@ -322,7 +333,7 @@ func (m *Manager) RemoveSource(id string) error {
 
 // SwitchSource switches a built-in source off or on again. Off, it offers nothing and is not fetched.
 func (m *Manager) SwitchSource(id string, on bool) error {
-	if id != OriginalSource {
+	if !m.comesWith(id) {
 		return errors.New("addons: only a source TECHO5 came with is switched off; remove this one instead")
 	}
 	m.srcOp.Lock()
@@ -330,7 +341,11 @@ func (m *Manager) SwitchSource(id string, on bool) error {
 	m.mu.Lock()
 	added := m.added
 	m.mu.Unlock()
-	if err := m.setSources(added, !on); err != nil {
+	off := slices.DeleteFunc(m.switchedOff(), func(x string) bool { return x == id })
+	if !on {
+		off = append(off, id)
+	}
+	if err := m.setSources(added, off); err != nil {
 		return err
 	}
 	slog.Info("addons: a source was switched", "id", id, "on", on)
@@ -338,20 +353,23 @@ func (m *Manager) SwitchSource(id string, on bool) error {
 	return nil
 }
 
-func (m *Manager) isOriginalOff() bool {
+// comesWith is whether the id is a source compiled in.
+func (m *Manager) comesWith(id string) bool {
+	return id == OriginalSource || m.edition != nil && id == m.edition.ID
+}
+
+// switchedOff is the ids of the built-in sources switched off, a copy.
+func (m *Manager) switchedOff() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.originalOff
+	return slices.Clone(m.off)
 }
 
 // setSources writes the list of sources and then goes by it. srcOp is held.
-func (m *Manager) setSources(added []*source, originalOff bool) error {
-	f := sourcesFile{Added: []Source{}}
+func (m *Manager) setSources(added []*source, off []string) error {
+	f := sourcesFile{Added: []Source{}, Off: off}
 	for _, s := range added {
 		f.Added = append(f.Added, s.Source)
-	}
-	if originalOff {
-		f.Off = []string{OriginalSource}
 	}
 	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
@@ -364,7 +382,7 @@ func (m *Manager) setSources(added []*source, originalOff bool) error {
 		return err
 	}
 	m.mu.Lock()
-	m.added, m.originalOff = added, originalOff
+	m.added, m.off = added, off
 	m.mu.Unlock()
 	return nil
 }
@@ -381,13 +399,16 @@ func (m *Manager) newSource(s Source) *source {
 // one is left out, and said in the log.
 func (m *Manager) loadSources() {
 	m.cat.load()
+	if m.edition != nil {
+		m.edition.cat.load()
+	}
 	b, err := os.ReadFile(m.sourcesPath())
 	if err != nil {
 		return
 	}
 	var f sourcesFile
 	if err := json.Unmarshal(b, &f); err != nil {
-		slog.Warn("addons: the list of add-on sources does not read; only the built-in one is there", "err", err)
+		slog.Warn("addons: the list of add-on sources does not read; only the built-in ones are there", "err", err)
 		return
 	}
 	var added []*source
@@ -398,21 +419,32 @@ func (m *Manager) loadSources() {
 			slog.Warn("addons: an add-on source in the list does not read; it is left out", "address", s.Address)
 			continue
 		}
+		if m.comesWith(s.ID) {
+			continue // added by its address before the firmware came with it
+		}
 		n := m.newSource(s)
 		n.cat.load()
 		added = append(added, n)
 	}
 	m.mu.Lock()
-	m.added, m.originalOff = added, slices.Contains(f.Off, OriginalSource)
+	m.added = added
+	m.off = slices.DeleteFunc(f.Off, func(id string) bool { return !m.comesWith(id) })
 	m.mu.Unlock()
 }
 
-// allSources is every source, the original's first and then as they were added, those switched off too.
+// allSources is every source, the original's first, this edition's and then as they were added, those
+// switched off too.
 func (m *Manager) allSources() []*source {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]*source{{Source: Source{ID: OriginalSource, Name: "TECHO5", Address: "github.com/HuskerMinion/techo5",
-		BuiltIn: true, Off: m.originalOff}, cat: m.cat}}, m.added...)
+	all := []*source{{Source: Source{ID: OriginalSource, Name: "TECHO5", Address: "github.com/HuskerMinion/techo5",
+		BuiltIn: true, Off: slices.Contains(m.off, OriginalSource)}, cat: m.cat}}
+	if m.edition != nil {
+		own := &source{Source: m.edition.Source, cat: m.edition.cat}
+		own.Off = slices.Contains(m.off, own.ID)
+		all = append(all, own)
+	}
+	return append(all, m.added...)
 }
 
 // onSources is the sources that offer add-ons.

@@ -506,3 +506,64 @@ func TestSourceErrorsHaveWords(t *testing.T) {
 		}
 	}
 }
+
+// This edition's own source is there from the start beside the original's, under its own key: it offers and
+// installs, can be switched off and not removed, and its address typed again adds nothing.
+func TestTheEditionsOwnSource(t *testing.T) {
+	r := newRig(t)
+	r.serve(catalog.Catalog{Format: 2, Serial: 1, Addons: []catalog.Addon{entry("techo5-plex", r.quiet("techo5-plex", "0.1.0"))}})
+	w := r.web()
+	s := r.source(w, "Our add-ons", "owner/ours")
+	s.serve(1, entry("garden", r.quiet("garden", "1.0.0")))
+	// Added by its address before the firmware came with it: not there twice afterwards.
+	s.add()
+	start := func() *Manager {
+		m := newManager(r.m.root, r.clock, r.tables.run)
+		m.edition = m.newSource(builtIn(s.name, s.address, s.pub))
+		m.device, m.download = r.m.device, r.m.download
+		m.load()
+		return m
+	}
+	r.m = start()
+	if err := r.m.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.m.Sources(); len(st) != 2 || st[1].ID != s.id() || !st[1].BuiltIn || st[1].Addons != 1 {
+		t.Fatalf("the sources: %+v", st)
+	}
+	if _, ok := r.listing(s.id(), "garden"); !ok {
+		t.Error("it offers nothing")
+	}
+	if _, err := r.m.LookSource(context.Background(), s.address); !errors.Is(err, ErrSourceHave) {
+		t.Errorf("its address typed again: %v", err)
+	}
+	if r.m.RemoveSource(s.id()) == nil {
+		t.Error("it was removed")
+	}
+	if r.m.TrustSource(context.Background(), Asked{Source: Source{ID: s.id(), Name: s.name, Address: s.address, Key: s.pub}}) == nil {
+		t.Error("its key was set by hand")
+	}
+	for _, id := range []string{s.id(), OriginalSource} {
+		if err := r.m.SwitchSource(id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.m.SwitchSource(OriginalSource, true); err != nil {
+		t.Fatal(err)
+	}
+	r.m = start()
+	if st := r.m.Sources(); st[0].Off || !st[1].Off {
+		t.Errorf("after a restart: %+v", st)
+	}
+	if _, ok := r.listing(s.id(), "garden"); ok {
+		t.Error("switched off, it offers")
+	}
+}
+
+// The source compiled in reads as one that is added does.
+func TestTheEditionsSourceReads(t *testing.T) {
+	address, _, _, err := parseAddress(editionSource.Address)
+	if err != nil || address != editionSource.Address || !(description{editionSource.Name, editionSource.Key}).valid() {
+		t.Errorf("%+v: %v", editionSource, err)
+	}
+}
