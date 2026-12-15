@@ -96,8 +96,7 @@ page's there.
 **Now and then it turns.** Every few minutes the small ring turns once around, in three seconds, and is back where
 it was. The GPU draws it over the page, which is drawn anew only once a second meanwhile. It does not at night,
 during a talk, a call or an alarm, or while something else moves on the page (rain, the rain map's loop), and where
-the GPU does not draw the screen the ring stays still. It has run on the Show 8 2nd gen as a test, and is in no
-release yet.
+the GPU does not draw the screen the ring stays still.
 
 **Small animations, drawn by the GPU.** Three built-in shaders lay a little movement over one place of a page:
 `sky` over the weather's pictures (today's and the five rows': streaks, flakes, rays, veils and fog for the
@@ -145,6 +144,12 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
   check on the device; everywhere else, and whenever it may not run (too slow, hot, night), the phase's pictures
   are drawn. Experimental: how warm it
   makes the device over a long time has not been measured. See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
+
+### The wake word during replies
+
+A reply that sounds like the wake word could turn itself down, or stop. **Wake word during replies** (settings, setup
+page and Home Assistant) is on as upstream; off, a wake word is not listened for while the device speaks. The stop
+word and the mute button still work.
 
 ### The devices an answer is about
 
@@ -228,7 +233,8 @@ against the size and SHA-256 the catalog gives; and firmware comes from this for
 
 **More add-on sources.** A device can take add-ons from other sources beside the original's: hold a source's QR code
 up to the Show's camera, or type its address, and trust its key once ([how](setup.md#more-than-one-source)). A
-source's key is believed for that source's catalog alone. Not yet run on a device, nor in a release.
+source's key is believed for that source's catalog alone. Adding a source has been tested on a computer, not yet on a
+device.
 
 ### What a release holds
 
@@ -265,19 +271,14 @@ format allows and has no GPU shader, which a pack cannot carry.
 
 ## Where it is going
 
-Not done yet: the ring behind the home clock turning slowly on the GPU between the minute's frames; the two
-changes to add-on turn looks above offered to upstream, with their numbers.
+Not done yet: the ring behind the home clock turning slowly on the GPU between the minute's frames. The pace of add-on
+turn looks above was offered to upstream and is in it since #1005; other parts that are of use without the Jarvis look
+are to be offered as well.
 
 ## Keeping up with upstream
 
-The release v1.6.76.1_kw87 is built on TECHO5 v1.6.76 (its root filesystem and kernel) and on the original's code up
-to commit `34e64cba`, eleven commits after the tag.
-
-The code on `main` is further than that release: it holds the original's up to commit `1f05c1ed`, thirty commits more,
-and has run on a Show 8 2nd gen only as a test. What they bring for a Show, among others: running timers on Now Playing; history
-graphs, a vacuum's sheet and cover art on the Tessera dashboard; camera snapshots in the camera's own shape; a choice
-of the clock styles a swipe goes through; weather art between photos; the wake sound waiting for Home Assistant's
-Voice Support; and phone accounts behind a session border controller. They are in no release of this fork yet.
+The release v1.6.77.1_kw87 is built on TECHO5 v1.6.77 (its root filesystem and kernel) and on the original's code up to commit
+`8f02460a`, fourteen commits after the tag.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.

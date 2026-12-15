@@ -29,6 +29,8 @@
 | **Clock styles** | All of them | The same ones; a new device starts with Words |
 | **After a talk** | The turn screen goes | The ring shrinks into the corner and stays, on the home screen and on every page |
 | **Weather, rain map, calendar** | Every skin the same layout | A layout of their own in the skin Jarvis, with small animations |
+| **Asking for a light or a temperature** | Answered in words | With an add-on, shown on the screen as well, with its switch or thermostat |
+| **Add-on sources** | The original's | The original's, and others you trust |
 | **Wake word of a new device** | Alexa | Hey Jarvis |
 | **Tailscale, Spotify Connect** | In the image | Left out; [add-ons in preparation](docs/fork-kw87.md#tailscale-and-spotify-connect) |
 | **Tested on** | [Many devices](#techo5-devices) | Echo Show 8 2nd gen only |
