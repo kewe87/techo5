@@ -1645,6 +1645,11 @@ Under Settings → **Sound**, or on the device's Assist satellite in Home Assist
   plays and echo cancellation is active, a ringing timer or alarm included. Until you change it, the device keeps the old behavior:
   0.10 below the normal threshold, but no lower than 0.50. Once set, it is independent of the
   normal threshold. The screen sets the first wake word; Home Assistant has one for each assistant.
+- **Wake word during replies** (on by default; on the screen, in Home Assistant under the device's
+  microphone, and on the setup page under **Voice**, **Listening after an answer**): whether a wake word is
+  heard while the device speaks. Some voices sound enough like the wake word that a reply is turned down for
+  a few seconds, or cut off, by itself. Turned off, a wake word does neither. The stop word still works, and
+  a ringing alarm or timer is stopped as before.
 - **Wake word on Home Assistant** and **Confirm wake with Home Assistant** (both off by default, under the device's microphone settings in Home Assistant):
   let Home Assistant's own wake word engine listen as well as the device, or check a wake the device
   wasn't sure of. See [Wake word on Home Assistant](#wake-word-on-home-assistant) below.

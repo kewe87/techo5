@@ -335,6 +335,7 @@ var registered = []string{
 	"wake_playing_threshold_2",
 	"wake_threshold_1",
 	"wake_word_during_calls",
+	"wake_word_during_replies",
 	"wake_threshold_2",
 	"wake_tone_1",
 	"wake_tone_2",

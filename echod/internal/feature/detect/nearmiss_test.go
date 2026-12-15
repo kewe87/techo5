@@ -27,11 +27,12 @@ type deck struct {
 	hushes  int
 
 	replying bool
+	wakeOver bool
 	quieted  []bool
 }
 
 func newDeck() *deck {
-	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true}
+	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true, wakeOver: true}
 	k.d = &ducker{
 		enabled:   func() bool { return k.on },
 		playing:   func() bool { return k.playing },
@@ -39,6 +40,7 @@ func newDeck() *deck {
 		ringing:   func() bool { return k.ringing },
 		hush:      func() { k.hushes++ },
 		replying:  func() bool { return k.replying },
+		wakeOver:  func() bool { return k.wakeOver },
 		hushReply: func(on bool) { k.quieted = append(k.quieted, on) },
 		now:       func() time.Time { return k.clock },
 		after: func(_ time.Duration, f func()) interface{ Reset(time.Duration) bool } {
@@ -175,6 +177,22 @@ func TestNearMissOverAReplyTurnsItDown(t *testing.T) {
 	k.d.faint(StopSlot, ringStopFloor)
 	if len(k.quieted) != 3 || !k.quieted[2] {
 		t.Fatalf("a faint stop over a reply should turn it down, got %v", k.quieted)
+	}
+}
+
+// With Wake word during replies off, a reply that sounds like the wake word is not turned down; the stop word
+// still turns it down.
+func TestAWakeWordKeptOutLeavesTheReplyAlone(t *testing.T) {
+	k := newDeck()
+	k.playing, k.replying, k.wakeOver = false, true, false
+	k.d.heard(0, 0.74)
+	k.d.heard(1, 0.74)
+	if len(k.quieted) != 0 {
+		t.Fatalf("the wake word turned the reply down: %v", k.quieted)
+	}
+	k.d.heard(StopSlot, 0.55)
+	if len(k.quieted) != 1 || !k.quieted[0] {
+		t.Fatalf("the stop word should still turn it down, got %v", k.quieted)
 	}
 }
 

@@ -26,6 +26,14 @@ func TestRouteFor(t *testing.T) {
 		{"stop word over a ring, takes", StopSlot, heard{takes: true, ringing: true}, routeInterrupt},
 		{"wake word over a ring, takes", wake, heard{takes: true, ringing: true}, routeIgnore},
 
+		// The device speaking with Wake word during replies off: only the wake words are kept out, and not
+		// over a ring.
+		{"wake word, speaking", wake, heard{speaking: true, turnOpen: true}, routeIgnore},
+		{"second wake word, speaking", wake + 1, heard{speaking: true}, routeIgnore},
+		{"wake word over a ring, speaking", wake, heard{speaking: true, ringing: true}, routeTurn},
+		{"stop word, speaking", StopSlot, heard{speaking: true, turnOpen: true}, routeInterrupt},
+		{"wake word on a call, speaking", wake, heard{phase: phone.Talking, callWake: true, speaking: true}, routeIgnore},
+
 		// No call: as before any of this.
 		{"wake word, no call", wake, heard{}, routeTurn},
 		{"stop word, no call", StopSlot, heard{}, routeInterrupt},

@@ -28,6 +28,7 @@ type heard struct {
 	farEnd   bool // the far end was talking just now
 	turnOpen bool // a turn is running: listening, thinking or replying
 	waiting  bool // a call is being placed and has not been dialed yet (phone.State.Waiting)
+	speaking bool // the device is speaking, and Wake word during replies is off
 	takes    bool // takes of a word are being recorded (feature/takes), or just were
 }
 
@@ -60,10 +61,15 @@ type heard struct {
 // over: thirty takes of a wake word must not open thirty turns, nor takes of "stop" interrupt anything.
 // Only the stop word over a ring is let through, so an alarm that rings into the recording can still be
 // stopped by voice.
+//
+// With Wake word during replies off, a wake word does nothing while the device speaks (replies.go), except
+// over a ring, which it can stop.
 func routeFor(slot int, h heard) route {
 	inCall := h.phase != phone.Idle
 	switch {
 	case h.takes && !(slot == StopSlot && h.ringing):
+		return routeIgnore
+	case isWakeSlot(slot) && h.speaking && !h.ringing:
 		return routeIgnore
 	case isCommandSlot(slot) && (inCall || h.talkBack):
 		return routeIgnore

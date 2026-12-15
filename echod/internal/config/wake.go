@@ -45,6 +45,10 @@ type Wake struct {
 	// board that can tell (feature/detect, direction.go). Off unless chosen: it says where somebody is
 	// in the room, as Motion and Presence detection do, and those are off until turned on too.
 	SendDirection bool `json:"send_direction,omitempty"`
+
+	// DeafInReplies is Wake word during replies turned off: a wake word does nothing while the device
+	// speaks (feature/detect, replies.go). Off unless chosen, so a wake word stops a reply as it always has.
+	DeafInReplies bool `json:"deaf_in_replies,omitempty"`
 }
 
 // OnHA is what Home Assistant's wake word engine is asked to do. Both are off unless chosen: either one

@@ -75,6 +75,7 @@ type ducker struct {
 	hush    func()
 
 	replying  func() bool
+	wakeOver  func() bool // Wake word during replies
 	hushReply func(on bool)
 	now       func() time.Time
 	after     func(time.Duration, func()) interface{ Reset(time.Duration) bool }
@@ -90,6 +91,7 @@ func newDucker() *ducker {
 		ringing:  ring.IsSounding,
 		hush:     ring.Hush,
 		replying: func() bool { return speaker.Get().VoiceSounding() },
+		wakeOver: wakeInReplies,
 		hushReply: func(on bool) {
 			if on {
 				speaker.Get().HushVoice(replyHushSteps)
@@ -116,8 +118,9 @@ func (d *ducker) heard(slot int, peak float64) {
 	// A reply is the same: "stop" or "Alexa, stop" said over the device's own voice, and a long answer
 	// from a language model is the thing most worth stopping (#901).
 	// On the Lenovo Smart Clock the canceller leaves enough of the reply that the reply itself scores as
-	// a near miss of the wake word, so only the stop word turns a reply down there.
-	if (slot == StopSlot || (isWakeSlot(slot) && !layout.Sparrow())) && d.replying() {
+	// a near miss of the wake word, so only the stop word turns a reply down there,
+	// and anywhere with Wake word during replies off (replies.go).
+	if (slot == StopSlot || (isWakeSlot(slot) && !layout.Sparrow() && d.wakeOver())) && d.replying() {
 		d.quietReply(slot, peak)
 	}
 	// The command words are listened for only while music plays, and their near misses are mostly the

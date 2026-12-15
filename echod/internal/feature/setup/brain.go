@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/detect"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 )
 
@@ -19,6 +20,7 @@ import (
 func listeningSection(w http.ResponseWriter, token string) {
 	sectionOpen(w, "listening", tr("web_brain_listening_title"),
 		listeningSummary(int(wakeword.FollowUp(0).Seconds()), wakeword.FollowUps(0))...)
+	deaf := config.Get().Wake.DeafInReplies
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "listening")
 	fmt.Fprintf(w, `<label for="fu">%s</label>
@@ -26,9 +28,14 @@ func listeningSection(w http.ResponseWriter, token string) {
 	 <label for="fus">%s</label>
 	 <input id="fus" name="followups" type="number" min="0" max="10" value="%d">
 	 <p class="note">%s</p>
+	 <label for="wir">%s</label>
+	 <select id="wir" name="wakeinreplies"><option value="on"%s>%s</option><option value="off"%s>%s</option></select>
+	 <p class="note">%s</p>
 	 <p><button type="submit">%s</button></p></form>`,
 		tr("web_brain_keep_listening_for"), int(wakeword.FollowUp(0).Seconds()), tr("web_brain_times_in_a_row"), wakeword.FollowUps(0),
-		tr("web_brain_listening_note"), tr("web_save"))
+		tr("web_brain_listening_note"), tr("wake_word_during_replies"),
+		selected(!deaf), tr("web_on"), selected(deaf), tr("web_off"),
+		tr("web_brain_wake_in_replies_note"), tr("web_save"))
 	sectionClose(w)
 }
 
@@ -53,6 +60,14 @@ func saveListening(r *http.Request) string {
 	}
 	wakeword.Get().SetFollowUp(0, fu)
 	wakeword.Get().SetFollowUps(0, fus)
+	// A page open since before an update sends no choice: the setting is left as it is.
+	if v := r.PostFormValue("wakeinreplies"); v == "on" || v == "off" {
+		if on := v == "on"; on == config.Get().Wake.DeafInReplies {
+			if err := detect.Get().SetWakeInReplies(on); err != nil {
+				return err.Error()
+			}
+		}
+	}
 	return ""
 }
 

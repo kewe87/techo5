@@ -182,6 +182,11 @@ func (w Writer) KeepClips(v bool) error {
 	return w.st.Update(func(c *Config) { c.Wake.KeepClips = false })
 }
 
+// DeafInReplies records whether the wake words are kept out while the device speaks.
+func (w Writer) DeafInReplies(v bool) error {
+	return w.st.Update(func(c *Config) { c.Wake.DeafInReplies = v })
+}
+
 // SendDirection records whether Wake word direction is sent to Home Assistant.
 func (w Writer) SendDirection(v bool) error {
 	return w.st.Update(func(c *Config) { c.Wake.SendDirection = v })

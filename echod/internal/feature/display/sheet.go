@@ -17,6 +17,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/btaudio"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/detect"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dlna"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firmware"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
@@ -246,6 +247,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).Threshold)},
 				{id: "wakesensplaying", label: tr("wake_word_threshold_playing"), sub: tr("higher_wakes_by_mistake_less_often"), kind: ctlStepper,
 					value: fmt.Sprintf("%.2f", config.Get().Wake.Slot(0).PlayingThresholdAt())},
+				{id: "wakeinreplies", label: tr("wake_word_during_replies"), sub: tr("wake_word_during_replies_sub"), kind: ctlToggle, on: !config.Get().Wake.DeafInReplies},
 				{id: "waketone", label: tr("wake_sound"), kind: ctlChoice, value: config.Get().Wake.Slot(0).Tone.Label()},
 				voiceRow(),
 				{id: "hasounds", label: tr("home_assistant_sounds"), sub: tr("for_muting_and_timers"), kind: ctlToggle, on: !config.Get().Speaker.ClassicSounds},
@@ -1307,6 +1309,8 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		go phone.Get().SetDoNotDisturb(!config.Get().Home.DoNotDisturb)
 	case "hasounds":
 		media.Get().SetHASounds(config.Get().Speaker.ClassicSounds)
+	case "wakeinreplies":
+		_ = detect.Get().SetWakeInReplies(config.Get().Wake.DeafInReplies)
 	case "louder":
 		media.Get().SetLouderSpeech(!config.Get().Speaker.LouderSpeech)
 	case "dropin":

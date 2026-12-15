@@ -104,7 +104,11 @@ type Detect struct {
 	clipsTotal *esphome.Sensor
 	clipsKinds *esphome.TextSensor
 	keepClips  *esphome.Switch
-	clips      *clips
+
+	// inReplies is Wake word during replies (replies.go).
+	inReplies *esphome.Switch
+
+	clips *clips
 
 	// send is where kept clips are uploaded to, and sender does it (clipsend.go). sendMu is held while the
 	// settings are saved.
@@ -307,7 +311,11 @@ func newDetect() *Detect {
 			farEnd:   phone.FarEndBlocks(talking || refLoud, audible, near),
 			turnOpen: voice.Get().Busy(),
 			waiting:  st.Waiting,
+			speaking: speakingOver(),
 			takes:    takes.Get().Holding(),
+		}
+		if isWakeSlot(slot) && h.speaking && !h.ringing {
+			slog.Info("wake word ignored while the device speaks", "slot", slot+1)
 		}
 		openTurn := func(slot int, h heard, accepted []any) {
 			if accepted == nil && h.phase != phone.Idle {
@@ -397,13 +405,13 @@ func newDetect() *Detect {
 		return on.ConfirmAt()
 	}
 	e.OnCandidate = func(slot int, peak float64) {
-		if phone.Get().Busy() || talkback.Get().Busy() || voice.Get().HomeAssistantHears(slot) {
+		if phone.Get().Busy() || talkback.Get().Busy() || voice.Get().HomeAssistantHears(slot) || speakingOver() {
 			return
 		}
 		voice.Get().Candidate(slot, peak)
 	}
 	e.OnCandidateStart = func(slot int) {
-		if phone.Get().Busy() || talkback.Get().Busy() || voice.Get().HomeAssistantHears(slot) {
+		if phone.Get().Busy() || talkback.Get().Busy() || voice.Get().HomeAssistantHears(slot) || speakingOver() {
 			return
 		}
 		voice.Get().CandidateStarting(slot)
@@ -443,6 +451,7 @@ func newDetect() *Detect {
 	// After every other hook it chains onto is in place.
 	d.clipsTotal, d.clipsKinds = newClipsEntities()
 	d.keepClips = newKeepClipsEntity(d)
+	d.inReplies = newInRepliesEntity(d)
 	d.clips = startClips(e, func(total int, kinds string) {
 		d.clipsTotal.Set(float32(total))
 		d.clipsKinds.Set(kinds)

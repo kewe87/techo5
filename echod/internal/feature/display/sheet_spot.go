@@ -167,6 +167,8 @@ func adaptRows(rows []settingRow, sv sheetView) []settingRow {
 		case row.id == "wakesensplaying":
 			// Under Threshold on the round face, "Playing" says which it is in the room there is.
 			row.label, row.sub = tr("drawer_playing"), tr("wake_word_threshold_playing")
+		case row.id == "wakeinreplies":
+			row.sub = "" // its label takes the width of the round face
 		case row.id == "output":
 			row.sub = tr("ui_with_headphones_in")
 		case row.id == "sendspin":

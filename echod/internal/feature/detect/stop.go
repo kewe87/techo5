@@ -187,7 +187,7 @@ func (d *Detect) Entities() []esphome.Entity {
 	for _, c := range d.commands {
 		out = append(out, c.word, c.threshold)
 	}
-	out = append(out, d.frames.busy, d.frames.rate, d.frames.worst)
+	out = append(out, d.frames.busy, d.frames.rate, d.frames.worst, d.inReplies)
 	out = append(out, d.direction.entities()...)
 	return append(out, d.score, d.wakeProblem, d.onHA.stream, d.onHA.confirm, d.onHA.threshold, d.onHA.faint, d.clipsTotal, d.clipsKinds,
 		d.keepClips, d.send.to, d.send.unsent, d.send.status)
@@ -270,6 +270,8 @@ func (d *Detect) Restore(c config.Config) {
 	d.clips.enable(keep)
 	d.restoreSend(c)
 	d.direction.restore(c)
+	d.inReplies.Set(!c.Wake.DeafInReplies)
+	slog.Info("restored", "what", d.inReplies.ObjectID, "using", !c.Wake.DeafInReplies)
 }
 
 // newClipsEntities are how many wake clips the device keeps (clips.go): all of them, and each kind.

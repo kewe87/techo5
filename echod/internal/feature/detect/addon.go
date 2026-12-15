@@ -322,7 +322,11 @@ func (d *Detect) ReportAddonWake(addonID, globalID string, score, cutoff float64
 		farEnd:   phone.FarEndBlocks(talking, audible, near),
 		turnOpen: g.turnOpen(),
 		waiting:  st.Waiting,
+		speaking: speakingOver(),
 		takes:    g.takes(),
+	}
+	if h.speaking && !h.ringing {
+		return 0, "the device is speaking, and Wake word during replies is off"
 	}
 	if routeFor(slotIdx, h) != routeTurn {
 		return 0, "device is busy on a call, camera talk-back, or recording"
