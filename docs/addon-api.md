@@ -2154,7 +2154,8 @@ Nothing of the voice is kept for an add-on, logged or written, so nothing is lef
 
 With `answer.entities` an add-on is told which Home Assistant entities an answer is about, so it can
 show them: the light just switched on, the temperature somebody asked for. Home Assistant says which,
-with the device's [`show_entities`](actions.md#showing-the-entities-an-answer-is-about) action; the
+with the device's [`show_entities`](actions.md#showing-the-entities-an-answer-is-about) action, or, for
+a sentence it answers without a language model, when the device asks it what the words are about; the
 device reads their states itself, over its own signed-in connection, and hands on values only. The
 entities are not listed in `addon.json`, as `ha.read`'s are, because nobody knows beforehand what will
 be asked; that is why the line on the consent screen is in bold. It is refused without `voice.events`,

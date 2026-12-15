@@ -68,6 +68,7 @@ func answerRig(t *testing.T, caps ...string) (*hostRig, *house, *addonapi.Client
 		"binary_sensor.hall": entity("binary_sensor.hall", "on", "motion"),
 	}}
 	r.h.answers.follow = h.follow
+	r.h.answers.about = func(context.Context, string) ([]string, error) { return nil, nil }
 	r.h.answers.times = answerTimes{after: 50 * time.Millisecond, first: 100 * time.Millisecond, follow: 5 * time.Second, flush: 10 * time.Millisecond}
 	path, err := r.h.Open(r.g)
 	if err != nil {

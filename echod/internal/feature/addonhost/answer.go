@@ -45,6 +45,8 @@ type answers struct {
 	// follow has changed called with each entity as it is and as it changes, until ctx ends: a variable,
 	// so a test needs no Home Assistant.
 	follow func(ctx context.Context, ids []string, changed func(hass.LiveEntity), removed func(string)) error
+	// about is which entities a sentence is about (answer_guess.go); a variable for the same reason.
+	about  func(ctx context.Context, heard string) ([]string, error)
 	wanted func() bool
 	tell   func(addonapi.AnswerEntities)
 	state  func(addonapi.AnswerState)
@@ -57,23 +59,40 @@ type answers struct {
 	shown  []string  // the entities of the last answer
 	ask    uint64
 	cancel context.CancelFunc
+
+	asked   uint64 // the turn whose words were last asked about
+	replied uint64 // the turn whose reply last began
+	guess   guess
+	guessed bool // the last answer came of the turn's words, and not of the action
 }
 
 func (h *Host) newAnswers() *answers {
-	return &answers{times: usualAnswerTimes, follow: followLive, wanted: h.srv.AnswerWanted, tell: h.srv.Answer, state: h.srv.AnswerState}
+	return &answers{times: usualAnswerTimes, follow: followLive, about: aboutSentence, wanted: h.srv.AnswerWanted, tell: h.srv.Answer, state: h.srv.AnswerState}
 }
 
-// voiceChanged keeps what show needs of the turn: whether one is open, and when the last ended.
+// voiceChanged keeps what show needs of the turn: whether one is open, and when the last ended. What its words
+// are about is asked as soon as they are known, and shown once the reply begins.
 func (a *answers) voiceChanged(st voice.State) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if st.Phase == addonapi.VoiceIdle && a.phase != "" && a.phase != addonapi.VoiceIdle {
 		a.ended = time.Now()
 	}
-	if st.Phase != addonapi.VoiceIdle && (a.phase == "" || a.phase == addonapi.VoiceIdle) {
+	began := a.phase == "" || a.phase == addonapi.VoiceIdle
+	// A follow-up that is listened for right after the reply is a turn of its own.
+	again := st.Phase == addonapi.VoiceListening && a.phase == addonapi.VoiceReplying
+	if st.Phase != addonapi.VoiceIdle && (began || again) {
 		a.turns++
 	}
 	a.phase = st.Phase
+	switch st.Phase {
+	case addonapi.VoiceThinking:
+		a.askGuess(st)
+	case addonapi.VoiceReplying:
+		a.askGuess(st)
+		a.replied = a.turns
+		a.showGuess()
+	}
 }
 
 // inTurn is whether the device is in a voice turn or has just ended one. The caller holds mu.
@@ -112,13 +131,10 @@ func (a *answers) show(list, turn string, seconds int) error {
 		slog.Info("entities to show, and no add-on that shows them", "entities", len(ids))
 		return nil
 	}
-	if a.cancel != nil {
-		a.cancel()
-	}
 	of := uint64(0)
 	if spoken {
 		of = a.turns
-		if a.of == of {
+		if a.of == of && !a.guessed {
 			all := slices.Clone(a.shown)
 			for _, id := range ids {
 				if !slices.Contains(all, id) && len(all) < addonapi.MaxAnswerEntities {
@@ -128,12 +144,21 @@ func (a *answers) show(list, turn string, seconds int) error {
 			ids = all
 		}
 	}
+	a.guessed = false
+	a.start(ids, of, seconds)
+	return nil
+}
+
+// start follows the entities and has them told, in place of the answer before. The caller holds mu.
+func (a *answers) start(ids []string, of uint64, seconds int) {
+	if a.cancel != nil {
+		a.cancel()
+	}
 	a.of, a.shown = of, ids
 	a.ask++
 	ctx, cancel := context.WithTimeout(context.Background(), a.times.follow)
 	a.cancel = cancel
-	go a.run(ctx, cancel, addonapi.AnswerEntities{Ask: a.ask, Voice: spoken, Entities: ids, Seconds: min(seconds, answerSecondsMax)})
-	return nil
+	go a.run(ctx, cancel, addonapi.AnswerEntities{Ask: a.ask, Voice: of != 0, Entities: ids, Seconds: min(seconds, answerSecondsMax)})
 }
 
 // run follows one answer's entities until ctx ends: first which they are, once it is known what of them

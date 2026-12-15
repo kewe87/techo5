@@ -2466,6 +2466,11 @@ sequence:
       seconds: 20
 ```
 
+What Home Assistant answers by itself, with no language model, needs no script: the device asks it what
+its own sentences make of the words, which carries nothing out, and shows those entities as the reply
+begins. Where the action comes in the same turn, the action's are shown. With **Send voice text** off, the
+words are not asked about.
+
 ## Take a notification down
 
 In YAML, refer to this action as `esphome.<node>_notify_clear`.
