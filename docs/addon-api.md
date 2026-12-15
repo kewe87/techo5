@@ -2182,6 +2182,14 @@ each, for 2 minutes or until the next answer. `attrs` is whole each time. An ent
 A light switched on by voice can still be `off` in the first event and `on` in the next: the action may
 come before the light has answered.
 
+### Showing it
+
+An answer counts as somebody asking: an add-on with `screen` may [bring its page up](#screenopen-screenclose)
+once for 5 seconds after `answer.entities`, and where it came during a voice turn, until 5 seconds after
+the turn ends. So: set the page with what `answer.state` said, call `screen.open`, and after `seconds` call
+`screen.close`. Where a page is already up in answer to the last one, setting it anew is enough. An answer
+does not allow `screen.hold`, and the red night clock stays as it is.
+
 ### What is told
 
 Whatever Home Assistant asks to have shown, the device passes on only these:

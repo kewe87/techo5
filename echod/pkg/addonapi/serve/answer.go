@@ -10,12 +10,21 @@ import "github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 // not read anything.
 func (s *Server) AnswerWanted() bool { return len(s.answerAddons()) > 0 }
 
-// Answer says which entities an answer is about.
+// Answer says which entities an answer is about. Somebody asked for them, or an automation did, so each
+// add-on told may bring its page up for a moment after (screen.open), as after one of its commands; not
+// hold the screen, which only a command of its own allows.
 func (s *Server) Answer(a addonapi.AnswerEntities) {
 	if len(a.Entities) > addonapi.MaxAnswerEntities {
 		a.Entities = a.Entities[:addonapi.MaxAnswerEntities]
 	}
+	inVoice := a.Voice && s.voiceActive()
 	for _, id := range s.answerAddons() {
+		s.mu.Lock()
+		if x := s.addons[id]; x != nil {
+			x.screen.askedAt = s.Now()
+			x.screen.askedInVoice = x.screen.askedInVoice || inVoice
+		}
+		s.mu.Unlock()
 		s.Emit(id, addonapi.EventAnswerEntities, a)
 	}
 }
