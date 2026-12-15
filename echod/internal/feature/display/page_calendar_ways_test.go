@@ -118,6 +118,15 @@ func (w *calWays) state() (month, day time.Time, week, agenda bool, detail *hass
 // ymd is a date as "2026-12-14", for a message and a comparison.
 func ymd(t time.Time) string { return t.Format("2006-01-02") }
 
+// tabDay is the day a tab opens on from the days from..to (to not included): today where they hold it, else
+// the first of them. The tabs go by the real clock, so a fixed date here would hold on some days only.
+func tabDay(from, to time.Time) time.Time {
+	if now := time.Now(); !now.Before(from) && now.Before(to) {
+		return now
+	}
+	return from
+}
+
 // The month: the arrows, Today, the swipes, the tabs, a day, an event and its window, the chips, Done.
 func TestPageCalendarWaysMonth(t *testing.T) {
 	w := newCalWays(t, calViews()["month"])
@@ -165,8 +174,9 @@ func TestPageCalendarWaysMonth(t *testing.T) {
 
 	// The tabs: Week, then Month, then Day, then Month.
 	w.tap(calViewWeek, nil)
-	if _, day, wk, _, _, _ := w.state(); !wk || ymd(day) != "2026-12-14" {
-		t.Fatalf("the Week tab: week %v from %v", wk, day)
+	want := weekStart(tabDay(vcAt(2026, time.December, 1, 0, 0), vcAt(2027, time.January, 1, 0, 0)))
+	if _, day, wk, _, _, _ := w.state(); !wk || ymd(day) != ymd(want) {
+		t.Fatalf("the Week tab: week %v from %v, want %s", wk, day, ymd(want))
 	}
 	w.tap(calMonthView, nil)
 	if _, day, wk, _, _, _ := w.state(); wk || !day.IsZero() {
@@ -177,6 +187,7 @@ func TestPageCalendarWaysMonth(t *testing.T) {
 		t.Fatalf("the Day tab: week %v day %v", wk, day)
 	}
 	w.d.calDay, w.d.calScroll = time.Time{}, 0
+	w.d.calMonth = vcAt(2026, time.December, 1, 0, 0) // the tabs went by the real clock
 	w.draw()
 
 	// An event opens its window; Close, a tap outside it close it; a tap on it does not.
@@ -303,8 +314,9 @@ func TestPageCalendarWaysWeek(t *testing.T) {
 
 	// Day, then back to the week by Month, and Month.
 	w.tap(calViewDay, nil)
-	if _, day, wk, _, _, _ := w.state(); wk || ymd(day) != "2026-12-14" {
-		t.Fatalf("the Day tab from the week: week %v day %v", wk, day)
+	want := tabDay(vcAt(2026, time.December, 14, 0, 0), vcAt(2026, time.December, 21, 0, 0))
+	if _, day, wk, _, _, _ := w.state(); wk || ymd(day) != ymd(want) {
+		t.Fatalf("the Day tab from the week: week %v day %v, want %s", wk, day, ymd(want))
 	}
 	w.d.calDay, w.d.calWeek = vcAt(2026, time.December, 14, 0, 0), true
 	w.draw()
