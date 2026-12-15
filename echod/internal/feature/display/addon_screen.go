@@ -26,6 +26,10 @@ import (
 // addonPage draws the add-on's page: its name bar, then its scene.
 func (r *renderer) addonPage(s scene) {
 	v := s.addonPage
+	if addonFramed(v) {
+		r.addonPageFramed(s)
+		return
+	}
 	pal := themePalette()
 	bar, closeAt, content := r.addonPageRoomsFor(v.full)
 	if v.held {
@@ -47,9 +51,7 @@ func (r *renderer) addonPage(s scene) {
 		}
 		r.drawScene(lay, v.scrolls[:], image.Point{}, pal, timersIn(s.timers), v.pics)
 	} else {
-		f := sceneFace(r.faceKey(), r.sceneMetrics().text[1], false)
-		msg := r.fit(f, fmt.Sprintf(tr("addon_waiting"), v.name), content.Dx())
-		r.text(f, msg, content.Min.X+(content.Dx()-r.width(f, msg))/2, content.Min.Y+content.Dy()/2, dim)
+		r.addonWaits(v.name, content)
 	}
 	if v.full {
 		// No name bar: the chips' row, then the way out over the scene, drawn after it.
@@ -63,11 +65,14 @@ func (r *renderer) addonPage(s scene) {
 			r.drawScene(chips, nil, image.Point{}, pal, nil, nil)
 		}
 	}
-	r.zmu.Lock()
-	r.addon.pageAt.id, r.addon.pageAt.lay, r.addon.pageAt.scrolls = v.id, lay, v.scrolls
-	r.addon.pageAt.bar = chips
-	r.addon.pageAt.close, r.addon.pageAt.held, r.addon.pageAt.full = closeAt, v.held, v.full
-	r.zmu.Unlock()
+	r.addonPageAtSet(v, lay, chips, closeAt)
+}
+
+// addonWaits says in content that the add-on has set no page yet.
+func (r *renderer) addonWaits(name string, content image.Rectangle) {
+	f := sceneFace(r.faceKey(), r.sceneMetrics().text[1], false)
+	msg := r.fit(f, fmt.Sprintf(tr("addon_waiting"), name), content.Dx())
+	r.text(f, msg, content.Min.X+(content.Dx()-r.width(f, msg))/2, content.Min.Y+content.Dy()/2, dim)
 }
 
 // addonPillAt is where the device's own pill (the microphone off, a lost connection, or the add-on
@@ -80,6 +85,9 @@ func (r *renderer) addonPillAt(s scene) image.Rectangle {
 		return image.Rectangle{}
 	}
 	bar, closeAt, _ := r.addonPageRoomsFor(s.addonPage.full)
+	if addonFramed(s.addonPage) {
+		bar, closeAt, _ = r.addonFrameRooms()
+	}
 	right := closeAt.Min.X - r.s(14)
 	if s.addonPage.held {
 		right = r.w - r.s(cardInBase)
@@ -241,7 +249,7 @@ func (d *Display) openAddon(id, name string) {
 	}
 	d.mu.Lock()
 	if d.addon.page != id {
-		d.addon.scrolls = [maxSceneLists]int{}
+		d.addon.scrolls, d.addon.framed = [maxSceneLists]int{}, false
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false

@@ -9,12 +9,12 @@ import (
 )
 
 // The pages an answer can bring up, as a table. The dock (dock_scene.go) asks nothing of a page but what
-// is here, so a page of another kind (an add-on's card for the thing just asked, later) is one more
-// entry and no change to the dock. The forecast, the rain map and the calendar are in it, and so are the
-// custom screens; nothing else yet.
+// is here, so a page of another kind (an add-on's card) is one more
+// entry and no change to the dock. The forecast, the rain map and the calendar are in it, the custom
+// screens, and the page an add-on puts up in answer (page_addon.go).
 
 // answerRef is the page an answer asked for: its kind (a key of answerPainters), whose it is when it is
-// somebody's (a custom screen's id, later an add-on's), and when it was asked for.
+// somebody's (a custom screen's id, an add-on's), and when it was asked for.
 type answerRef struct {
 	kind, owner string
 	at          time.Time
@@ -61,6 +61,7 @@ var answerPainters = map[string]func(d *Display, a answerRef) answerPainter{
 	"radar":    func(d *Display, a answerRef) answerPainter { return &weatherAnswer{d: d, a: a, radar: true} },
 	"calendar": func(d *Display, a answerRef) answerPainter { return &calendarAnswer{d: d, a: a} },
 	"custom":   func(d *Display, a answerRef) answerPainter { return &customAnswer{d: d, a: a} },
+	"addon":    func(d *Display, a answerRef) answerPainter { return &addonAnswer{d: d, a: a} },
 }
 
 // answerGen is the Gen of the page named by a.

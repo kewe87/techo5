@@ -1830,7 +1830,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		return
 	}
 	// An add-on's page, the same way (addon_screen.go).
-	if d.addonPageShowing() {
+	if d.addonPageShowing() && !d.dockNoTouch() {
 		d.addonGesture(g)
 		d.wake()
 		return

@@ -64,9 +64,7 @@ func (h *dockFrames) frame(dt time.Duration) scene {
 		s.phase = "lingering"
 		s.failed = failedShown(view.Failed)
 	}
-	if cueOn() {
-		s.cue, s.phase, s.heard, s.reply = cueFailed(s.phase, s.heard, s.reply, s.failed, captionsOn())
-	}
+	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	if s.phase == "lingering" && jarvisOver(s.failed, now.Sub(at)) {
 		s.phase, s.heard, s.reply = "idle", "", ""
 	}
@@ -78,6 +76,7 @@ func (h *dockFrames) frame(dt time.Duration) scene {
 	}
 	d.calendarScene(&s, now)
 	d.weatherScene(&s, now)
+	d.addonScene(&s, now)
 	d.customScene(&s, now)
 	if !h.noDock {
 		d.dockSeen(&s)

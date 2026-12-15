@@ -1036,6 +1036,9 @@ func (r *renderer) draw(s scene) {
 	}
 	if s.addonPage != nil {
 		r.addonPage(s)
+		if addonFramed(s.addonPage) {
+			r.restPage(s)
+		}
 		if s.showVolume {
 			r.volumeBar(s)
 		}

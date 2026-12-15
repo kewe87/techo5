@@ -30,7 +30,10 @@ type addonUI struct {
 	// under way or its answer was still up: in answer to somebody, so the turns after it (a follow-up
 	// question about it, above all) draw over it too, until it is put away. A page opened by hand waits
 	// behind the next turn.
-	voiced  bool
+	voiced bool
+	// framed is the page having been put up by its add-on and not by hand: drawn in the pages' own frame
+	// where the layout has one (page_addon.go).
+	framed  bool
 	touched time.Time // when it was opened or last touched
 	scrolls [maxSceneLists]int
 	// scrollSet is the scene (serve.Scene.Set) the scrolls are of: a new scene.set starts its lists at
@@ -241,6 +244,7 @@ type addonPageView struct {
 	has      bool   // false: the add-on has set no page yet, and the page says it is waited for
 	held     bool   // true: the add-on holds the screen on its page (no way out on the bar, no swipes)
 	full     bool   // true: the page has the whole screen, its way out a × over it in a corner (screen.full)
+	framed   bool   // true: it was put up by its add-on, and is drawn in the pages' own frame where there is one
 	local    uint64 // the generation of the steppers' and toggles' values shown ahead of the add-on, in sc
 	scrolls  [maxSceneLists]int
 	images   sceneImages
@@ -669,11 +673,16 @@ func (k addonSink) bringUp(id string, hold bool) {
 		}
 		d.openAddon(id, addonName(id))
 	}
+	answers := !hold && !addonFull(id)
 	d.mu.Lock()
 	// Put up by the add-on in answer to somebody: during a turn, or with its words still up, the turns
 	// after it draw over it (addonPageInTurnLocked). Only here, never on a tap in the drawer or on the card.
-	if d.addon.page == id && d.turnUnderwayLocked(time.Now()) {
+	turn := d.turnUnderwayLocked(time.Now())
+	if d.addon.page == id && turn {
 		d.addon.voiced = true
+	}
+	if answers {
+		d.addonAnswersLocked(id, turn, time.Now())
 	}
 	glow := d.nightGlow
 	dark := d.nightDark && !d.on
@@ -882,11 +891,11 @@ func (d *Display) addonPageNow(h screenHost, id, name string) *addonPageView {
 		// A new scene: its lists are others, and start at their tops.
 		d.addon.scrolls, d.addon.scrollSet = [maxSceneLists]int{}, sc.Set
 	}
-	scrolls := d.addon.scrolls
+	scrolls, framed := d.addon.scrolls, d.addon.framed
 	d.addon.framePage = addonShown{id: id}
 	d.mu.Unlock()
 	local := d.addonChangedIn(id, addonapi.OnPage, &sc)
-	return &addonPageView{id: id, name: name, icon: addonIcon(id), sc: sc, has: has, held: held, full: addonFull(id), scrolls: scrolls, local: local,
+	return &addonPageView{id: id, name: name, icon: addonIcon(id), sc: sc, has: has, held: held, full: addonFull(id), framed: framed, scrolls: scrolls, local: local,
 		images: func(b *addonapi.Block) ([]byte, string, bool) { return h.Image(id, b) }, pics: addonPics.picture}
 }
 

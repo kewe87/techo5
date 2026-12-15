@@ -96,25 +96,34 @@ func pageIdle(phase string) bool { return phase == "idle" || cueOn() || dockHold
 var dockHoldsPage = func() bool { return false }
 
 // pageIdleLocked is pageIdle for d's current voice phase, also true when an add-on's page came up
-// during this turn so the turn draws over it rather than in its place. Caller holds d.mu.
+// during this turn so the turn draws over it rather than in its place: not while the Jarvis dock has the
+// page, which is then one to touch only once the ring is in its corner (dockHoldsPage). Caller holds d.mu.
 func (d *Display) pageIdleLocked() bool {
-	return pageIdle(d.view.Phase) || d.addonPageInTurnLocked()
+	return pageIdle(d.view.Phase) || (d.addonPageInTurnLocked() && !d.dockHasTurnLocked(time.Now()))
 }
 
 // turnScene applies the turn screen mode to a turn in phase: under a cue, or when an add-on's page
 // came up during this turn under a page-replacing turn screen, the turn moves off the page (phase
 // becomes "idle", cue carries the turn's phase, and turnOver is set in the latter case so turnCue
-// lays the chosen turn screen's picture and captions over the page).
+// lays the chosen turn screen's picture and captions over the page). Where the Jarvis dock has the page,
+// the turn is left as it is, and the dock brings the two together (dock_scene.go).
 func (d *Display) turnScene(phase, heard, reply, failed string) (cue, page, h, r string, turnOver bool) {
 	if cueOn() {
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, captionsOn())
 		return cue, page, h, r, false
 	}
-	if phase != "idle" && phase != "" && d.addonPageInTurn() {
+	if phase != "idle" && phase != "" && d.addonPageInTurn() && !d.dockHasTurn() {
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, true)
 		return cue, page, h, r, cue != ""
 	}
 	return "", phase, heard, reply, false
+}
+
+// dockHasTurn is dockHasTurnLocked, taking the lock.
+func (d *Display) dockHasTurn() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.dockHasTurnLocked(time.Now())
 }
 
 // cueTurn takes a turn off the page when turns are a cue: page is the phase the page is drawn for,

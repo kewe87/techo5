@@ -161,7 +161,7 @@ func (d *Display) dockSeen(s *scene) {
 // scene's phase and to the pages' times is what they find.
 func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	dk := &d.dock
-	enabled := equalizerOn() && turnStyleValue() == "jarvis" && fxOverlayReady() && dockGlows(now)
+	enabled := dockOffered(now)
 	phase := view.Phase
 	if s.phase == "idle" {
 		phase = "idle" // a screen command's turn is no turn on the screen (quiet)

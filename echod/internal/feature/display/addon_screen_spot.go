@@ -361,6 +361,10 @@ func (r *roundRenderer) addonCardSpot(s roundScene) {
 	r.addonCardIn(s.addonCard, box, inner, &r.addon, timersIn(s.timers), s.nightClockFace(), &r.nightBuf)
 }
 
+// addonAnswersLocked and dockHasTurnLocked are the Show's (page_addon.go): the round face has no dock.
+func (d *Display) addonAnswersLocked(string, bool, time.Time) {}
+func (d *Display) dockHasTurnLocked(time.Time) bool           { return false }
+
 // addonSceneSpot fills in the add-on's page, when one is up and nothing that comes before it has the face.
 func (d *Display) addonSceneSpot(s *roundScene) {
 	h := addonHost()
