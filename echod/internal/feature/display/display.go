@@ -171,6 +171,8 @@ type Display struct {
 	// word that answers a hold on the clock (clockHeld).
 	styleNamed      string
 	styleNamedUntil time.Time
+	// styleCycle tracks eligible time toward the next automatic clock-style step (style_cycle.go).
+	styleCycle styleCycle
 	// clockUp is the last frame having been the clock page itself, in whatever style: not the light
 	// before an alarm, the screensaver, the night clock or another page. A swipe turns the style only
 	// on it.
@@ -288,6 +290,7 @@ type Display struct {
 	dashClimate   *climateSheet         // the thermostat sheet, while it is up
 	dashFan       *fanSheet             // the fan sheet, while it is up
 	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
+	dashVacuum    *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
 	dashLibrary   *librarySheet         // the music library, while it is up
 	sheetSent     sliderSent            // what a sheet's slider last sent, while a finger moves it
 	dashHolds     bool                  // the drawn dashboard is up, and wants a finger held still reported
@@ -662,6 +665,7 @@ func build() *Display {
 		OwnFonts: ownFonts, AddFont: d.addOwnFont, RemoveFont: d.removeOwnFont, MaxFont: fonts.MaxOwnFile,
 		Taps: clockTapOptions(), TapNow: clockTapIndex, ChooseTap: func(i int) { setClockTap(d.clockTap, i) }, Places: maxWorld,
 		Swipe: func(on bool) { setStyleSwipe(d.styleSwipeSw, on) }, VolumeSwipe: func(on bool) { setVolumeSwipe(d.volumeSwipeSw, on) },
+		SwipeFaces: swipeFaceOptions, SwipeRotationChanged: d.swipeRotationChanged,
 		IgnoreRoomLights: d.setRoomLightsIgnored, GlowNow: d.glowSetting, SetGlow: func(v int) { d.setGlow(v, false) },
 		ShowMicOffHere: func() bool { return muteLightSaysIt() }, ShowMicOff: func(on bool) { setMicOffPillSaved(d.micOffSw, on, d.wake) },
 		Calendar: d.lookChoices(),
@@ -799,6 +803,9 @@ func build() *Display {
 	tessCams.mu.Lock()
 	tessCams.wake = d.wake
 	tessCams.mu.Unlock()
+	tessCovers.mu.Lock()
+	tessCovers.wake = d.wake
+	tessCovers.mu.Unlock()
 	dashboard.Get().Asked.Listen(d.dashboardAsked)
 	deck.Get().Changed.Listen(d.deckChanged)
 	video.Get().Changed.Listen(func(struct{}) { d.wake() })
@@ -808,6 +815,26 @@ func build() *Display {
 }
 
 func (d *Display) Name() string { return "screen" }
+
+// styleCycleEligible reports whether a frame on a Show, Skylight or Panel is an unobstructed,
+// daytime plain clock (or add-on home face) where auto-cycle may advance. It pauses during turns,
+// sheets, alarm/timer rings, Now Playing, dimmed night light, or any overlay.
+func styleCycleEligible(s *scene, boring, answerUp bool) bool {
+	return boring &&
+		!s.redClock && !s.nightDim &&
+		s.sunrise == 0 && s.slideshowScreensaver == nil &&
+		s.call.Phase == phone.Idle &&
+		s.cue == "" && !s.turnOver && !answerUp &&
+		!s.showDrawer && !s.appsPop &&
+		!s.setupAsking && !s.pin.open &&
+		!s.showNotification && !s.showReminder && s.popup == nil &&
+		!s.showAnnouncement && !s.announceRecording &&
+		s.addonCard == nil && s.photoHide == nil &&
+		!s.updateActive && s.portal == nil && s.camtest == nil && s.qrscan == nil &&
+		!s.showVolume && !s.volSlider.open && !s.showVideoAsk && !s.showCastAsk &&
+		s.dashColor == nil && s.dashMedia == nil && s.dashClimate == nil &&
+		s.dashFan == nil && s.dashAlarm == nil && s.dashLibrary == nil
+}
 
 // turnShown is whether the turn's picture is the page: nothing drawn before it in render.draw has the
 // screen. Only then does it need its fast frames.
@@ -3107,9 +3134,10 @@ func (d *Display) Start(context.Context) error {
 	firmware.Get().SetProgressListener(d.updateChanged)
 	w, h := dev.Size()
 	// PANEL PORTRAIT SEAM (portrait.go, portrait_panel.go): a Panel stood on end draws its pages on a
-	// band of its landscape shape, and what goes by the panel's size goes by that shape; what home is
-	// told is the Panel's to say (surfaceSize). On every other device these are w and h. The sizing
-	// below is run again when a Panel is turned (resized, portrait_panel.go): keep the two in step.
+	// band of its landscape shape, and what goes by the panel's size goes by that shape; what home and
+	// Tessera are told is the Panel's to say (surfaceSize, tesseraSize). On every other device these
+	// are w and h. The sizing below is run again when a Panel is turned (resized, portrait_panel.go):
+	// keep the two in step.
 	lw, lh := landscapeSize(dev, w, h)
 	d.mu.Lock()
 	d.wide = lw > 1000 || lh > 1000
@@ -3117,7 +3145,7 @@ func (d *Display) Start(context.Context) error {
 	d.mu.Unlock()
 	// A panel's canvas is only known now: photos and the rest are made at it from here on.
 	home.SetPanelSize(surfaceSize(dev, w, h))
-	tessera.SetPanelSize(w, h)
+	tessera.SetPanelSize(tesseraSize(dev, w, h))
 	addonhost.SetScreenSize(w, h) // what hello tells an add-on
 	d.tellAddonScreen()
 	d.addonStart()
@@ -3304,6 +3332,7 @@ func (d *Display) frame() (next time.Duration) {
 	ring := d.ringing(now)
 	call := phone.Get().State()
 	if d.panelFrame(now, view.Phase, call.Phase != phone.Idle || ring.any() || coverClosed() || upd || d.firstRunActive()) {
+		d.styleCycle.pause()
 		if video.Get().State().Active() {
 			video.Get().Covered(true)
 		}
@@ -3344,6 +3373,7 @@ func (d *Display) frame() (next time.Duration) {
 		lit := d.on
 		d.mu.Unlock()
 		if !lit {
+			d.styleCycle.pause()
 			d.addonFaceOff()
 			d.saverDown()
 			return time.Minute
@@ -3369,6 +3399,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.idleDimTick(now, on, busy, night)
 	if !on || d.firstRunActive() {
+		d.styleCycle.pause()
 		d.saverDown() // the frames below that draw no screensaver return before it is looked for
 	}
 	if d.firstRunActive() {
@@ -3470,6 +3501,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.mu.Unlock()
 	if booting {
+		d.styleCycle.pause()
 		d.r.drawSplash(d.logo, now.Sub(started))
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
@@ -3811,7 +3843,7 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
-		} else if !home.Get().SlideshowArt() {
+		} else if !home.Get().SlideshowArtActive() {
 			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 		}
 	} else if s.showDash && s.dashMode == config.DashboardDrawn {
@@ -3854,12 +3886,16 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		s.slideshowOverlay, s.slideshowClockAt = home.Get().SlideshowOverlay(), home.Get().SlideshowClockAt()
 		s.saverWeather = home.Get().SlideshowWeather()
-		if s.slideshowScreensaver != nil && !home.Get().SlideshowArt() {
-			s.slideshowCaptions = home.Get().SlideshowCaptions()
-			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
-			var whole time.Duration
-			s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
-			s.saverStep = countdownStep(whole, d.r.w)
+		if s.slideshowScreensaver != nil {
+			if !home.Get().SlideshowArtActive() {
+				s.slideshowCaptions = home.Get().SlideshowCaptions()
+				s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
+			}
+			if !home.Get().SlideshowArtInstead() {
+				var whole time.Duration
+				s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
+				s.saverStep = countdownStep(whole, d.r.w)
+			}
 		}
 	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
@@ -3871,7 +3907,7 @@ func (d *Display) frame() (next time.Duration) {
 	// Under the screensaver the clock is not up, and a swipe is for its photos (#502). clockUp used to be
 	// settled before the screensaver was looked for, so a swipe over the photos turned the clock style.
 	d.mu.Lock()
-	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArt()
+	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArtInstead()
 	d.clockUp = d.clockUp && s.slideshowScreensaver == nil
 	d.mu.Unlock()
 	// An add-on home face in the clock's place (addon_face.go), before its own card is suppressed.
@@ -3882,7 +3918,7 @@ func (d *Display) frame() (next time.Duration) {
 	// alarm, the night clock, a card, an answer, an announcement or any page of its own.
 	// When a real slideshow photo is up (screensaver or background), holds are also asked for so a
 	// long press opens the hide sheet (photo_hide.go).
-	photoUp := (s.slideshowScreensaver != nil || s.slideshow != nil) && !home.Get().SlideshowArt()
+	photoUp := (s.slideshowScreensaver != nil || s.slideshow != nil) && !home.Get().SlideshowArtActive()
 	// The sheet goes when anything that could not have opened over a photo comes up (photoHoldable):
 	// an alert or a prompt is not drawn under it, nor its taps taken by it.
 	s.photoHide = d.photoHideScene(now, boring && photoUp && !s.redClock && s.sunrise == 0 && s.addonFace == nil && !s.showDrawer && !d.overDashboard(&s) &&
@@ -3895,7 +3931,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.recordHoldScene(s.announceRecording)
 	d.clockHoldScene(plainClock(&s, boring) && s.addonFace == nil && s.photoHide == nil && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
-	d.photoHoldScene(photoHoldable(&s, boring) && !home.Get().SlideshowArt() && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
+	d.photoHoldScene(photoHoldable(&s, boring) && !home.Get().SlideshowArtActive() && !d.overDashboard(&s) && !d.answerUp(now) && d.wakeLight(now) == 0)
 
 	// The Call button is on the clock itself and only there: on any other page a tap where it would be
 	// still does what that page does.
@@ -3904,6 +3940,13 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Lock()
 	d.callShown = s.callButton
 	d.mu.Unlock()
+
+	cycleEligible := styleCycleEligible(&s, boring, d.answerUp(now))
+	if d.styleCycleStep(now, cycleEligible) {
+		d.wake()
+	} else if wait, ok := d.styleCycleWait(cycleEligible); ok {
+		defer func() { next = min(next, max(wait, 10*time.Millisecond)) }()
+	}
 
 	if s.showVideo && s.videoLive {
 		// The picture's own frames go to the panel (paintVideo); the canvas holds only the controls.
@@ -3918,9 +3961,9 @@ func (d *Display) frame() (next time.Duration) {
 		d.dropVideoFrame()
 	}
 	d.pressScene(&s, now)
-	// PANEL PORTRAIT SEAM: a Panel stood on end draws this frame on its band or, the streamed
-	// dashboard alone, on the whole of it; when that changes the frame is made again for the new size.
-	// Never true elsewhere.
+	// PANEL PORTRAIT SEAM: a Panel stood on end draws this frame on its band or, for a tall dashboard
+	// (streamed or Tessera), on the whole of it; when that changes the frame is made again for the new
+	// size. Never true elsewhere.
 	if d.portraitAim(&s) {
 		return 0
 	}

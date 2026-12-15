@@ -170,6 +170,8 @@ type Display struct {
 	// styleNamed is the clock style a swipe turned to, said on the clock until styleNamedUntil.
 	styleNamed      string
 	styleNamedUntil time.Time
+	// styleCycle tracks eligible time toward the next automatic clock-style step (style_cycle.go).
+	styleCycle styleCycle
 	// clockUp is the last frame having been the clock page itself, in whatever style: not the light
 	// before an alarm, the screensaver, the night clock or another page. A swipe turns the style only
 	// on it.
@@ -469,6 +471,7 @@ func build() *Display {
 		OwnFonts: ownFonts, AddFont: d.addOwnFont, RemoveFont: d.removeOwnFont, MaxFont: fonts.MaxOwnFile,
 		Taps: clockTapOptions(), TapNow: clockTapIndex, ChooseTap: func(i int) { setClockTap(d.clockTap, i) },
 		Places: spotWorld, Swipe: func(on bool) { setStyleSwipe(d.styleSwipeSw, on) }, VolumeSwipe: func(on bool) { setVolumeSwipe(d.volumeSwipeSw, on) },
+		SwipeFaces: swipeFaceOptions, SwipeRotationChanged: d.swipeRotationChanged,
 		IgnoreRoomLights: d.setRoomLightsIgnored, GlowNow: d.glowSetting, SetGlow: func(v int) { d.setGlow(v, false) },
 		ShowMicOffHere: func() bool { return muteLightSaysIt() }, ShowMicOff: func(on bool) { setMicOffPillSaved(d.micOffSw, on, d.wake) },
 		SubtleMuteRing: func(on bool) { setMuteRingSubtleSaved(d.muteRing, on, d.wake) }})
@@ -1734,6 +1737,20 @@ func (d *Display) Run(ctx context.Context) error {
 	}
 }
 
+// styleCycleEligibleSpot reports whether a frame on the Echo Spot is an unobstructed, daytime
+// plain clock (or add-on home face) where auto-cycle may advance. It pauses during turns, sheets,
+// ring menu, alarm/timer rings, Now Playing, dimmed night light, or any overlay.
+func styleCycleEligibleSpot(s *roundScene, boring, nightGlow, answerUp bool) bool {
+	return boring &&
+		!nightGlow && !s.redClock &&
+		s.sunrise == 0 && s.slideshowScreensaver == nil &&
+		s.cue == "" && !s.turnOver && !answerUp &&
+		!s.showDash && !s.showVideo && !s.showVideoAsk && !s.showAlert && !s.btPairing &&
+		!s.setupAsking && !s.firstRunUp && !s.pin.open && s.portal == nil &&
+		!s.showNotification && !s.showReminder && !s.showAnnouncement && !s.announceRecording &&
+		s.addonCard == nil && s.photoHide == nil
+}
+
 func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	// What of the add-ons is in view is settled as the frame ends, whichever way it ends.
@@ -1822,6 +1839,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 
 	if d.panelFrame(now, view.Phase, phone.Get().Busy() || ringingNow(now).any() || d.firstRunActive()) {
+		d.styleCycle.pause()
 		if video.Get().State().Active() {
 			video.Get().Covered(true)
 		}
@@ -1873,6 +1891,7 @@ func (d *Display) frame() (next time.Duration) {
 	s.nightInfo = s.redClock && config.Get().Screen.NightInfo
 	d.mu.Unlock()
 	if !on {
+		d.styleCycle.pause()
 		d.addonFaceOff()
 		d.saverDown() // a dark face returns below before the screensaver is looked for
 	}
@@ -2121,7 +2140,7 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		if s.slideshow == nil {
 			s.slideshowTrouble = home.Get().SlideshowTrouble()
-		} else if !home.Get().SlideshowArt() {
+		} else if !home.Get().SlideshowArtActive() {
 			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
 		}
 	}
@@ -2147,12 +2166,16 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		s.slideshowOverlay, s.slideshowClockAt = home.Get().SlideshowOverlay(), home.Get().SlideshowClockAt()
 		s.saverWeather = home.Get().SlideshowWeather()
-		if s.slideshowScreensaver != nil && !home.Get().SlideshowArt() {
-			s.slideshowCaptions = home.Get().SlideshowCaptions()
-			s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
-			var whole time.Duration
-			s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
-			s.saverStep = countdownStep(whole, countdownRing)
+		if s.slideshowScreensaver != nil {
+			if !home.Get().SlideshowArtActive() {
+				s.slideshowCaptions = home.Get().SlideshowCaptions()
+				s.slideshowCollageTitle = home.Get().SlideshowCollageTitle(screenLang())
+			}
+			if !home.Get().SlideshowArtInstead() {
+				var whole time.Duration
+				s.saverDone, whole, s.saverCountdown = home.Get().SlideshowTimeGone(now)
+				s.saverStep = countdownStep(whole, countdownRing)
+			}
 		}
 	}
 	// Only while the screensaver is what shows: under the red night clock or the light before an alarm
@@ -2164,7 +2187,7 @@ func (d *Display) frame() (next time.Duration) {
 	// Under the screensaver the face is not the clock, and a swipe is for its photos (#502). clockUp used
 	// to be settled before the screensaver was looked for, so a swipe over the photos turned the style.
 	d.mu.Lock()
-	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArt()
+	d.saverUp = s.slideshowScreensaver != nil && !home.Get().SlideshowArtInstead()
 	d.clockUp = d.clockUp && s.slideshowScreensaver == nil
 	d.mu.Unlock()
 
@@ -2181,9 +2204,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	d.addonFaceSceneSpot(&s, now)
 	d.addonCardSceneSpot(&s)
-	bgPhoto := boring && s.slideshow != nil && !home.Get().SlideshowArt() && s.slideshowScreensaver == nil &&
+	bgPhoto := boring && s.slideshow != nil && !home.Get().SlideshowArtActive() && s.slideshowScreensaver == nil &&
 		!s.redClock && s.sunrise == 0 && !s.showDash && s.addonFace == nil
-	saverPhoto := boring && s.slideshowScreensaver != nil && !home.Get().SlideshowArt() &&
+	saverPhoto := boring && s.slideshowScreensaver != nil && !home.Get().SlideshowArtActive() &&
 		!s.redClock && s.sunrise == 0 && !s.showDash
 	d.mu.Lock()
 	d.bgPhotoUp = bgPhoto
@@ -2202,7 +2225,14 @@ func (d *Display) frame() (next time.Duration) {
 		s.redClock = false
 	}
 	d.redShown = s.nightClockFace()
+	nightGlow := d.nightGlow
 	d.mu.Unlock()
+	cycleEligible := styleCycleEligibleSpot(&s, boring, nightGlow, d.answerUp(now))
+	if d.styleCycleStep(now, cycleEligible) {
+		d.wake()
+	} else if wait, ok := d.styleCycleWait(cycleEligible); ok {
+		defer func() { next = min(next, max(wait, 10*time.Millisecond)) }()
+	}
 	d.pressScene(&s, now)
 	if s.showVideo && s.videoLive {
 		// The picture's own frames go to the panel; the canvas holds only the controls.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +28,14 @@ const (
 
 	// wordKeyword is the keyword the word's model set reports for the word itself.
 	wordKeyword = "ALEXA"
-	// Locale is the keyword model set the helper loads. The sandbox only knows en-US's for now.
+	// stopKeyword is the follow-up keyword the ALEXA model set reports right after the word itself.
+	stopKeyword = "STOP"
+	// stopWindowSamples is how long after an accepted ALEXA wake a following STOP may end, in
+	// 16 kHz helper samples (2 s): matches detect's addonStopWindow for "<word>, stop" said as one
+	// phrase, leaving room for a short pause while ignoring stray later STOP reports.
+	stopWindowSamples = 2 * sandbox.SampleRate
+	// Locale is the fallback keyword model set the helper loads when the device's language has no model
+	// on the unit.
 	Locale = "en-US"
 
 	// StoreDir is the Dots' device store, where the boot script and AdoptScript put the adopted engine.
@@ -69,8 +77,8 @@ var TECHO5Build string
 var adoptScript = AdoptScript
 
 // adoptRun runs AdoptScript; a test replaces it.
-var adoptRun = func(ctx context.Context, locale string) (string, int, error) {
-	cmd := exec.CommandContext(ctx, adoptScript, "--locales", locale)
+var adoptRun = func(ctx context.Context, locales string) (string, int, error) {
+	cmd := exec.CommandContext(ctx, adoptScript, "--locales", locales)
 	// Stopped (the word let go, the timeout, shutdown), the script gets SIGTERM rather than SIGKILL, so
 	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap
 	// ([ring]'s check).
@@ -103,16 +111,112 @@ var errAdoptBusy = errors.New("Amazon's engine is already being copied; try agai
 // busyRetry is how long Runner waits between tries while the copy is busy, up to busyFor.
 var busyRetry, busyFor = 5 * time.Second, 3 * time.Minute
 
-// EnsureAdopted copies the engine from the unit's own Fire OS into the store when it is not there yet
-// (owner, 2026-12-13: on choosing the word, with no restart; only units that choose it pay the write).
-// The error is worded for the owner.
-func EnsureAdopted(ctx context.Context, store, locale string) error {
-	if Adopted(store, locale) {
-		return nil
+// EnsureAdopted copies the engine from the unit's own Fire OS into the store when the requested
+// locale is not there yet (owner, 2026-12-13: on choosing the word, with no restart; only units that
+// choose it pay the write).
+//
+// When the requested locale's region is absent from the unit's Fire OS, it tries other regional
+// variants of the same language present on the unit before falling back to Locale (en-US). Once an
+// adoption attempt finds no model for a candidate locale, that absence is remembered (in memory and
+// in the store next to the manifest) so later starts skip Fire OS adoption until the wanted locale
+// changes or the store is re-adopted. It updates <store>/vendor-wake/want to match the active
+// locale set; switching back to en-US removes want, causing a single boot-time re-adoption on the
+// next reboot to drop unused extra models. The error is worded for the owner.
+func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
+	locale = strings.TrimSpace(locale)
+	if locale == "" {
+		locale = Locale
 	}
+
+	candidates := CandidateLocales(locale, "")
+	stamp := storeStamp(store)
+	missing := loadMissingLocales(store, stamp)
+
+	var toAdopt []string
+	if eff, known := ResolveKnown(store, locale); known {
+		if Adopted(store, eff) {
+			if eff != locale {
+				slog.Info("vendor wake: using available locale", "requested", locale, "active", eff)
+			}
+			syncWantForActive(store, eff)
+			return eff, nil
+		}
+		if missing[eff] {
+			if Adopted(store, Locale) {
+				slog.Info("vendor wake: requested locale not in Fire OS; falling back to default", "requested", locale, "active", Locale)
+				syncWantForActive(store, Locale)
+				return Locale, nil
+			}
+		} else {
+			toAdopt = []string{eff}
+		}
+	}
+
+	if len(toAdopt) == 0 {
+		for _, cand := range candidates {
+			if cand == Locale || !missing[cand] {
+				toAdopt = append(toAdopt, cand)
+			}
+		}
+		if len(toAdopt) == 0 {
+			toAdopt = []string{Locale}
+		}
+	}
+
+	if err := runAdoptScript(ctx, toAdopt); err != nil {
+		return "", err
+	}
+
+	adopted := AdoptedLocales(store)
+	active := SelectLocale(locale, "", adopted)
+
+	// If Fire OS carries an unlisted regional variant for the requested language
+	// (discovered now in manifest.json's available_locales), adopt it once.
+	if active == Locale && localePrimary(locale) != "en" {
+		if avail, ok := manifestAvailableLocales(store); ok {
+			if extra := SelectLocale(locale, "", avail); extra != Locale && !slices.Contains(toAdopt, extra) {
+				if err := runAdoptScript(ctx, []string{extra}); err != nil {
+					return "", err
+				}
+				toAdopt = append(toAdopt, extra)
+				adopted = AdoptedLocales(store)
+				active = SelectLocale(locale, "", adopted)
+			}
+		}
+	}
+
+	var missed []string
+	for _, cand := range toAdopt {
+		if cand != Locale && !Adopted(store, cand) {
+			missed = append(missed, cand)
+		}
+	}
+	if len(missed) > 0 {
+		recordMissingLocales(store, storeStamp(store), missed)
+	}
+
+	if active != Locale && Adopted(store, active) {
+		if active != locale {
+			slog.Info("vendor wake: requested region not in Fire OS; using same-language model", "requested", locale, "active", active)
+		}
+		syncWantForActive(store, active)
+		return active, nil
+	}
+	if Adopted(store, Locale) {
+		if locale != Locale {
+			slog.Info("vendor wake: requested locale not in Fire OS; falling back to default", "requested", locale, "active", Locale)
+		}
+		syncWantForActive(store, Locale)
+		return Locale, nil
+	}
+	//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
+	return "", fmt.Errorf("Amazon's engine was copied, but without the %s keyword models", Locale)
+}
+
+func runAdoptScript(ctx context.Context, locales []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	out, code, err := adoptRun(ctx, locale)
+	out, code, err := adoptRun(ctx, strings.Join(locales, ","))
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("copying Amazon's engine from Fire OS took too long")
 	}
@@ -122,6 +226,7 @@ func EnsureAdopted(ctx context.Context, store, locale string) error {
 	}
 	switch code {
 	case 0:
+		return nil
 	case 5:
 		return errors.New("this unit has no Fire OS left to take Amazon's engine from")
 	case 6:
@@ -132,11 +237,21 @@ func EnsureAdopted(ctx context.Context, store, locale string) error {
 		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
 		return fmt.Errorf("Amazon's engine could not be copied from Fire OS (code %d): %s", code, lastLine(out))
 	}
-	if !Adopted(store, locale) {
-		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
-		return fmt.Errorf("Amazon's engine was copied, but without the %s keyword models", locale)
+}
+
+func syncWantForActive(store, active string) {
+	if active == Locale {
+		if err := WriteWantLocales(store, Locale); err != nil {
+			slog.Warn("vendor wake: could not update wanted locales", "locale", Locale, "err", err)
+		}
+		return
 	}
-	return nil
+	// Only the locale in use: a first adoption may have copied several regions of the language
+	// (es-US and es-MX), and boot.sh keeps what want lists, so the ones not in use drop out at the
+	// next boot instead of staying on flash for good.
+	if err := WriteWantLocales(store, active); err != nil {
+		slog.Warn("vendor wake: could not update wanted locales", "locale", active, "err", err)
+	}
 }
 
 func lastLine(s string) string {
@@ -194,8 +309,10 @@ type Runner struct {
 	store, locale string
 	frames        chan []int16
 	heard         atomic.Bool
+	heardStop     atomic.Bool
 	ready         atomic.Bool
 	dropped       atomic.Uint64
+	activeLocale  atomic.Pointer[string]
 	failure       atomic.Pointer[string]
 	cancel        context.CancelFunc
 	done          chan struct{}
@@ -206,6 +323,10 @@ type Runner struct {
 // word's previous Runner, still stopping; nil for none) has ended: two helpers at once would share the
 // sandbox uid's process limit and its memory cgroup.
 func Start(store, locale string, after <-chan struct{}) *Runner {
+	locale = strings.TrimSpace(locale)
+	if locale == "" {
+		locale = Locale
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runner{store: store, locale: locale, frames: make(chan []int16, frameQueue), cancel: cancel, done: make(chan struct{})}
 	go func() {
@@ -231,6 +352,15 @@ func (r *Runner) Done() <-chan struct{} { return r.done }
 // Ready is whether a helper is up and listening (its READY seen); words are not scored before.
 func (r *Runner) Ready() bool { return r.ready.Load() }
 
+// ActiveLocale returns the keyword model locale the runner resolved and loaded, or empty before
+// EnsureAdopted has finished.
+func (r *Runner) ActiveLocale() string {
+	if p := r.activeLocale.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
 // Feed hands one frame of 16 kHz mono audio to the engine, or drops it when the engine is behind.
 func (r *Runner) Feed(frame []int16) {
 	var buf []int16
@@ -250,6 +380,10 @@ func (r *Runner) Feed(frame []int16) {
 
 // Heard is whether the engine accepted the word since the last call.
 func (r *Runner) Heard() bool { return r.heard.Swap(false) }
+
+// HeardStop is whether the engine accepted STOP within stopWindowSamples after an accepted word
+// since the last call.
+func (r *Runner) HeardStop() bool { return r.heardStop.Swap(false) }
 
 // Failed is why the engine was given up on, once it has been.
 func (r *Runner) Failed() (string, bool) {
@@ -283,14 +417,14 @@ func (r *Runner) fail(msg string) {
 
 func (r *Runner) run(ctx context.Context) {
 	defer close(r.done)
-	err := EnsureAdopted(ctx, r.store, r.locale)
+	active, err := EnsureAdopted(ctx, r.store, r.locale)
 	for end := time.Now().Add(busyFor); errors.Is(err, errAdoptBusy) && time.Now().Before(end); {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(busyRetry):
 		}
-		err = EnsureAdopted(ctx, r.store, r.locale)
+		active, err = EnsureAdopted(ctx, r.store, r.locale)
 	}
 	if err != nil {
 		if ctx.Err() == nil {
@@ -298,11 +432,13 @@ func (r *Runner) run(ctx context.Context) {
 		}
 		return
 	}
+	r.activeLocale.Store(&active)
+	slog.Info("vendor wake: using keyword models", "locale", active)
 	var crashes []time.Time
 	pause := backoffMin
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := r.once(ctx)
+		err := r.once(ctx, active)
 		if ctx.Err() != nil {
 			return
 		}
@@ -332,8 +468,8 @@ func (r *Runner) run(ctx context.Context) {
 }
 
 // once runs one helper until it stops or ctx ends, and says why it stopped.
-func (r *Runner) once(ctx context.Context) error {
-	h, err := spawn(ctx, r.store, r.locale)
+func (r *Runner) once(ctx context.Context, locale string) error {
+	h, err := spawn(ctx, r.store, locale)
 	if err != nil {
 		return err
 	}
@@ -341,6 +477,7 @@ func (r *Runner) once(ctx context.Context) error {
 	// A detection the last helper made as it stopped is not this one's: it would wake the device the
 	// moment this helper is ready.
 	r.heard.Store(false)
+	r.heardStop.Store(false)
 	r.ready.Store(true)
 	defer r.ready.Store(false)
 	// Frames queued while no helper ran are stale.
@@ -349,7 +486,11 @@ func (r *Runner) once(ctx context.Context) error {
 	}
 	lines := h.Lines()
 	stalls := 0
-	var lastEnd uint64 // where the last accepted word ended, in this helper's samples
+	var (
+		lastEnd   uint64 // where the last accepted word ended, in this helper's samples
+		wakeEnd   uint64 // where the accepted word that armed STOP ended, in this helper's samples
+		stopArmed bool   // whether an accepted word is open for one following STOP
+	)
 	for {
 		select {
 		case <-ctx.Done():
@@ -359,15 +500,29 @@ func (r *Runner) once(ctx context.Context) error {
 				return errors.New("the helper ended its output")
 			}
 			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the word's own
-			// keyword wakes: the ALEXA set also spots STOP right after it, which would make "Alexa, stop"
-			// two wakes. And the Dot 4 and Dot 5 engine reports one word a second time about a second
-			// later, past the detector's refractory (bench Dot 5, 2026-12-14): an accept that begins
-			// before the last one ended is that word again.
-			if d.Type == 2 && d.Keyword == wordKeyword {
+			// keyword wakes: the ALEXA set also spots STOP right after it, which is handled as "<word>, stop"
+			// rather than a second wake, and only once within stopWindowSamples after an accepted word.
+			// And the Dot 4 and Dot 5 engine reports one word a second time about a second later, past the
+			// detector's refractory (bench Dot 5, 2026-12-14): an accept that begins before the last one
+			// ended is that word again, so it neither wakes again nor re-arms STOP.
+			if d.Type != 2 {
+				continue
+			}
+			switch d.Keyword {
+			case wordKeyword:
 				if lastEnd == 0 || d.Begin >= lastEnd {
 					r.heard.Store(true)
+					wakeEnd = d.End
+					stopArmed = true
 				}
 				lastEnd = max(lastEnd, d.End)
+			case stopKeyword:
+				if stopArmed && d.End > wakeEnd && d.End-wakeEnd <= stopWindowSamples {
+					r.heardStop.Store(true)
+					stopArmed = false
+				} else if stopArmed && d.End > wakeEnd {
+					stopArmed = false
+				}
 			}
 		case f := <-r.frames:
 			err := h.Write(f)

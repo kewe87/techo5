@@ -145,6 +145,12 @@ type link struct {
 	// silence much longer than that is the other end gone, not quiet.
 	talking atomic.Bool
 
+	// peerWake is set once the other end said it takes the wake signal (farwake.go), peerWords the wake
+	// words it listens for; wakes holds the last few times it said it heard one.
+	peerWake  atomic.Bool
+	peerWords atomic.Pointer[[]string]
+	wakes     wakeTimes
+
 	closeOnce sync.Once
 }
 
@@ -172,6 +178,9 @@ func newLink(c *sealed.Conn) *link {
 			t, b, err := readMsg(c)
 			if err != nil || t == msgBye {
 				return
+			}
+			if l.sort(t, b) {
+				continue
 			}
 			switch t {
 			case msgAudio:
@@ -474,6 +483,7 @@ func (p *Phone) intercomIn(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.talk()
+		defer l.begin()()
 		p.talk(ctx, l.goneContext(), func(tctx context.Context) error { return carry(tctx, l, l, true, p.say) },
 			func(context.Context) error { l.close(); return nil })
 	case <-ctx.Done():
@@ -589,6 +599,7 @@ func (p *Phone) CallDevice(name string) error {
 			return
 		}
 		l.talk()
+		defer l.begin()()
 		p.talk(ctx, l.goneContext(), func(tctx context.Context) error { return carry(tctx, l, l, true, p.say) },
 			func(context.Context) error { l.close(); return nil })
 	})
