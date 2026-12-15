@@ -115,6 +115,7 @@ Each is one line on the consent screen, word for word:
 | `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
+| `answer.entities` | **Is told which Home Assistant entities an answer is about, whichever they are, and the state they are in for two minutes: lights, locks, temperatures and the like, never cameras, people or calendars, and never what was said.** | the `answer.entities` and `answer.state` events (requires `voice1` and `answer1`; only beside `voice.events`; never sent on the Dots) |
 | `mic.listen` | **Hears the room through this device's microphones, all the time, as audio: anything said or played near it reaches this add-on's code.** | `mic.start`, `mic.stop`, `mic.status`; `mic.state` events and `mic.sock` (requires `mic1`; Shows, Spot and Dots) |
 | `wake.detect` | **Adds wake words to this device and starts a voice turn whenever it reports hearing a wake word you chose from it.** | `wake.register`, `wake.unregister`, `wake.status`, `wake.report`; `wake.active` events (requires `mic1` and `wake1`; only beside `mic.listen`; Shows, Spot and Dots) |
 | `ha.read` | **Reads these from Home Assistant, as they change: *light.example, weather.example (its temperature)*.** | `ha.get`; `ha.state` events (stage 3, requires `voice1`) |
@@ -126,7 +127,7 @@ Each is one line on the consent screen, word for word:
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call` and `libraries` (below). The `screen.hold`, `panel`,
-`turn.shader`, `voice.transcripts`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
+`turn.shader`, `voice.transcripts`, `answer.entities`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call` and `library.read` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
 
 ### Commands
@@ -2139,6 +2140,72 @@ add-on: it hands each state over and goes on, and the add-on's events are sent f
 own; states that pile up there past 32 (only if the device is starved) let the oldest go, as each says
 the turn so far, and two in a row of the same phase and `audio` state are one, the latest words.
 Nothing of the voice is kept for an add-on, logged or written, so nothing is left behind when it goes.
+## Answers (`answer1`)
+
+With `answer.entities` an add-on is told which Home Assistant entities an answer is about, so it can
+show them: the light just switched on, the temperature somebody asked for. Home Assistant says which,
+with the device's [`show_entities`](actions.md#showing-the-entities-an-answer-is-about) action; the
+device reads their states itself, over its own signed-in connection, and hands on values only. The
+entities are not listed in `addon.json`, as `ha.read`'s are, because nobody knows beforehand what will
+be asked; that is why the line on the consent screen is in bold. It is refused without `voice.events`,
+and a version that uses it requires `answer1` beside `api1` and `voice1`.
+
+### answer.entities
+
+```json
+{"ask": 7, "voice": true, "entities": ["light.example", "sensor.example_temperature"], "seconds": 20}
+```
+
+| Field | Means |
+| --- | --- |
+| `ask` | the answer's number, counted since the device's software started; a higher one replaces the one before it |
+| `voice` | `true` when it belongs to the voice turn the device is in, or ended in the last 3 seconds; absent for an automation's |
+| `entities` | 1 to 12 entity ids, in the order Home Assistant gave them |
+| `seconds` | how long Home Assistant asks for them to be shown, 1 to 60 |
+
+It comes once the first states are known, so a moment after the action was called (2 seconds at most
+once Home Assistant has taken the question). An entity Home Assistant does not have is left out.
+
+### answer.state
+
+```json
+{"ask": 7, "entity": "light.example", "state": "on", "attrs": {"friendly_name": "Example", "brightness": 128}}
+```
+
+One for each entity right after `answer.entities`, and again whenever it changes, at most 5 a second for
+each, for 2 minutes or until the next answer. `attrs` is whole each time. An entity that goes away is
+`unavailable`.
+
+A light switched on by voice can still be `off` in the first event and `on` in the next: the action may
+come before the light has answered.
+
+### What is told
+
+Whatever Home Assistant asks to have shown, the device passes on only these:
+
+| Entities | Attributes, beside `friendly_name`, `unit_of_measurement` and `device_class` |
+| --- | --- |
+| `light` | `brightness`, `supported_color_modes` |
+| `switch`, `input_boolean`, `scene`, `script`, `lock`, `alarm_control_panel` | none |
+| `fan` | `percentage`, `percentage_step` |
+| `humidifier` | `humidity`, `current_humidity` |
+| `cover`, `valve` | `current_position` |
+| `climate` | `current_temperature`, `temperature`, `target_temp_low`, `target_temp_high`, `hvac_mode`, `hvac_action`, `hvac_modes`, `min_temp`, `max_temp`, `target_temp_step` |
+| `water_heater` | `current_temperature`, `temperature`, `min_temp`, `max_temp` |
+| `media_player` | `volume_level` (never what is playing) |
+| `sensor` of the classes `temperature`, `humidity`, `pressure`, `atmospheric_pressure`, `power`, `energy`, `battery`, `voltage`, `current`, `illuminance`, `carbon_dioxide`, `carbon_monoxide`, `pm25`, `pm10`, `aqi`, `volatile_organic_compounds`, `volatile_organic_compounds_parts`, `gas`, `water`, `wind_speed`, `precipitation`, `precipitation_intensity`, `signal_strength` | `state_class` |
+| `binary_sensor` of the classes `door`, `window`, `garage_door`, `opening`, `lock`, `smoke`, `gas`, `carbon_monoxide`, `moisture`, `plug`, `battery`, `cold`, `heat`, `connectivity` | none |
+
+Everything else is left out without a word: cameras, people, device trackers, zones, calendars, to-do
+lists, texts, and every sensor of motion, occupancy or presence, or without a device class. A text is at
+most 200 characters and a list at most 16 values.
+
+### Testing with the fake daemon
+
+`answer light.example sensor.example_temperature` is an answer about two entities, and
+`answer state sensor.example_temperature 21.5 {"device_class": "temperature", "unit_of_measurement": "°C"}`
+what one of them says.
+
 ## Stage 3: Home Assistant
 
 With `ha.read` an add-on reads the entities and attributes its `ha_read` lists. The device follows them

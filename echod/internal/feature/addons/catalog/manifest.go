@@ -342,6 +342,10 @@ func ValidCapabilities(caps []string) error {
 	if slices.Contains(caps, addonapi.CapVoiceTranscripts) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
 		return fmt.Errorf("the capability %s needs %s", addonapi.CapVoiceTranscripts, addonapi.CapVoiceEvents)
 	}
+	// An answer is part of a turn, so whoever is told of it is told of turns.
+	if slices.Contains(caps, addonapi.CapAnswerEntities) && !slices.Contains(caps, addonapi.CapVoiceEvents) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapAnswerEntities, addonapi.CapVoiceEvents)
+	}
 	// Add-on wake word detection runs over the mic1 audio stream, so wake.detect requires mic.listen
 	// and never stands on its own.
 	if slices.Contains(caps, addonapi.CapWakeDetect) && !slices.Contains(caps, addonapi.CapMicListen) {

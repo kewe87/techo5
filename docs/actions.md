@@ -2438,6 +2438,34 @@ action on each device. What a phone notification does maps onto it like this:
 | `data.tag` and `message: clear_notification` | `tag`, then `notify_clear` with that tag |
 | `data.ttl` / timeout | `seconds` |
 
+## Showing the entities an answer is about
+
+`esphome.<node>_show_entities` hands Home Assistant entities to the add-ons on this device that show them
+(the [`answer.entities`](addon-api.md#answers-answer1) capability): the light a voice command switched on,
+or the temperature somebody asked for. The device draws nothing for it by itself; without such an add-on
+the action does nothing. It is on the devices with a screen, and the device has to be signed in to Home
+Assistant ([setup](setup.md)), as it reads the states itself.
+
+| Argument | Type | What it is |
+| --- | --- | --- |
+| `entity_ids` | string | Up to 12 entity ids, separated by commas. Only [certain kinds](addon-api.md#what-is-told) are passed on; cameras, people, calendars and motion sensors never are. |
+| `turn` | string | Empty: show them now, on this device. Anything else, such as `{{ context.id }}`: show them only if this device is in a voice turn, or ended one in the last 3 seconds. |
+| `seconds` | integer | How long to show them, up to 60. 0 is 20 seconds. |
+
+A voice assistant that uses a language model can call it through a script exposed to Assist. The script is
+not told which device was spoken to, so it calls every device with `turn` set, and only the one in the
+turn shows anything:
+
+```yaml
+sequence:
+  - action: esphome.kitchen_show_entities
+    continue_on_error: true
+    data:
+      entity_ids: "{{ found | join(',') }}"
+      turn: "{{ context.id }}"
+      seconds: 20
+```
+
 ## Take a notification down
 
 In YAML, refer to this action as `esphome.<node>_notify_clear`.
