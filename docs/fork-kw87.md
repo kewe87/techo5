@@ -148,10 +148,15 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
   has a checked drawing program may ask to dock instead of giving way to the forecast or the calendar, may leave a
   still there after the talk, and may have a line across the top that the device draws. The device puts the frame
   together and moves the square; the program is told how far it is. A look that asks for none of this is drawn as
-  before. Checked against a reference on a software GL, not yet on a device. See
+  before. Checked against a reference on a software GL; a Show 8 2nd gen runs it, and how smoothly the square moves there
+  has not been measured. See
   [turn4](addon-api.md#turn4-into-the-corner-and-a-header-a-fork-extension).
 
 ### A complete look
+
+**An add-on's skin may lay out the device's pages (`skin2`), not upstream's API**: the column and the board the skin Jarvis
+has, which readings stand in the column, and small animations, the device's own or the add-on's. The device fills in what is on
+the page; the add-on never sees it. See [skin2](addon-api.md#skin2-the-devices-pages-a-fork-extension).
 
 **Complete look** (Settings, Display) puts on the skin and the turn screen of one add-on together. It is there once an
 add-on is installed that brings both. *My own choice* brings back the skin and the turn screen from before. Changing
@@ -249,7 +254,9 @@ against the size and SHA-256 the catalog gives; and firmware comes from this for
 `echod/internal/feature/addons/sources.go`); it can be switched off on the setup page. A device can take add-ons from
 other sources too: hold a source's QR code
 up to the Show's camera, or type its address, and trust its key once ([how](setup.md#more-than-one-source)). A
-source's key is believed for that source's catalog alone. Adding a source has been tested on a computer, not yet on a
+source's key is believed for that source's catalog alone. **On a Show, tapping a source lists its add-ons, and they can be
+installed there**, after the same list of what each one asks for and the same consent as on the setup page; upstream keeps
+installing to the setup page. Adding a source has been tested on a computer, not yet on a
 device.
 
 ### What a release holds
@@ -283,8 +290,10 @@ in the corner and the page animations on the device.
 
 The Jarvis skin and turn screen are also an add-on for any TECHO5 with add-on skins, with frames made from the
 same drawing code:
-[kewe87/techo5-jarvis](https://github.com/kewe87/techo5-jarvis). Its ring turns at the pace the add-on pack
-format allows and has no GPU shader, which a pack cannot carry.
+[kewe87/techo5-jarvis](https://github.com/kewe87/techo5-jarvis). From 0.5.0 it is the whole look, with the ring as a drawing
+program, the pages and the corner, and needs this edition from v1.6.78.1_kw87; 0.3.0 and older, with frames only, run on the
+original too. [Aura](https://github.com/kewe87/techo5-aura) is a second look made the same way, with nothing of its own in the
+firmware.
 
 ## Where it is going
 
@@ -294,8 +303,8 @@ are to be offered as well.
 
 ## Keeping up with upstream
 
-The release v1.6.77.1_kw87 is built on TECHO5 v1.6.77 (its root filesystem and kernel) and on the original's code up to commit
-`2e6d01c9`, twenty-three commits after the tag.
+The release v1.6.78.1_kw87 is built on TECHO5 v1.6.78 (its root filesystem and kernel) and on the original's code up to commit
+`921b507e`, thirteen commits after the tag.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
