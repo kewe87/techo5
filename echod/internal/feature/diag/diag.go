@@ -142,24 +142,72 @@ func Get() *Diag {
 	return shared
 }
 
+// readableOnAndroid is which of the kernel-read sensors a tablet lets the app read now.
+func (d *Diag) readableOnAndroid(r metrics.Reader) []esphome.Entity {
+	temps := r.Temperatures()
+	one, _ := r.Load()
+	signal, rx, tx := r.Wifi()
+	return pickReadable(d, sensorReadings{
+		temp: metrics.CPUTemperature(temps), load: one, signal: signal, rx: rx, tx: tx,
+		radio: reading(temps, radioZone), lux: roomLux(r, d.luxPath),
+	}, radioHere(), luxHere())
+}
+
+// sensorReadings is one look at the sensors a tablet may keep from an app.
+type sensorReadings struct {
+	temp, load, signal, rx, tx, radio, lux metrics.Reading
+}
+
+// pickReadable is the sensors with a reading; Wi-Fi traffic goes as a pair, since a rate needs both.
+func pickReadable(d *Diag, s sensorReadings, radio, lux bool) []esphome.Entity {
+	var out []esphome.Entity
+	if s.temp.Known {
+		out = append(out, d.temperature)
+	}
+	if s.load.Known {
+		out = append(out, d.load)
+	}
+	if s.signal.Known {
+		out = append(out, d.signal)
+	}
+	if s.rx.Known && s.tx.Known {
+		out = append(out, d.rxRate, d.txRate)
+	}
+	if radio && s.radio.Known {
+		out = append(out, d.radioTemp)
+	}
+	if lux && s.lux.Known {
+		out = append(out, d.lux)
+	}
+	return out
+}
+
 func (d *Diag) Name() string { return "diagnostics" }
 
 func (d *Diag) Entities() []esphome.Entity {
 	out := []esphome.Entity{
 		d.cached, d.free, d.purge, d.restart,
-		d.temperature, d.cores, d.coresOnline, d.load, d.memory, d.booted,
+		d.cores, d.coresOnline, d.memory, d.booted,
 		d.roomLevel, d.roomFloor,
-		d.tls, d.ip, d.color, d.signal, d.rxRate, d.txRate,
+		d.tls, d.ip, d.color,
 		d.testPlayback, d.interval,
 	}
-	// Only where the board has them to read (board_*.go).
-	if radioHere() {
-		out = append(out, d.radioTemp)
+	// An app on a tablet may not read the kernel's temperatures, load, Wi-Fi link or light sensor
+	// (techo5-panel#16): there each is offered only if it can be read now, since one that could never have
+	// a value is only an "unavailable" row in Home Assistant. Elsewhere every one is offered without
+	// reading anything (the Wi-Fi reading can wait seconds for iw), and a board without one shows unknown.
+	if layout.OnAndroid() {
+		out = append(out, d.readableOnAndroid(metrics.Reader{})...)
+	} else {
+		out = append(out, d.temperature, d.load, d.signal, d.rxRate, d.txRate)
+		if radioHere() {
+			out = append(out, d.radioTemp)
+		}
+		if luxHere() {
+			out = append(out, d.lux)
+		}
 	}
 	out = append(out, d.boardTemp.entities()...)
-	if luxHere() {
-		out = append(out, d.lux)
-	}
 	if _, ok := bootreason.Last(); ok {
 		out = append(out, d.bootReason)
 	}

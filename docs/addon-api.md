@@ -377,6 +377,12 @@ empty is the one saved). Nothing is saved. Answer with `settings.reply` within 1
 `{"held": true}`: whether the device holds this add-on's `audio.sock` stream, with the `audio.play`
 capability. Sent once after `hello`, with what it is then, and after that on each change.
 
+`delay_ms` (not sent where the device does not say): how long what the device has taken off `audio.sock`
+takes to be heard. What is still in the socket is not in it: the add-on adds its own. Nor is the extra
+delay of a Bluetooth speaker the device plays to. It counts the device's add-on audio ring as full, which
+it is while a stream plays steadily; just after the stream starts or catches up after a gap, the ring is
+emptier and the value runs up to about 85 ms high.
+
 The stream is held while something else has the speaker: a call or drop in, a notification's chime,
 other music, and, with
 *Music during a turn* set to Pause, a reply or announcement, a voice turn, a ringing timer or alarm and
@@ -2955,7 +2961,7 @@ asks `voice.status`. `Client.PutSkinFile`, `SetSkinPack` and `ClearSkin` send an
 skin pack (`skin1`). `Client.FaceStatus` asks `face.status` (`face1`), and `face shown|preempted|night|off|unchosen`
 in `techo5-addon-fake` sends `face.state` and draws `NAME-face.png` with `-png`. `Client.RadioList`,
 `RadioPlay`, `RadioStop` and `RadioStatus` drive the built-in radio (`radio1`), and `radio list|play NAME|stop|pause|resume|title TEXT|artist TEXT`
-in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
+in `techo5-addon-fake` exercises `radio.state` against a small fake station list. `audio hold|release` in `techo5-addon-fake` sends `audio.state` for an `audio.play` stream the add-on has open, and `-audio-delay MS` (default 100, 0 leaves it out) is its `delay_ms`. `Client.SetTone` and `ClearTone` set and clear peaking filters (`sound1`), which
 `techo5-addon-fake` checks and logs on every family including `dot`. `Client.PutTurnFrame`,
 `SetTurnPack` and `ClearTurnPack` send and clear a turn look (`turn1`), and `PutTurnShader` puts a drawing
 program for it (`turn3`, a fork extension); `Client.PanelTake` and
