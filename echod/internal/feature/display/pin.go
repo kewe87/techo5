@@ -147,7 +147,7 @@ func everyday(id string) bool {
 		"night", "atnight", "nightstyle", "nightglow", "nightinfo", "nightalarm", "nighttap",
 		"skin", "theme", "colors", "colorsdone", "font", "textsize",
 		"clock", "clockstyle", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "clocktap",
-		"musicstrip", "musiclayout", "lyrics", "callscreen", "answertime", "timerstyle", "turnstyle",
+		"musicstrip", "musiclayout", "lyrics", "callscreen", "answertime", "timerstyle", "turnstyle", "turnheard",
 		"weatherfx", "alerts", "radarsrc", "camtime", "camfit", "cambands", "camshade",
 		"slideshow", "weatherart", "photoevery", "shuffle", "wholephoto", "photopairs", "photocaption", "photocountdown", // Photos
 		"calpop", "calpopwhen", "calpopsound", "calpopallday", // Calendar

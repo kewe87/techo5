@@ -58,7 +58,7 @@ add-ons, see [techo5-jarvis](#as-an-add-on) below).
   moment it has heard enough there is a beat (the inner ring snaps in and flashes, a ripple runs out, the header
   says understood); thinking, three arcs race round the thin ring and a sweep scans round with the ticks rising in
   its wake; answering, the main ring blooms and the core pulses with the answer's level. It shows no words of the
-  turn. A request that failed turns the ring amber over the line that says why; at night the colors are dim red
+  turn, unless **Show what was heard** is turned on: then yours stand under the ring. A request that failed turns the ring amber over the line that says why; at night the colors are dim red
   as the other turn screens'; on a light skin it is dark lines with no glow. When an add-on's page comes up in
   answer to a voice request (TECHO5 1.6.75), the ring is drawn over that page, smaller and without the header, as
   the other picture turn screens are.
@@ -177,7 +177,8 @@ To go back: Settings, Screen skin None; Turn screen Classic; Clock style Classic
 word on the setup page or in Home Assistant. A reset for someone else puts the whole look on again.
 
 The Jarvis turn screen shows none of the words of a turn, neither what was heard nor the answer, only the ring and
-what it is doing (a request that failed says why). To read the words, choose Classic or Cue and captions.
+what it is doing (a request that failed says why). **Show what was heard**, under Turn screen in the settings, adds
+your own words. To read the answer too, choose Classic or Cue and captions.
 
 "Hey Jarvis" is a wake word of the same kind as the others the image carries; how often it wakes the device by
 mistake has not been measured here.

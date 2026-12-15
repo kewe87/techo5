@@ -89,6 +89,9 @@ func init() {
 // round one would want its own.
 const hasEqualizer = true
 
+// hasTurnHeard is whether the Jarvis turn screen can show what was heard: the Show's has room under its ring.
+const hasTurnHeard = true
+
 // hasTimerStyles is whether the clock offers the timer styles (render_timers.go): the Show's does;
 // the Spot keeps its timers around the rim.
 const hasTimerStyles = true

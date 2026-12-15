@@ -86,6 +86,9 @@ func init() {
 // hasEqualizer is whether this screen offers the Wave and Bars turn screens (render_turn_spot.go).
 const hasEqualizer = true
 
+// hasTurnHeard is whether the Jarvis turn screen can show what was heard: the ring fills the round face.
+const hasTurnHeard = false
+
 // hasRainbow is whether this screen offers the Rainbow turn screen: not the Spot's, which is round.
 const hasRainbow = false
 

@@ -5,11 +5,15 @@ package display
 import (
 	"image/color"
 	"math"
+	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
 
 // jarvisTurn draws the whole turn page in the Jarvis style (turn_jarvis.go): the ring in the middle of
 // the page under a heads-up display's header that says what it is doing, with no words of the turn's,
-// as an add-on's look that asks for none is drawn (packTurn2). A request that failed still says why, in
+// as an add-on's look that asks for none is drawn (packTurn2), unless the owner wants to read what was heard
+// (jarvisHeardWords). A request that failed still says why, in
 // one line under the ring, as every turn screen does (turn_failed.go).
 //
 // Where the GPU takes effects the page is the ground alone (and the line of a failure), and the header, the
@@ -29,6 +33,7 @@ func (r *renderer) jarvisTurn(s scene) {
 		drawJarvis(r.dst, band, s.eq, s.failed != "", s.now, ground)
 		r.jarvisBar(s, ground)
 	}
+	r.jarvisHeardWords(s, ground, line != "")
 	if line == "" {
 		return
 	}
@@ -39,6 +44,31 @@ func (r *renderer) jarvisTurn(s scene) {
 		col = color.RGBA{255, 90, 70, 255}
 	}
 	r.text(r.body, line, (r.w-r.width(r.body, line))/2, r.h-r.s(14)-r.s(24), col)
+}
+
+// jarvisHeardWords writes what was heard under the ring, in two lines at most, where the owner chose to see it:
+// from when it is known until the page goes. Over the line of a request that failed there is room for one.
+func (r *renderer) jarvisHeardWords(s scene, ground color.RGBA, failed bool) {
+	if s.heard == "" || s.phase == "listening" || !config.Get().Screen.TurnHeard {
+		return
+	}
+	maxW := r.w - 2*r.s(60)
+	lines := r.wrap(r.small, "“"+s.heard+"”", maxW)
+	most := 2
+	if failed {
+		most = 1
+	}
+	if len(lines) > most {
+		lines = append(lines[:most-1:most-1], r.fitText(r.small, strings.Join(lines[most-1:], " "), maxW))
+	}
+	_, hot, _, _ := jarvisColors(s.eq.night, 0, ground)
+	y := r.h - r.s(14) - r.s(24)
+	if failed {
+		y -= r.s(46)
+	}
+	for i, l := range lines {
+		r.text(r.small, l, (r.w-r.width(r.small, l))/2, y-(len(lines)-1-i)*r.s(40), mix(ground, hot, 0.85))
+	}
 }
 
 // jarvisTurnPct is the band the ring is drawn in, as a share of the screen's height: the ring itself

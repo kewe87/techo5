@@ -1309,7 +1309,8 @@ other Shows don't have the switches.
   pulses with the answer. When the answer is done the ring comes to rest and the screen goes back to
   what was up before, without waiting out **Answer time**. A request that failed turns the ring amber
   over the line that says why, which stays up as an answer would
-  ([see it move](screenshots/turn-jarvis.gif)).
+  ([see it move](screenshots/turn-jarvis.gif)). **Show what was heard** (under Turn screen while Jarvis is
+  chosen, off by default, not on the Spot) writes your words under the ring once they are understood.
   **Cue light** leaves
   the screen as it is (the clock, the dashboard, the music, the photos, an add-on's page, the night clock) and shows the
   request as a light along the top edge instead, with a microphone on it while the device listens: it

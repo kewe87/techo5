@@ -212,6 +212,9 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 		}
 		if hasEqualizer && hasMicrophone() {
 			rows = append(rows, settingRow{id: "turnstyle", label: tr("turn_screen"), sub: tr("classic_or_a_picture_that_moves_with_the_voice"), kind: ctlChoice, value: currentTurnStyle().label})
+			if hasTurnHeard && turnStyleValue() == "jarvis" {
+				rows = append(rows, settingRow{id: "turnheard", label: tr("turn_heard"), sub: tr("turn_heard_sub"), kind: ctlToggle, on: config.Get().Screen.TurnHeard})
+			}
 		}
 		return withPresence(rows), ""
 	case catSound:
@@ -1309,6 +1312,8 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		go phone.Get().SetDoNotDisturb(!config.Get().Home.DoNotDisturb)
 	case "hasounds":
 		media.Get().SetHASounds(config.Get().Speaker.ClassicSounds)
+	case "turnheard":
+		_ = config.Set().Screen().TurnHeard(!config.Get().Screen.TurnHeard)
 	case "wakeinreplies":
 		_ = detect.Get().SetWakeInReplies(config.Get().Wake.DeafInReplies)
 	case "louder":

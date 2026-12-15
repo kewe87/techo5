@@ -176,6 +176,10 @@ type Screen struct {
 	// Show's).
 	TurnStyle string `json:"turn_style,omitempty"`
 
+	// TurnHeard has the Jarvis turn screen show what was heard, in words under the ring. Off unless chosen:
+	// it shows the ring alone.
+	TurnHeard bool `json:"turn_heard,omitempty"`
+
 	// TimerStyle is how running timers show on the Show's clock: empty for the line under the date,
 	// "ring", "corner", "banner" or "big".
 	TimerStyle string `json:"timer_style,omitempty"`
@@ -567,6 +571,10 @@ func (w ScreenWriter) AnswerSeconds(v int) error {
 
 func (w ScreenWriter) TurnStyle(v string) error {
 	return w.st.Update(func(c *Config) { c.Screen.TurnStyle = v })
+}
+
+func (w ScreenWriter) TurnHeard(v bool) error {
+	return w.st.Update(func(c *Config) { c.Screen.TurnHeard = v })
 }
 
 func (w ScreenWriter) TimerStyle(v string) error {
