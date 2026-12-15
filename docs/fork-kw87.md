@@ -151,6 +151,12 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
   before. Checked against a reference on a software GL, not yet on a device. See
   [turn4](addon-api.md#turn4-into-the-corner-and-a-header-a-fork-extension).
 
+### A complete look
+
+**Complete look** (Settings, Display) puts on the skin and the turn screen of one add-on together. It is there once an
+add-on is installed that brings both. *My own choice* brings back the skin and the turn screen from before. Changing
+either one alone is your own choice again.
+
 ### The wake word during replies
 
 A reply that sounds like the wake word could turn itself down, or stop. **Wake word during replies** (settings, setup

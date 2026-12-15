@@ -145,7 +145,7 @@ func everyday(id string) bool {
 		"waketone", "ttsvoice", "hasounds", "louder", "quiet", "dnd",
 		"brightness", "auto", "dimmest", "idledim", "awayoff", // Display
 		"night", "atnight", "nightstyle", "nightglow", "nightinfo", "nightalarm", "nighttap",
-		"skin", "theme", "colors", "colorsdone", "font", "textsize",
+		"completelook", "skin", "theme", "colors", "colorsdone", "font", "textsize",
 		"clock", "clockstyle", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "clocktap",
 		"musicstrip", "musiclayout", "lyrics", "callscreen", "answertime", "timerstyle", "turnstyle", "turnheard",
 		"weatherfx", "alerts", "radarsrc", "camtime", "camfit", "cambands", "camshade",

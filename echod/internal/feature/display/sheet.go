@@ -145,6 +145,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 		}
 		// The light first, then each group under its name: what is changed most near the top.
 		rows = append(rows, settingRow{label: tr("look"), kind: ctlHeading})
+		rows = append(rows, completeLookRows()...)
 		if hasSkins {
 			rows = append(rows, settingRow{id: "skin", label: tr("skin"), sub: tr("a_whole_look_over_the_theme_and_font"), kind: ctlChoice, value: skinChosen().label})
 		}
@@ -837,6 +838,8 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 		return fontPicker()
 	case "textsize":
 		return textSizePicker()
+	case "completelook":
+		return completeLookPicker()
 	case "skin":
 		list := skinList()
 		return pickerView{title: tr("skin"), opts: skinOptionsIn(list), cur: skinIndexIn(list)}, true
@@ -1230,6 +1233,10 @@ func (d *Display) tapOption(id, what string, opt int, drawn string) {
 			setSkinNamed(d.skinSel(), drawn)
 			return
 		}
+		if id == "completelook" {
+			setCompleteLook(d.skinSel(), d.turnStyleSel(), opt == 0, drawn)
+			return
+		}
 		if id == "clockstyle" {
 			d.setClockStyleDrawn(drawn)
 			return
@@ -1561,7 +1568,7 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		home.Get().SetSlideshowCountdown(!home.Get().SlideshowCountdown())
 	case "immichfav":
 		home.Get().SetImmichFavorites(!home.Get().ImmichFavorites())
-	case "night", "atnight", "nightstyle", "clock", "clockstyle", "font", "textsize", "skin", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "camtime", "camfit", "cambands", "camshade", "answertime", "idledim", "callring", "turnstyle", "timerstyle", "radarsrc", "calendars", "calpopwhen", "calpopallday", "calpopcals", "musicstrip", "follow", "awayoff", "slideshow", "weatherart", "photoevery", "screenlang", "newtimer", "sleep", "sunrise",
+	case "night", "atnight", "nightstyle", "clock", "clockstyle", "font", "textsize", "completelook", "skin", "clockpos", "weatherpos", "datecolor", "glancesize", "glancemusic", "camtime", "camfit", "cambands", "camshade", "answertime", "idledim", "callring", "turnstyle", "timerstyle", "radarsrc", "calendars", "calpopwhen", "calpopallday", "calpopcals", "musicstrip", "follow", "awayoff", "slideshow", "weatherart", "photoevery", "screenlang", "newtimer", "sleep", "sunrise",
 		"timezone", "wakeword", "waketone", "ttsvoice", "quiet", "output", "clocktap", "callscreen", "musiclayout":
 		d.openPicker(id)
 	default:

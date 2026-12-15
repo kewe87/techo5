@@ -176,6 +176,11 @@ type Screen struct {
 	// Show's).
 	TurnStyle string `json:"turn_style,omitempty"`
 
+	// OwnSkin and OwnTurnStyle are the Skin and the TurnStyle there were before an add-on's complete look was
+	// put on, to come back to.
+	OwnSkin      string `json:"own_skin,omitempty"`
+	OwnTurnStyle string `json:"own_turn_style,omitempty"`
+
 	// TurnHeard has the Jarvis turn screen show what was heard, in words under the ring. Off unless chosen:
 	// it shows the ring alone.
 	TurnHeard bool `json:"turn_heard,omitempty"`
@@ -571,6 +576,25 @@ func (w ScreenWriter) AnswerSeconds(v int) error {
 
 func (w ScreenWriter) TurnStyle(v string) error {
 	return w.st.Update(func(c *Config) { c.Screen.TurnStyle = v })
+}
+
+// CompleteLook puts on a skin and a turn style at once; with keep those there are now are kept for OwnLook.
+func (w ScreenWriter) CompleteLook(skin, turn string, keep bool) error {
+	return w.st.Update(func(c *Config) {
+		s := &c.Screen
+		if keep {
+			s.OwnSkin, s.OwnTurnStyle = s.Skin, s.TurnStyle
+		}
+		s.Skin, s.TurnStyle = skin, turn
+	})
+}
+
+// OwnLook brings back the skin and the turn style from before the complete look.
+func (w ScreenWriter) OwnLook() error {
+	return w.st.Update(func(c *Config) {
+		s := &c.Screen
+		s.Skin, s.TurnStyle, s.OwnSkin, s.OwnTurnStyle = s.OwnSkin, s.OwnTurnStyle, "", ""
+	})
 }
 
 func (w ScreenWriter) TurnHeard(v bool) error {
