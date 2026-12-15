@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -94,6 +95,8 @@ var (
 	// ErrCannotInstall is an update whose offer already has a device problem (such as memory or board
 	// capabilities) keeping it from installing here.
 	ErrCannotInstall = errors.New("addons: cannot install")
+	// ErrSourceGone is an add-on of a source that was removed or switched off.
+	ErrSourceGone = errors.New("addons: its add-on source is not there any more, or is switched off")
 	// ErrRolledBack is an update that stopped during its trial, so the version it replaced was put back.
 	ErrRolledBack = errors.New("addons: update rolled back")
 )
@@ -110,6 +113,9 @@ type record struct {
 	Agreed      catalog.Asks `json:"agreed"`
 	AgreedAt    time.Time    `json:"agreed_at"`
 	InstalledAt time.Time    `json:"installed_at"`
+	// Source is the id of the source it was installed from, which its updates come from too ("" is the
+	// original's, sources.go).
+	Source string `json:"source,omitempty"`
 	// DiskMB is the storage its listing says it uses, which its state folder is held to (storageMB).
 	DiskMB int `json:"disk_mb,omitempty"`
 	// RolledBack is the version an update to it went back from, until the next update.
@@ -254,7 +260,7 @@ type Manager struct {
 	root     string
 	clock    clock
 	fw       *firewall
-	cat      *catalogStore
+	cat      *catalogStore // the original's; the added sources have their own (sources.go)
 	device   func() catalog.Device
 	download func(ctx context.Context, b update.Binary, to string, progress func(float32)) error
 
@@ -268,12 +274,17 @@ type Manager struct {
 
 	op sync.Mutex // held for the whole of an install, update or removal
 
-	mu      sync.Mutex
-	ctx     context.Context // the supervisor's, while Run runs
-	addons  map[string]*addon
-	busy    *job
-	lastJob string // how the last install, update or removal ended, when it did not go through
-	loaded  atomic.Bool
+	srcOp sync.Mutex // held while the list of sources is changed
+
+	mu     sync.Mutex
+	ctx    context.Context // the supervisor's, while Run runs
+	addons map[string]*addon
+	added  []*source // the sources the owner added; replaced whole, never changed in place
+	// originalOff is the original's source switched off.
+	originalOff bool
+	busy        *job
+	lastJob     string // how the last install, update or removal ended, when it did not go through
+	loaded      atomic.Bool
 }
 
 func newManager(root string, c clock, run func(string, ...string) error) *Manager {
@@ -304,7 +315,7 @@ func (m *Manager) load() {
 	if err := os.MkdirAll(m.root, 0o755); err == nil {
 		_ = os.Chmod(m.root, 0o755)
 	}
-	m.cat.load()
+	m.loadSources()
 	entries, err := os.ReadDir(m.root)
 	if err != nil {
 		return
@@ -498,9 +509,11 @@ func (m *Manager) Run(ctx context.Context) error {
 
 	ticks := 0
 	for {
-		if m.cat.due() {
-			if changed, _ := m.cat.refresh(ctx); changed {
-				m.changed(false)
+		for _, s := range m.onSources() {
+			if s.cat.due() {
+				if changed, _ := s.cat.refresh(ctx); changed {
+					m.changed(false)
+				}
 			}
 		}
 		select {
@@ -569,13 +582,23 @@ func (m *Manager) checkStorage() {
 	}
 }
 
-// Refresh fetches the catalog now, for the card's Check now and Home Assistant's check.
+// Refresh fetches every source's catalog now, for the card's Check now and Home Assistant's check. One
+// that fails does not keep the others from being fetched.
 func (m *Manager) Refresh(ctx context.Context) error {
-	changed, err := m.cat.refresh(ctx)
-	if changed {
+	var any bool
+	var errs []error
+	for _, s := range m.onSources() {
+		changed, err := s.cat.refresh(ctx)
+		any = any || changed
+		if err != nil && !s.BuiltIn {
+			err = fmt.Errorf("%s: %w", s.Name, err)
+		}
+		errs = append(errs, err)
+	}
+	if any {
 		m.changed(false)
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 func (m *Manager) stopAll() {
@@ -1027,13 +1050,17 @@ func (m *Manager) phase(what string) {
 	m.changed(false)
 }
 
-// offered is the catalog's entry for an add-on and the version of it this device would install.
-func (m *Manager) offered(id, version string) (catalog.Addon, catalog.Version, error) {
-	cat, ok := m.cat.get()
+// offered is a source's entry for an add-on and the version of it this device would install.
+func (m *Manager) offered(source, id, version string) (catalog.Addon, catalog.Version, error) {
+	src := m.source(source)
+	if src == nil {
+		return catalog.Addon{}, catalog.Version{}, ErrSourceGone
+	}
+	cat, ok := src.cat.get()
 	if !ok {
 		return catalog.Addon{}, catalog.Version{}, errors.New("addons: the catalog has not been fetched yet; try again in a minute")
 	}
-	if m.cat.expired() {
+	if src.cat.expired() {
 		return catalog.Addon{}, catalog.Version{}, ErrExpired
 	}
 	a, ok := cat.Find(id)
@@ -1253,11 +1280,16 @@ func (m *Manager) allocUID(id string) (uint32, error) {
 	return next, nil
 }
 
-// Install installs an add-on from the catalog and starts it. agreed is the box on the setup page's
+// Install is InstallFrom for the original's source.
+func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed bool) error {
+	return m.InstallFrom(ctx, OriginalSource, id, version, shown, agreed)
+}
+
+// InstallFrom installs an add-on from a source's catalog and starts it. agreed is the box on the setup page's
 // warning, ticked, and shown is what the card showed above it (catalog.Shown): nothing is installed
 // without the box, nothing whose listing has changed since the page, and nothing but the setup page
 // asks for an install.
-func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed bool) (err error) {
+func (m *Manager) InstallFrom(ctx context.Context, source, id, version, shown string, agreed bool) (err error) {
 	defer func() { m.refused(err) }()
 	if !agreed {
 		return ErrNotAgreed
@@ -1278,7 +1310,7 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 		return fmt.Errorf("addons: %s is installed already", id)
 	}
 
-	entry, v, err := m.offered(id, version)
+	entry, v, err := m.offered(source, id, version)
 	if err != nil {
 		return err
 	}
@@ -1307,11 +1339,14 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	stage := filepath.Join(m.root, ".incoming-"+id)
 	_ = os.RemoveAll(stage)
 	defer os.RemoveAll(stage)
-	man, err := m.fetchVersion(ctx, id, v, stage)
+	man, err := m.fetchVersion(fetchFor(ctx, source), id, v, stage)
 	if err != nil {
 		return err
 	}
 	if err := m.nameClash(id, man); err != nil {
+		return err
+	}
+	if err := m.dropForeign(id, source); err != nil {
 		return err
 	}
 	uid, err := m.allocUID(id)
@@ -1322,6 +1357,9 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	rec := record{ID: id, Version: v.Version, Name: entry.Name, Author: entry.Author, Arch: m.device().Arch, UID: uid,
 		Enabled: true, Agreed: v.Asks(m.device().Arch), AgreedAt: now, InstalledAt: now, DiskMB: v.DiskMB,
 		Requires: slices.Clone(v.Requires)}
+	if source != OriginalSource {
+		rec.Source = source
+	}
 
 	// Into place: the add-on's folder may already be there, holding the state a removal kept.
 	m.phase("installing")
@@ -1339,11 +1377,15 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	if err := writeWhole(filepath.Join(dir, "uid"), []byte(strconv.Itoa(int(uid))+"\n"), 0o644); err != nil {
 		return err
 	}
+	// Beside the user id, and kept with it and the state by a removal (dropForeign).
+	if err := writeWhole(filepath.Join(dir, "source"), []byte(source+"\n"), 0o644); err != nil {
+		return err
+	}
 	m.modes(rec, man)
 	if err := m.writeRecord(dir, rec); err != nil {
 		return err
 	}
-	slog.Info("addons: installed", "id", id, "version", v.Version, "author", entry.Author, "root", RunsAsRoot(man.Root))
+	slog.Info("addons: installed", "id", id, "source", source, "version", v.Version, "author", entry.Author, "root", RunsAsRoot(man.Root))
 
 	a := &addon{rec: rec, man: man, state: StateStopped}
 	m.mu.Lock()
@@ -1373,12 +1415,16 @@ type Offer struct {
 
 // offer is the update for an installed add-on, if the catalog has one and is not out of date.
 func (m *Manager) offer(rec record) (catalog.Addon, catalog.Version, *Offer) {
-	cat, ok := m.cat.get()
+	src := m.source(rec.Source)
+	if src == nil {
+		return catalog.Addon{}, catalog.Version{}, nil
+	}
+	cat, ok := src.cat.get()
 	if !ok {
 		return catalog.Addon{}, catalog.Version{}, nil
 	}
 	entry, ok := cat.Find(rec.ID)
-	if !ok || m.cat.expired() {
+	if !ok || src.cat.expired() {
 		return entry, catalog.Version{}, nil
 	}
 	v, ok := entry.Newest(m.device())
@@ -1436,7 +1482,11 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	defer cancel()
 	stopTrial := context.AfterFunc(supervising, cancel)
 	defer stopTrial()
-	if m.cat.expired() {
+	src := m.source(rec.Source)
+	if src == nil {
+		return ErrSourceGone
+	}
+	if src.cat.expired() {
 		return ErrExpired
 	}
 	_, v, o := m.offer(rec)
@@ -1461,7 +1511,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 		return err
 	}
 	defer func() { end(err) }()
-	if _, _, err := m.offered(id, v.Version); err != nil {
+	if _, _, err := m.offered(rec.Source, id, v.Version); err != nil {
 		return err
 	}
 	if err := m.clash(id, v.Ports); err != nil {
@@ -1493,7 +1543,7 @@ func (m *Manager) Update(ctx context.Context, id, shown string, agreed, fromHA b
 	_ = os.RemoveAll(stage)
 	_ = os.RemoveAll(old)
 	defer os.RemoveAll(stage)
-	man, err := m.fetchVersion(ctx, id, v, stage)
+	man, err := m.fetchVersion(fetchFor(ctx, rec.Source), id, v, stage)
 	if err != nil {
 		return err
 	}
@@ -1714,7 +1764,7 @@ func (m *Manager) Remove(id string, keepState bool) (err error) {
 		// Its settings are its own, kept with its state for installing it again (feature/addonapi).
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if e.Name() != "state" && e.Name() != "uid" && e.Name() != "settings.json" {
+			if e.Name() != "state" && e.Name() != "uid" && e.Name() != "source" && e.Name() != "settings.json" {
 				if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 					return err
 				}
@@ -1747,6 +1797,10 @@ type Status struct {
 	Update                    *Offer
 	RolledBack                string
 	Log                       string // its log file
+
+	// Source is where it was installed from and its updates come from; with no name, a source that is
+	// not there any more, or is off, so there are none.
+	Source Source
 
 	// WritesPerDay is how much it writes to storage, in bytes a day, when WritesKnown: there is a rate
 	// once it has run for an hour since the daemon started (writes.go). WritesMuch is a rate past
@@ -1784,6 +1838,10 @@ func (m *Manager) Installed() []Status {
 		m.mu.Unlock()
 		entry, _, o := m.offer(rec)
 		s.Update, s.Repo = o, entry.Repo
+		s.Source.ID = cmp.Or(rec.Source, OriginalSource)
+		if src := m.source(rec.Source); src != nil {
+			s.Source = src.Source
+		}
 		if entry.ID != "" {
 			if entry.Withdrawn != "" {
 				s.Withdrawn = entry.Withdrawn
@@ -1816,6 +1874,14 @@ type Listing struct {
 	Installed bool
 	Shown     string
 
+	// Source is whose catalog lists it. Elsewhere is the name of another source that lists an add-on of
+	// the same id, "" when none does: only one of the two can be installed at a time.
+	Source    Source
+	Elsewhere string
+	// DropsKept is an add-on whose install deletes what one of the same id from another source kept when
+	// it was removed (dropForeign).
+	DropsKept bool
+
 	// NeedsNewer is an add-on with no version this build can read (catalog.Addon.NeedsNewer): Version
 	// is only the newest one's number, and the card says it needs a newer TECHO5.
 	NeedsNewer bool
@@ -1832,13 +1898,31 @@ func newestOf(versions []string) string {
 	return best
 }
 
-// Available is the catalog's add-ons, listed ones only, by name.
+// Available is every source's add-ons, listed ones only, by name.
 func (m *Manager) Available() []Listing {
-	cat, ok := m.cat.get()
+	var out []Listing
+	first := map[string]int{}
+	for _, s := range m.onSources() {
+		for _, l := range m.availableFrom(s) {
+			if i, ok := first[l.Addon.ID]; ok {
+				l.Elsewhere, out[i].Elsewhere = out[i].Source.Name, l.Source.Name
+			} else {
+				first[l.Addon.ID] = len(out)
+			}
+			out = append(out, l)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Addon.Name < out[j].Addon.Name })
+	return out
+}
+
+// availableFrom is one source's add-ons.
+func (m *Manager) availableFrom(src *source) []Listing {
+	cat, ok := src.cat.get()
 	if !ok {
 		return nil
 	}
-	expired := m.cat.expired()
+	expired := src.cat.expired()
 	m.mu.Lock()
 	installed := map[string]bool{}
 	for id := range m.addons {
@@ -1851,7 +1935,10 @@ func (m *Manager) Available() []Listing {
 		if a.Withdrawn != "" {
 			continue
 		}
-		l := Listing{Addon: a, Installed: installed[a.ID]}
+		l := Listing{Addon: a, Installed: installed[a.ID], Source: src.Source}
+		if from, kept := m.keptFrom(a.ID); kept && !l.Installed {
+			l.DropsKept = from != src.ID
+		}
 		if v, ok := a.Newest(d); ok {
 			l.Version, l.Runs = v, true
 			if ok, why := fits(v.MemoryMB + v.TmpMB); !ok {
@@ -1880,7 +1967,6 @@ func (m *Manager) Available() []Listing {
 		l.Shown = catalog.Shown(a, l.Version)
 		out = append(out, l)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Addon.Name < out[j].Addon.Name })
 	return out
 }
 

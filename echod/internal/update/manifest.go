@@ -128,7 +128,7 @@ func get(ctx context.Context, url string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Do(req)
+	resp, err := clientFor(ctx).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("update: fetching %s: %w", url, err)
 	}

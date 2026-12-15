@@ -281,7 +281,7 @@ func receive(ctx context.Context, b Binary, f *os.File, sum hash.Hash, have int6
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
-	resp, err := client.Do(req)
+	resp, err := clientFor(ctx).Do(req)
 	if err != nil {
 		return have, have, stalled(ctx, fmt.Errorf("update: fetching %s: %w", b.URL, err))
 	}

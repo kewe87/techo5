@@ -66,6 +66,8 @@ type publicTransport struct {
 	t *http.Transport
 	// loaded is whether t is on the image's roots.
 	loaded bool
+	// guarded is a transport that reaches only the internet (PublicOnly).
+	guarded bool
 }
 
 func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -90,6 +92,9 @@ func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				Proxy:               http.ProxyFromEnvironment,
 				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 				TLSHandshakeTimeout: 15 * time.Second,
+			}
+			if p.guarded {
+				p.t.Proxy, p.t.DialContext = nil, guardedDialer().DialContext
 			}
 			p.loaded = err == nil
 		}
@@ -244,6 +249,38 @@ func FetchSignedCatalog(ctx context.Context, url string, max int64) (body, sig [
 // FetchSignedCatalogV2 is FetchSignedCatalog for the format 2 catalog, checked over CatalogDomainV2.
 func FetchSignedCatalogV2(ctx context.Context, url string, max int64) (body, sig []byte, err error) {
 	return fetchSignedCatalog(ctx, url, max, VerifyCatalogV2)
+}
+
+// VerifyCatalogBy is VerifyCatalogV2 with the key of an add-on source the owner trusts, and with that
+// key alone: neither of this build's own keys speaks for another source, and its key for nothing else.
+func VerifyCatalogBy(key string, body, sig []byte) error {
+	if err := verify(append([]byte(CatalogDomainV2), body...), sig, key); err != nil {
+		if errors.Is(err, errNotSigned) {
+			return ErrOtherKey
+		}
+		return err
+	}
+	return nil
+}
+
+// ErrOtherKey is a source's catalog signed with another key than the one the owner trusted.
+var ErrOtherKey = errors.New("update: the catalog is not signed by the key trusted for this source")
+
+// FetchCatalogBy is FetchSignedCatalogV2 for an add-on source's catalog, held to the internet
+// (PublicOnly) and checked with the source's key.
+func FetchCatalogBy(ctx context.Context, url, key string, max int64) (body, sig []byte, err error) {
+	return fetchSignedCatalog(PublicOnly(ctx), url, max, func(body, sig []byte) error { return VerifyCatalogBy(key, body, sig) })
+}
+
+// FetchPublic is a small file from the internet (PublicOnly), with no signature: an add-on source's
+// description, which the owner is asked about before anything in it is believed.
+func FetchPublic(ctx context.Context, url string, max int64) ([]byte, error) {
+	if !clockSet() {
+		return nil, ErrClock
+	}
+	ctx, cancel := context.WithTimeout(PublicOnly(ctx), manifestTimeout)
+	defer cancel()
+	return get(ctx, url, max)
 }
 
 func fetchSignedCatalog(ctx context.Context, url string, max int64, check func(body, sig []byte) error) (body, sig []byte, err error) {

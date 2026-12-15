@@ -49,6 +49,9 @@ var (
 		}
 		return update.VerifyCatalogV2(body, sig)
 	}
+	// The same for a source the owner added, with its key (sources.go).
+	fetchSignedBy  = update.FetchCatalogBy
+	verifySignedBy = update.VerifyCatalogBy
 )
 
 // Fetching again: catalogEvery after one that worked; after one that did not, a minute, then twice as
@@ -74,8 +77,13 @@ var (
 type catalogStore struct {
 	dir   string
 	clock clock
+	// url and key are an added source's: where its format 2 catalog is, the only one it has, and what it
+	// is signed with. Both are empty for the original's.
+	url, key string
 
 	mu      sync.Mutex
+	ended   bool // the source was removed, or its key replaced: nothing more is kept
+	other   bool // the last fetch was signed by another key than the source's
 	cat     catalog.Catalog
 	body    []byte
 	format  int // the format of the catalog believed
@@ -91,6 +99,28 @@ type catalogStore struct {
 
 // formats are the catalog formats this build fetches and keeps, the one it prefers first.
 var formats = []int{catalog.Format, catalog.FormatV1}
+
+// formats are formats for this catalog: an added source has only format 2.
+func (s *catalogStore) formats() []int {
+	if s.key != "" {
+		return []int{catalog.Format}
+	}
+	return formats
+}
+
+// end stops the store keeping anything, for a source that goes.
+func (s *catalogStore) end() {
+	s.mu.Lock()
+	s.ended = true
+	s.mu.Unlock()
+}
+
+// otherKey is whether the last fetch found a catalog signed by another key than the source's.
+func (s *catalogStore) otherKey() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.other
+}
 
 // paths are where the catalog of a format is kept, and the highest serial believed.
 func (s *catalogStore) paths(format int) (body, sig, serial string) {
@@ -108,6 +138,7 @@ func (s *catalogStore) v2Path() string { return filepath.Join(s.dir, "catalog-fo
 // load reads the highest serial seen and the kept catalog, if there is one, it still verifies, and it
 // is not older than that serial. Once a format 2 catalog has been believed, a kept format 1 copy is not.
 func (s *catalogStore) load() {
+	formats := s.formats()
 	_, _, np := s.paths(catalog.Format)
 	if b, err := os.ReadFile(np); err == nil {
 		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil {
@@ -162,7 +193,7 @@ func (s *catalogStore) v2Believed() bool {
 // the device was shown, and keeping it would delete the format 2 copy.
 func (s *catalogStore) markV2() {
 	s.mu.Lock()
-	if s.v2 {
+	if s.v2 || s.ended {
 		s.mu.Unlock()
 		return
 	}
@@ -184,7 +215,7 @@ func (s *catalogStore) highestSeen() int64 {
 // raise keeps n as the highest serial seen, when it is.
 func (s *catalogStore) raise(n int64) {
 	s.mu.Lock()
-	if n <= s.highest {
+	if n <= s.highest || s.ended {
 		s.mu.Unlock()
 		return
 	}
@@ -201,7 +232,13 @@ func (s *catalogStore) raise(n int64) {
 // check is a catalog's signature, under its format's domain, and its contents, which have to be of the
 // format it was published as.
 func (s *catalogStore) check(format int, body, sig []byte) (catalog.Catalog, error) {
-	if err := verifySigned(format, body, sig); err != nil {
+	var err error
+	if s.key != "" {
+		err = verifySignedBy(s.key, body, sig)
+	} else {
+		err = verifySigned(format, body, sig)
+	}
+	if err != nil {
 		return catalog.Catalog{}, err
 	}
 	c, err := catalog.Parse(body)
@@ -232,9 +269,15 @@ func (s *catalogStore) due() bool {
 // one is a failure, not a reason to take the other; and once a format 2 catalog has been believed, its
 // absence is a failure too (markV2).
 func (s *catalogStore) refresh(ctx context.Context) (changed bool, err error) {
-	format := catalog.Format
-	body, sig, err := fetchSigned(ctx, format, catalogV2URL, maxCatalog)
-	if errors.Is(err, update.ErrNotFound) {
+	format, from := catalog.Format, catalogURL
+	var body, sig []byte
+	if s.key != "" {
+		from = s.url
+		body, sig, err = fetchSignedBy(ctx, s.url, s.key, maxCatalog)
+	} else {
+		body, sig, err = fetchSigned(ctx, format, catalogV2URL, maxCatalog)
+	}
+	if s.key == "" && errors.Is(err, update.ErrNotFound) {
 		if s.v2Believed() {
 			// Not wrapped: this is not "nothing published yet", which is logged quietly.
 			err = fmt.Errorf("addons: the format 2 catalog is not there, though this device has believed one; not taking the format 1 catalog in its place: %v", err)
@@ -263,15 +306,15 @@ func (s *catalogStore) refresh(ctx context.Context) (changed bool, err error) {
 		s.next = now.Add(s.wait)
 		why := err.Error()
 		changed = why != s.problem
-		s.problem = why
+		s.problem, s.other = why, errors.Is(err, update.ErrOtherKey)
 		logIt := why != s.logged
 		s.logged = why
 		s.mu.Unlock()
 		if logIt {
 			if errors.Is(err, update.ErrNotFound) {
-				slog.Info("addons: no add-on catalog is published yet; trying again later", "url", catalogURL)
+				slog.Info("addons: no add-on catalog is published yet; trying again later", "url", from)
 			} else {
-				slog.Warn("addons: fetching the catalog; trying again later", "err", err)
+				slog.Warn("addons: fetching the catalog; trying again later", "url", from, "err", err)
 			}
 		}
 		return changed, err
@@ -279,9 +322,10 @@ func (s *catalogStore) refresh(ctx context.Context) (changed bool, err error) {
 	s.mu.Lock()
 	changed = !bytes.Equal(body, s.body) || format != s.format || s.problem != ""
 	s.cat, s.body, s.format, s.have, s.fetched, s.problem, s.logged = c, body, format, true, now, "", ""
-	s.wait, s.next = 0, now.Add(catalogEvery)
+	s.wait, s.next, s.other = 0, now.Add(catalogEvery), false
+	ended := s.ended
 	s.mu.Unlock()
-	if changed {
+	if changed && !ended {
 		s.keep(format, body, sig)
 	}
 	s.raise(c.Serial)
@@ -310,7 +354,7 @@ func (s *catalogStore) keep(format int, body, sig []byte) {
 	}
 	// The other format's copy goes once this one is in place, so a power cut between leaves one of the
 	// two, never neither; load prefers format 2 should both be there.
-	for _, other := range formats {
+	for _, other := range s.formats() {
 		if other == format {
 			continue
 		}
