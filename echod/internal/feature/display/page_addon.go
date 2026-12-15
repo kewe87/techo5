@@ -91,9 +91,7 @@ func (r *renderer) addonFrame(s scene, closeAt image.Rectangle, pill int) {
 	pg := newPageBuilder(r, pageNarrow, false, false)
 	pg.Head(v.name)
 	pg.Frame()
-	col := pg.F.Column
-	rad := min(r.s(30), col.Dx()/2)
-	r.addonMark(v.name, v.icon, col.Min.X+rad, col.Min.Y+rad, rad, themePalette(), sceneFace(r.faceKey(), r.s(26), true))
+	r.addonBadge(v, pg.F, pg.In)
 	// The time is left of the way out, and of the device's own pill while that is up.
 	end := closeAt.Min.X
 	if pill > 0 {
@@ -103,6 +101,28 @@ func (r *renderer) addonFrame(s scene, closeAt image.Rectangle, pill int) {
 	r.text(r.small, t, end-r.s(18)-r.width(r.small, t), h.Min.Y+(h.Dy()+capHeight(r.small))/2, pg.In.Hot)
 	r.addonClose(closeAt, themePalette())
 	pg.Done()
+}
+
+// addonBadge is the add-on's mark in the column, drawn as the small ring's counterpart: over the ring's
+// middle, as wide as the ring and as far from the board's top as that is from its bottom, in the ring's thin
+// lines, with the add-on's icon or initials inside.
+func (r *renderer) addonBadge(v *addonPageView, f pageAreas, in pageInk) {
+	rad := f.Ring.Dx() / 2
+	cx, cy := (f.Ring.Min.X+f.Ring.Max.X)/2, f.Column.Min.Y+rad
+	x, y, R := float64(cx), float64(cy), float64(rad)
+	r.arcBand(x, y, R-r.sf(1), r.sf(1), 0, 360, in.Line)
+	const gap = 7.0 // to each side of the space between two arcs, in degrees
+	for i := range 4 {
+		from := 45 + 90*float64(i)
+		r.arcBand(x, y, R*0.84, r.sf(3), from+gap, from+90-gap, in.Accent)
+	}
+	if addonHasIcon(v.icon) {
+		half := rad * 45 / 100
+		r.mdiIconIn(v.icon, image.Rect(cx-half, cy-half, cx+half, cy+half), r.unscaled(2*half), in.Hot)
+		return
+	}
+	face, text := sceneFace(r.faceKey(), rad*7/10, true), addonInitials(v.name)
+	r.text(face, text, cx-r.width(face, text)/2, cy+capHeight(face)/2, in.Hot)
 }
 
 // addonPageFramed draws the add-on's page in the pages' frame.

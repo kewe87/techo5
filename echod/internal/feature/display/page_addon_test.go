@@ -148,6 +148,16 @@ func TestAddonPageInThePagesFrame(t *testing.T) {
 		t.Error("the way out did not close the page")
 	}
 
+	// The ring beside it listens to a tap, and the page stays.
+	started, was := 0, ringStartListening
+	ringStartListening = func() { started++ }
+	t.Cleanup(func() { ringStartListening = was })
+	d.addon.page = "meals"
+	d.gesture(touch.Gesture{Kind: touch.Tap, X: (field.Min.X + field.Max.X) / 2, Y: (field.Min.Y + field.Max.Y) / 2})
+	if started != 1 || d.addon.page != "meals" {
+		t.Errorf("a tap on the ring: %d listenings, page %q", started, d.addon.page)
+	}
+
 	// Opened by hand it has its name bar, as ever.
 	v.framed = false
 	plain, _ := addonFrame(t, "", "", 1280, 800, scene{now: now, phase: "idle", addonPage: v})

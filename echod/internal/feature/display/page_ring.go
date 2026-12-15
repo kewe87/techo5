@@ -202,9 +202,9 @@ func (r *renderer) restHome() {
 	}
 }
 
-// restPage puts the ring at rest on a page that stands (the forecast, the rain map, the calendar, an add-on's in their frame), in the
-// layout "command", where nothing of the dock's is over it and no page of the kinds the turn's light stays
-// off is up.
+// restPage puts the ring at rest on a page that stands (the forecast, the rain map, the calendar, an
+// add-on's in their frame), in the layout "command", where nothing of the dock's is over it and no page of
+// the kinds the turn's light stays off is up.
 func (r *renderer) restPage(s scene) {
 	if !commandOn() || s.dock.layer || restBlocked(s) {
 		return

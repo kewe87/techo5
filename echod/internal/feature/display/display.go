@@ -1829,8 +1829,12 @@ func (d *Display) gesture(g touch.Gesture) {
 		d.wake()
 		return
 	}
-	// An add-on's page, the same way (addon_screen.go).
+	// An add-on's page, the same way (addon_screen.go), but for the small ring where it rests beside one.
 	if d.addonPageShowing() && !d.dockNoTouch() {
+		if g.Kind == touch.Tap && d.ringTapped(image.Pt(g.X, g.Y)) {
+			d.ringListens()
+			return
+		}
 		d.addonGesture(g)
 		d.wake()
 		return
@@ -1942,9 +1946,7 @@ func (d *Display) gesture(g touch.Gesture) {
 	// tap: on the forecast and the rain map a tap anywhere else puts the page away, on the calendar it
 	// does nothing (page_tap.go).
 	if g.Kind == touch.Tap && d.ringTapped(image.Pt(g.X, g.Y)) {
-		slog.Info("screen: listening by a tap on the ring")
-		d.wake()
-		ringStartListening()
+		d.ringListens()
 		return
 	}
 
