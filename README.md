@@ -26,6 +26,7 @@
 | | TECHO5 | Jarvis Edition |
 |---|---|---|
 | **Talking to it** | Several turn screens, Classic at first | The Jarvis ring, drawn by the GPU, from the start |
+| **Clock styles** | All of them | The same ones; a new device starts with Words |
 | **After a talk** | The turn screen goes | The ring shrinks into the corner and stays, on the home screen and on every page |
 | **Weather, rain map, calendar** | Every skin the same layout | A layout of their own in the skin Jarvis, with small animations |
 | **Wake word of a new device** | Alexa | Hey Jarvis |

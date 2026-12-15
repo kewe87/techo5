@@ -27,7 +27,9 @@ original and running its add-ons keep working.
 
 ![A talk: the home screen, the ring listens, thinks and answers, the weather page comes up and the ring shrinks into the corner and stays](images/pages/talk.gif)
 
-The same made-up data in TECHO5's own look (no skin, its defaults) and in this edition's:
+The same made-up data in TECHO5's own look (no skin) and in this edition's. The clocks are not a difference: every
+clock style of TECHO5 is here too, and both home screens below show the same one, Words. New on the home screen is the
+small ring, which stays in the corner.
 
 | TECHO5 | Jarvis Edition |
 |---|---|

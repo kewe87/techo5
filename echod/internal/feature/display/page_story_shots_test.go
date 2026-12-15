@@ -117,7 +117,8 @@ func storySetup(t *testing.T) {
 	_ = config.Set().Calendar().MondayFirst(true)
 }
 
-// The stills, in this edition's layout and in TECHO5's own look (no skin) from the same data.
+// The stills, in this edition's layout and in TECHO5's own look (no skin) from the same data, the clock in the
+// same style: the styles are the same in both.
 func TestStoryStills(t *testing.T) {
 	dir := os.Getenv("STORY_SHOTS")
 	if dir == "" {
@@ -125,13 +126,11 @@ func TestStoryStills(t *testing.T) {
 	}
 	useCommand(t)
 	storySetup(t)
-	for _, look := range []struct{ name, skin, clock string }{{"jarvis", skinJarvis, styleWords}, {"techo5", skinNone, ""}} {
+	for _, look := range []struct{ name, skin string }{{"jarvis", skinJarvis}, {"techo5", skinNone}} {
 		skinPreview = look.skin
 		applyTheme(current())
-		home := scene{now: storyTime, phase: "idle", weather: storyWeather(), forecast: storyForecast()}
-		if look.clock != "" {
-			home.style = styleFacts{kind: look.clock, chosen: true}
-		}
+		home := scene{now: storyTime, phase: "idle", weather: storyWeather(), forecast: storyForecast(),
+			style: styleFacts{kind: styleWords, chosen: true}}
 		for name, s := range map[string]scene{"home": home, "weather": storyForecastPage(), "radar": storyRadar(), "calendar": storyCalendar()} {
 			img, _ := pageDraw(s)
 			wxPNG(t, dir+"/"+look.name+"-"+name+".png", img)
