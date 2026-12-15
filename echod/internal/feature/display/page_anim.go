@@ -130,14 +130,14 @@ func animSelect(in animIn) []animSel {
 
 // animBlocked is whether something is up that no animation goes over: what no ring goes over (restBlocked), the
 // cards, the volume, the popup, a turn of the voice, an update, the cast and the video, and a frame that is the
-// compositor's (the ring grows or shrinks: dock states other than standing).
+// compositor's (the ring grows or shrinks: dock states other than standing; the small ring turns).
 func animBlocked(s scene, on, night bool) bool {
 	switch s.dock.out.State {
 	case "", dockNone, dockStanding:
 	default:
 		return true
 	}
-	return !on || night || restBlocked(s) || s.phase != "idle" || s.showVolume || s.showNotification || s.showReminder ||
+	return !on || night || s.spin.on || restBlocked(s) || s.phase != "idle" || s.showVolume || s.showNotification || s.showReminder ||
 		s.showAnnouncement || s.popup != nil || s.updateActive || s.showCast || s.showDash
 }
 

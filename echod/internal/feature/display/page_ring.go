@@ -122,6 +122,7 @@ type restPlan struct {
 	pre, post [2]*image.RGBA
 	night     bool
 	now       time.Time
+	spin      spinView
 }
 
 // grab copies the part of the screen in b.
@@ -150,7 +151,7 @@ func (r *renderer) same(b image.Rectangle, was *image.RGBA) bool {
 
 // restPlanBegin starts the plan for the home screen: the two fields as they are before the grid.
 func (r *renderer) restPlanBegin(s scene) *restPlan {
-	p := &restPlan{now: s.now, night: nightNow(s.now)}
+	p := &restPlan{now: s.now, night: nightNow(s.now), spin: s.spin}
 	p.fields = [2]image.Rectangle{ringFieldFor(r.w, r.h), ringFieldAltFor(r.w, r.h)}
 	for i, f := range p.fields {
 		p.pre[i] = r.grab(f)
@@ -191,7 +192,11 @@ func (r *renderer) restHome() {
 				}
 			}
 		}
-		r.restRing(f, p.now, p.night)
+		if p.spin.on {
+			r.spinRing(f, p.now, p.spin)
+		} else {
+			r.restRing(f, p.now, p.night)
+		}
 		r.restNext = f
 		return
 	}
@@ -205,6 +210,11 @@ func (r *renderer) restPage(s scene) {
 		return
 	}
 	f := ringFieldFor(r.w, r.h)
+	if s.spin.on {
+		r.spinRing(f, s.now, s.spin) // the GPU's, over the page as it is
+		r.restNext = f
+		return
+	}
 	// What the ring covers is kept as the page had it: a talk that begins over this page takes the ring over
 	// as the compositor's, and has the canvas as it was before the ring was laid on it (restUnderPut).
 	half := int(restScale(f)*jarvisReach) + 1
@@ -270,6 +280,7 @@ func jarvisRestMix(p [][4]float32, w float64, now time.Time) {
 	p[3][2] *= keep
 	p[3][3] *= keep
 	p[4][0] *= keep
+	p[4][3] = float32(w) // the finest parts, which a small ring of the program leaves out
 	for i := range p[5] {
 		p[5][i] *= keep
 	}

@@ -423,6 +423,7 @@ type Display struct {
 	weatherArmed bool
 	weatherUntil time.Time
 	sun          sunCache
+	spin         ringSpin  // when the small ring turns (ring_spin.go); the frame's alone
 	dock         dockState // the Jarvis ring's dock to the page an answer brought (dock_scene.go)
 
 	// askedNight is a page Home Assistant asked for at night (askedAtNight), the forecast, the rain map
@@ -3967,6 +3968,20 @@ func (d *Display) frame() (next time.Duration) {
 	if d.portraitAim(&s) {
 		return 0
 	}
+	if s.spin = d.spin.step(now, d.ringSpinMay(&s, on, night, now), d.poked); s.spin.on {
+		// The small ring turns: the page is in the canvas, or is drawn for it once a second.
+		d.clockDrawn = ""
+		if s.spin.keep {
+			d.r.spinRing(d.r.restSeenAt(), now, s.spin)
+			d.dev.SetOverlay(fxOverlayTake())
+			if err := d.dev.Present(); err != nil {
+				slog.Warn("presenting the frame failed", "err", err)
+			}
+			d.answerShots()
+			return jarvisPace(time.Since(began))
+		}
+		defer func() { next = min(next, jarvisPace(time.Since(began))) }()
+	}
 	key := deckFrameKey(s, ring.any(), call.Phase != phone.Idle)
 	if key == "" {
 		key = customFrameKey(s, ring.any(), call.Phase != phone.Idle)
@@ -3989,7 +4004,7 @@ func (d *Display) frame() (next time.Duration) {
 	// 9 ms over, too much for each of the sky's eight frames a second. Within the second, what wakes
 	// the loop draws whole anyway, and nothing else the key holds changes faster than the second.
 	ckey := ""
-	if d.clockUp && !d.poked {
+	if d.clockUp && !d.poked && !s.spin.on {
 		if now.Unix() != d.clockKeyAt {
 			d.clockKey, d.clockKeyAt = clockFrameKey(s), now.Unix()
 		}

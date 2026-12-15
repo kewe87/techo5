@@ -51,6 +51,8 @@ type scene struct {
 
 	// dock is the Jarvis ring docked to the page an answer brought, whose phase is idle then (dock_scene.go).
 	dock dockView
+	// spin is the small ring turning around (ring_spin.go).
+	spin spinView
 
 	streaming bool // the camera is being streamed (feature/camstream)
 	listening bool // the room is being listened to in a browser (feature/babymon)

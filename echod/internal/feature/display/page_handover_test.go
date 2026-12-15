@@ -63,6 +63,7 @@ type restNumbers struct {
 	voice          float64 // the sum of everything of the voice, the beat, the think and the ripple
 	spin           float64
 	scrim          float64
+	fine           float64 // how much of the finest parts a small ring has
 	light          float64 // gain * boost * f: the ring's own light, as the program works it out
 }
 
@@ -75,7 +76,7 @@ func numbersOf(o *gpu.Overlay) restNumbers {
 	n := restNumbers{
 		cx: cx, cy: cy, R: R, bright: b,
 		rotO: float64(p[1][0]), rotI: float64(p[1][1]), sweepAt: float64(p[1][3]), sweep: float64(p[2][0]),
-		scrim: float64(p[18][3]), light: gain * boost * f,
+		scrim: float64(p[18][3]), light: gain * boost * f, fine: float64(p[4][3]),
 	}
 	for _, i := range []int{1, 2, 3} {
 		n.voice += math.Abs(float64(p[2][i]))
@@ -107,7 +108,7 @@ func cpuNumbers(field image.Rectangle, at time.Time) restNumbers {
 	return restNumbers{
 		cx: float64(field.Min.X+field.Max.X) / 2, cy: float64(field.Min.Y+field.Max.Y) / 2, R: restScale(field),
 		bright: jarvisRestBright, rotO: st.rotO, rotI: st.rotI, sweepAt: st.sweepAt, sweep: jarvisRestSweep,
-		light: jarvisRestGain,
+		light: jarvisRestGain, fine: 1,
 	}
 }
 
@@ -123,6 +124,8 @@ func (g restNumbers) near(c restNumbers, tol float64) string {
 		return "rotation"
 	case math.Abs(g.sweep-c.sweep) > tol:
 		return "sweep"
+	case math.Abs(g.fine-c.fine) > tol:
+		return "outer scale"
 	case g.voice > tol || g.spin > tol || g.scrim > tol:
 		return "the voice's, spin or scrim's light"
 	}

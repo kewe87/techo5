@@ -93,6 +93,11 @@ way in 416 ms, worked out by the GPU from the numbers the daemon gives it, so th
 the way carries on without a corner in the path. Nothing is drawn into the ring's field and no finger is the
 page's there.
 
+**Now and then it turns.** Every few minutes the small ring turns once around, in three seconds, and is back where
+it was. The GPU draws it over the page, which is drawn anew only once a second meanwhile. It does not at night,
+during a talk, a call or an alarm, or while something else moves on the page (rain, the rain map's loop), and where
+the GPU does not draw the screen the ring stays still. Not yet run on a device, nor in a release.
+
 **Small animations, drawn by the GPU.** Three built-in shaders lay a little movement over one place of a page:
 `sky` over the weather's pictures (today's and the five rows': streaks, flakes, rays, veils and fog for the
 state of the sky), `pulse` at home on the rain map, `glow` at the "next" reading in the calendar's column. The page keeps

@@ -32,7 +32,7 @@ import (
 //	p1  the segments' turn, the coils' turn, the arcs' turn, the sweep's edge (turns, at the request)
 //	p2  sweep, the breath's depth, the voice's energy it is going to, the ripple's flash
 //	p3  voice, the beat, think, ear
-//	p4  mouth, the gain, 1 (the fixed scale)
+//	p4  mouth, the gain, 1 (the fixed scale), how far it is the ring at rest (jarvisRestMix)
 //	p5  how fast each of p1 turns, in turns a second
 //	p6  the breath's phase and rate, the beat's decay a second, the flash's time constant
 //	p7  the line's color, p8 the hot core's
@@ -225,8 +225,9 @@ vec3 fx(vec2 c) {
     float hear = e * ear * vk;
     float say = e * mouth * vk;
     float amp = max(0.08 * hear, min(hear, 1.0) * 2.5 * px);
-    float lodScale = smoothstep(50.0, 70.0, R);
-    float lodArc = smoothstep(40.0, 55.0, R);
+    // A small ring leaves out its finest parts, but not the ring at rest: the CPU's has them.
+    float lodScale = mix(smoothstep(50.0, 70.0, R), 1.0, p[4].w);
+    float lodArc = mix(smoothstep(40.0, 55.0, R), 1.0, p[4].w);
 
     float inner = 0.44 + amp + 0.01 * breath - 0.05 * beat * beat;
     float mainR = 0.84 * (1.0 + 0.018 * breath) + 0.015 * hear + 0.03 * say;

@@ -217,6 +217,39 @@ func TestStoryFrames(t *testing.T) {
 		rig.save(img, fmt.Sprintf("radar/%02d.png", k))
 	}
 
+	// The small ring's turn on the home screen.
+	still := scene{now: from, phase: "idle", weather: storyWeather(), forecast: storyForecast(),
+		style: styleFacts{kind: styleWords, chosen: true}}
+	var rest *image.RGBA
+	for k := range 45 { // half a second of the ring at rest on both sides, 12.5 pictures a second
+		at := time.Duration(k-6) * 80 * time.Millisecond
+		still.spin = spinView{on: at >= 0 && at < ringSpinTime, t: at}
+		fxOverlayBegin(true)
+		r.draw(still)
+		o := fxOverlayTake()
+		if o == nil {
+			o = &gpu.Overlay{Frame: animPass}
+		}
+		if err := rig.disp.FxPresent(rig.canvas, o); err != nil {
+			t.Fatal(err)
+		}
+		rig.save(rig.panel(), fmt.Sprintf("spin/%02d.png", k))
+		// The GPU's first picture of the turn is the CPU's last.
+		if now := rig.panel(); at == 0 {
+			most, sum := 0, 0
+			for i := range now.Pix {
+				d := int(now.Pix[i]) - int(rest.Pix[i])
+				most, sum = max(most, d, -d), sum+max(d, -d)
+			}
+			t.Logf("from the CPU's ring to the GPU's: at most %d of 255, %d in all", most, sum)
+			if most > 24 {
+				t.Error("the ring jumps as the turn begins")
+			}
+		} else if at < 0 {
+			rest = now
+		}
+	}
+
 	// Every sky on its own, in the place for now.
 	for _, c := range []struct {
 		name, cond string
