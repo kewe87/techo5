@@ -5,6 +5,8 @@ package setup
 import (
 	"fmt"
 	"net/http"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
 )
 
 // addonsSection is a line instead of the Add-ons card on a TECHO5 Panel: Android does not let an app
@@ -17,3 +19,18 @@ func addonsSection(w http.ResponseWriter, _ string) {
 }
 
 func validAddonRowID(string) string { return "" }
+
+// Ask, Consent, ConsentFor and AddonBusy are the other builds' (consent.go): here nothing is installed.
+type Ask struct {
+	Text string
+	Bold bool
+}
+
+type Consent struct {
+	Asks         []Ask
+	Warning, Box string
+}
+
+func ConsentFor(addons.Listing) Consent { return Consent{} }
+
+func AddonBusy() string { return "" }

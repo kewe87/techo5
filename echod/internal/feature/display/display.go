@@ -1806,8 +1806,12 @@ func (d *Display) gesture(g touch.Gesture) {
 
 	// And the add-on sources.
 	if d.sourcesUp() {
-		if g.Kind == touch.Tap && d.r != nil {
+		switch {
+		case d.r == nil:
+		case g.Kind == touch.Tap:
 			d.sourcesTap(g.X, g.Y)
+		case g.Kind == touch.SwipeUp || g.Kind == touch.SwipeDown:
+			d.sourcesSwipe(g)
 		}
 		d.wake()
 		return

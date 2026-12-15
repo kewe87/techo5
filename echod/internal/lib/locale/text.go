@@ -3620,6 +3620,7 @@ var uiEnglish = map[string]string{
 	// The add-on sources (feature/addons, sources.go), on the Show's screen and the setup page both.
 	"addonsrc_title":       "Add-on sources",
 	"addonsrc_intro":       "Each source is a list of add-ons, signed by whoever keeps it. You trust its key once, when you add it.",
+	"addonsrc_tap":         "Tap one to see its add-ons and install them.",
 	"addonsrc_built_in":    "came with TECHO5",
 	"addonsrc_count_d":     "Add-ons: %d",
 	"addonsrc_off":         "switched off",
@@ -6807,6 +6808,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Fonts de complements",
 		"addonsrc_intro":       "Cada font és una llista de complements signada per qui la manté. En confies en la clau un sol cop, en afegir-la.",
+		"addonsrc_tap":         "Toca'n una per veure'n els complements i instal·lar-los.",
 		"addonsrc_built_in":    "ve amb TECHO5",
 		"addonsrc_count_d":     "Complements: %d",
 		"addonsrc_off":         "desactivada",
@@ -9992,6 +9994,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Fonts de complements",
 		"addonsrc_intro":       "Cada font és una llista de complements signada per qui la manté. Confies en la clau una sola vegada, en afegir-la.",
+		"addonsrc_tap":         "Toca'n una per a vore'n els complements i instal·lar-los.",
 		"addonsrc_built_in":    "ve amb TECHO5",
 		"addonsrc_count_d":     "Complements: %d",
 		"addonsrc_off":         "desactivada",
@@ -13196,6 +13199,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Fuentes de complementos",
 		"addonsrc_intro":       "Cada fuente es una lista de complementos firmada por quien la mantiene. Confías en su clave una sola vez, al añadirla.",
+		"addonsrc_tap":         "Toca una para ver sus complementos e instalarlos.",
 		"addonsrc_built_in":    "viene con TECHO5",
 		"addonsrc_count_d":     "Complementos: %d",
 		"addonsrc_off":         "desactivada",
@@ -16395,6 +16399,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Sources de modules",
 		"addonsrc_intro":       "Chaque source est une liste de modules signée par la personne qui la tient. Vous approuvez sa clé une seule fois, à l'ajout.",
+		"addonsrc_tap":         "Touchez-en une pour voir ses modules et les installer.",
 		"addonsrc_built_in":    "fournie avec TECHO5",
 		"addonsrc_count_d":     "Modules : %d",
 		"addonsrc_off":         "désactivée",
@@ -19590,6 +19595,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Fontes de complementos",
 		"addonsrc_intro":       "Cada fonte é unha lista de complementos asinada por quen a mantén. Confías na súa chave unha soa vez, ao engadila.",
+		"addonsrc_tap":         "Toca unha para ver os seus complementos e instalalos.",
 		"addonsrc_built_in":    "vén con TECHO5",
 		"addonsrc_count_d":     "Complementos: %d",
 		"addonsrc_off":         "desactivada",
@@ -22789,6 +22795,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Fonti dei componenti aggiuntivi",
 		"addonsrc_intro":       "Ogni fonte è un elenco di componenti aggiuntivi firmato da chi la gestisce. Ti fidi della sua chiave una volta sola, quando la aggiungi.",
+		"addonsrc_tap":         "Toccane una per vedere i suoi componenti aggiuntivi e installarli.",
 		"addonsrc_built_in":    "inclusa in TECHO5",
 		"addonsrc_count_d":     "Componenti aggiuntivi: %d",
 		"addonsrc_off":         "disattivata",
@@ -26776,6 +26783,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Bronnen voor add-ons",
 		"addonsrc_intro":       "Elke bron is een lijst met add-ons, ondertekend door wie hem beheert. Je vertrouwt de sleutel één keer, bij het toevoegen.",
+		"addonsrc_tap":         "Tik er een aan om de add-ons te zien en te installeren.",
 		"addonsrc_built_in":    "zit bij TECHO5",
 		"addonsrc_count_d":     "Add-ons: %d",
 		"addonsrc_off":         "uitgeschakeld",
@@ -29975,6 +29983,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "アドオンの提供元",
 		"addonsrc_intro":       "提供元はそれぞれ、運営者が署名したアドオンの一覧です。鍵を信頼するのは、追加するときの一度だけです。",
+		"addonsrc_tap":         "タップするとアドオンの一覧が開き、インストールできます。",
 		"addonsrc_built_in":    "TECHO5に付属",
 		"addonsrc_count_d":     "アドオン：%d",
 		"addonsrc_off":         "オフ",
@@ -33819,6 +33828,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Add-on-Quellen",
 		"addonsrc_intro":       "Jede Quelle ist eine Liste von Add-ons, signiert von ihrem Betreiber. Ihrem Schlüssel vertraust du einmal, beim Hinzufügen.",
+		"addonsrc_tap":         "Tippe eine an, um ihre Add-ons zu sehen und zu installieren.",
 		"addonsrc_built_in":    "ab Werk dabei",
 		"addonsrc_count_d":     "Add-ons: %d",
 		"addonsrc_off":         "abgeschaltet",
@@ -37004,6 +37014,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Surse de suplimente",
 		"addonsrc_intro":       "Fiecare sursă este o listă de suplimente semnată de cine o întreține. Ai încredere în cheia ei o singură dată, când o adaugi.",
+		"addonsrc_tap":         "Atinge una pentru a-i vedea suplimentele și a le instala.",
 		"addonsrc_built_in":    "inclusă în TECHO5",
 		"addonsrc_count_d":     "Suplimente: %d",
 		"addonsrc_off":         "dezactivată",
@@ -40204,6 +40215,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Eklenti kaynakları",
 		"addonsrc_intro":       "Her kaynak, onu yöneten kişinin imzaladığı bir eklenti listesidir. Anahtarına bir kez, eklerken güvenirsin.",
+		"addonsrc_tap":         "Eklentilerini görmek ve yüklemek için birine dokun.",
 		"addonsrc_built_in":    "TECHO5 ile geldi",
 		"addonsrc_count_d":     "Eklenti: %d",
 		"addonsrc_off":         "kapalı",
@@ -43387,6 +43399,7 @@ var uiTranslations = map[string]map[string]string{
 
 		"addonsrc_title":       "Źródła dodatków",
 		"addonsrc_intro":       "Każde źródło to lista dodatków podpisana przez osobę, która je prowadzi. Jego kluczowi ufasz raz, przy dodawaniu.",
+		"addonsrc_tap":         "Dotknij jednego, aby zobaczyć jego dodatki i je zainstalować.",
 		"addonsrc_built_in":    "wbudowane w TECHO5",
 		"addonsrc_count_d":     "Dodatki: %d",
 		"addonsrc_off":         "wyłączone",

@@ -1,7 +1,7 @@
 // Package addons installs, runs, updates and removes add-ons: programs others make for TECHO5, which
 // run on the device from userdata (docs/setup.md, Add-ons). It installs only what the signed catalog
-// names (feature/addons/catalog), only from the setup page, where the warning is read and the box is
-// ticked, and runs each add-on as a user of its own with only the ports it declared opened.
+// names (feature/addons/catalog), only from the setup page or by hand on the device's own screen, where the
+// warning is read and the box is ticked, and runs each add-on as a user of its own with only the ports it declared opened.
 //
 // It is the managed way to do what rc.local does by hand, which keeps working as it did: the card lists
 // what it can see of hand-installed programs, and changes nothing about them.

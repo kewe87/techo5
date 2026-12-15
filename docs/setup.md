@@ -3588,8 +3588,9 @@ Every install shows this warning first, and you have to tick the box under it to
 >
 > [ ] I understand the risk and want to install **name** by **author**.
 
-Installing is only possible on the setup page, behind its Allow on the device (or the action button on
-a Dot), never from Home Assistant, a voice command or the screen, so the warning is always seen. An
+Installing is possible on the setup page, behind its Allow on the device (or the action button on
+a Dot), and by hand on an Echo Show's own screen ([More than one source](#more-than-one-source)), never from
+Home Assistant or a voice command, so the warning is always seen. An
 update that asks for more than the version before (a new port, root, or an extra file that is new or
 changed) shows the warning and the box again. Home Assistant gets an **update** entity for each installed add-on, like the firmware's: it can
 install an update from there when the update asks for nothing new, or only for more Home Assistant
@@ -3682,6 +3683,11 @@ address and its key. The name is the keeper's to choose, so go by the address. A
 key's fingerprint; then the device checks the key itself, and refuses another. Otherwise compare the key shown
 with the one on the source's page. You are asked once. Its add-ons are then on the **Add-ons** card, where each says
 which source it is from.
+
+**Installing on an Echo Show.** Tap a source in that list to see its add-ons, and an add-on to see what it asks for.
+Under it are the same warning and the same box as on the setup page, and **Install** does nothing until the box is
+ticked. The screen says how far it is; leaving the page does not stop it. Settings, updates and removing are on the
+setup page. With the settings lock on, this page is behind its PIN too.
 
 - A source's key is good for that source's list alone: not for another source's, and never for firmware.
 - An add-on is updated only from the source it was installed from.

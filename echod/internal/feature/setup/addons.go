@@ -29,9 +29,9 @@ import (
 // hand (feature/addons). It is a manager, not a setting: nothing here is a choice the device keeps
 // beyond which add-ons are installed and whether each is on.
 //
-// Installing is only possible here, behind the page's own let-in, never from Home Assistant, a voice
-// command or the screen, so the warning below is always read first, and its box ticked, for every
-// install whether or not the add-on is in the catalog. An update that asks for more than the version
+// Installing is only possible here, behind the page's own let-in, and by hand on a Show's screen (the add-on
+// sources' page, feature/display), never from Home Assistant or a voice command, so the warning below
+// (consent.go) is always read first, and its box ticked, for every install whether or not the add-on is in the catalog. An update that asks for more than the version
 // before (a new port, root) asks again.
 
 func init() {
@@ -56,37 +56,16 @@ func addonsBox(name, author string) string {
 	 ` + trf("web_addons_box_s_s", html.EscapeString(name), html.EscapeString(author)) + `</label></p>`
 }
 
-// addonsAsk is what a version asks of the device, as the card lists it before an install: with the
-// extra files this device's build brings, so the owner sees everything that is downloaded.
+// addonsAsk is what a version asks of the device (askLines), as the card lists it before an install.
 func addonsAsk(w http.ResponseWriter, v catalog.Version, files []catalog.File, asRoot bool) {
 	fmt.Fprint(w, `<ul class="note" style="margin:.3rem 0">`)
-	if len(v.Ports) == 0 {
-		fmt.Fprintf(w, `<li>%s</li>`, tr("web_addons_ports_none"))
-	} else {
-		var ps []string
-		for _, p := range v.Ports {
-			ps = append(ps, html.EscapeString(p.String()+" ("+p.Why+")"))
+	for _, a := range askLines(v, files, asRoot, html.EscapeString, func(name string) string { return "<code>" + html.EscapeString(name) + "</code>" }) {
+		if a.Bold {
+			a.Text = "<strong>" + a.Text + "</strong>"
 		}
-		fmt.Fprintf(w, `<li>%s</li>`, trf("web_addons_ports_s", strings.Join(ps, ", ")))
+		fmt.Fprintf(w, `<li>%s</li>`, a.Text)
 	}
-	if asRoot {
-		if v.Root {
-			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, tr("web_addons_runs_as_root"))
-		} else {
-			fmt.Fprintf(w, `<li><strong>%s</strong></li>`, tr("web_addons_runs_as_root_here"))
-		}
-	} else {
-		fmt.Fprintf(w, `<li>%s</li>`, tr("web_addons_runs_as_user"))
-	}
-	if len(files) > 0 {
-		var fs []string
-		for _, f := range files {
-			fs = append(fs, "<code>"+html.EscapeString(f.Name)+"</code> ("+fileSize(f.Size)+")")
-		}
-		fmt.Fprintf(w, `<li>%s</li>`, trf("web_addons_downloads_s", strings.Join(fs, ", ")))
-	}
-	addonsCapabilities(w, v)
-	fmt.Fprintf(w, `<li>%s</li></ul>`, trf("web_addons_uses_d_d", v.MemoryMB+v.TmpMB, v.DiskMB))
+	fmt.Fprint(w, `</ul>`)
 }
 
 // capabilityLines are the keys of what each capability of the add-on API says on the consent screen,
@@ -233,21 +212,6 @@ func moreAsk(m string) string {
 		}
 	}
 	return m
-}
-
-// addonsCapabilities is a line for each capability of the add-on API the version uses, in the order
-// pkg/addonapi lists them.
-func addonsCapabilities(w http.ResponseWriter, v catalog.Version) {
-	for _, c := range addonapi.Capabilities {
-		if !slices.Contains(v.Capabilities, c) {
-			continue
-		}
-		line := html.EscapeString(capabilityLine(c, v))
-		if slices.Contains(boldCapabilities, c) {
-			line = "<strong>" + line + "</strong>"
-		}
-		fmt.Fprintf(w, `<li>%s</li>`, line)
-	}
 }
 
 // fileSize is a download's size as the card says it: in MB from one up, in kB below.

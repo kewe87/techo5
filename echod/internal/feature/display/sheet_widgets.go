@@ -42,6 +42,10 @@ type paint struct {
 	zmu              sync.Mutex
 	zones, pending   []zone
 	cardMax, pickMax int
+	// srcHits and srcMax are the add-on sources' page as last drawn: what a tap finds on it, and how far it
+	// scrolls (addonsources_addons.go). Under zmu.
+	srcHits []sourcesHit
+	srcMax  int
 
 	// fc is the text sizes, when a device sets its own; round is a round panel, whose scroll
 	// indicator follows the circle's edge.
@@ -290,6 +294,12 @@ func (r *paint) width(face font.Face, s string) int {
 		return 0
 	}
 	return fonts.MeasureString(face, s).Ceil()
+}
+
+// sourcesHit is a place on the add-on sources' page that a tap means something at: a row, by what it is of, or the box.
+type sourcesHit struct {
+	at image.Rectangle
+	id string
 }
 
 // wrap breaks text into lines no wider than maxW, on spaces; a single word wider than the line is

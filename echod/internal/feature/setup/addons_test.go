@@ -347,7 +347,7 @@ func TestWakeDetectConsentText(t *testing.T) {
 		t.Errorf("wake.detect consent text = %q, want %q", got, want)
 	}
 	w := httptest.NewRecorder()
-	addonsCapabilities(w, catalog.Version{Capabilities: []string{"mic.listen", "wake.detect"}})
+	addonsAsk(w, catalog.Version{Capabilities: []string{"mic.listen", "wake.detect"}}, nil, false)
 	if !strings.Contains(w.Body.String(), "<strong>"+want+"</strong>") {
 		t.Errorf("wake.detect is not rendered in bold:\n%s", w.Body.String())
 	}

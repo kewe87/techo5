@@ -11,13 +11,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/camera"
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
 func askedFor(name, address string) addons.Asked {
@@ -251,4 +254,161 @@ func TestTheSourcesPageFits(t *testing.T) {
 			}
 		}
 	}
+}
+
+// sampleAddons are add-ons as a source offers them: one to install, one that is, and one not for this device.
+func sampleAddons(source addons.Source) []addons.Listing {
+	one := func(id, name, summary string) addons.Listing {
+		return addons.Listing{
+			Addon:   catalog.Addon{ID: id, Name: name, Author: "Some One", Summary: summary},
+			Version: catalog.Version{Version: "1.2.0", MemoryMB: 24, DiskMB: 12, Capabilities: []string{addonapi.CapMicListen, addonapi.CapHARead}},
+			Runs:    true, Source: source, Shown: "as listed",
+		}
+	}
+	a := one("lamp-look", "Lamp look", "A calm face of light for the voice screen, in the colors of the lamps that are on.")
+	b := one("weather-more", "More weather", "A second forecast.")
+	b.Installed = true
+	c := one("big", "Big one", "Needs more memory than most have.")
+	c.Runs, c.Why = false, "it needs more memory"
+	return []addons.Listing{a, b, c}
+}
+
+// addonsBench is a page with one source of the sample's add-ons, drawn anew for every tap.
+func addonsBench(t *testing.T) (*sourcesBench, func(id string), *[]addons.Listing) {
+	t.Helper()
+	previewFont(t)
+	b := newSourcesBench(t)
+	b.r = newRenderer(image.NewRGBA(image.Rect(0, 0, show8Wide, show8High)))
+	src := addons.Source{ID: "some", Name: "Some One", Address: "github.com/some/addons"}
+	oldList, oldAddons, oldInstall, oldBusy := sourceList, sourceAddons, sourceInstall, sourceInstalling
+	t.Cleanup(func() {
+		sourceList, sourceAddons, sourceInstall, sourceInstalling = oldList, oldAddons, oldInstall, oldBusy
+	})
+	sourceList = func() []addons.SourceState { return []addons.SourceState{{Source: src, Have: true, Addons: 3}} }
+	sourceAddons = func(string) []addons.Listing { return sampleAddons(src) }
+	sourceInstalling = func() string { return "Downloading" }
+	got := &[]addons.Listing{}
+	var mu sync.Mutex
+	sourceInstall = func(l addons.Listing) error {
+		mu.Lock()
+		defer mu.Unlock()
+		*got = append(*got, l)
+		return nil
+	}
+	tap := func(id string) {
+		t.Helper()
+		b.r.sourcesPageDraw(scene{sources: b.sourcesView(time.Now())})
+		for _, h := range b.r.srcHits {
+			if h.id == id {
+				c := h.at.Min.Add(h.at.Size().Div(2))
+				b.sourcesTap(c.X, c.Y)
+				return
+			}
+		}
+		t.Fatalf("%q is not on the page: %v", id, b.r.srcHits)
+	}
+	return b, tap, got
+}
+
+func TestAnAddonIsInstalledFromItsSource(t *testing.T) {
+	b, tap, got := addonsBench(t)
+	tap("some")
+	b.wait(sourcesAddons)
+	tap("lamp-look")
+	b.wait(sourcesAddon)
+	b.press("install")
+	if v := b.sourcesView(time.Now()); len(*got) != 0 || !v.bad || v.said == "" {
+		t.Fatalf("without the box: installed %d, says %q", len(*got), v.said)
+	}
+	b.r.sourcesPageDraw(scene{sources: b.sourcesView(time.Now())})
+	b.sources.scroll = b.r.sourcesScrollMax()
+	tap(sourcesBox)
+	b.press("install")
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && !b.sourcesView(time.Now()).addon.Installed; {
+		time.Sleep(2 * time.Millisecond)
+	}
+	v := b.sourcesView(time.Now())
+	if !v.addon.Installed || v.bad || len(*got) != 1 || (*got)[0].Shown != "as listed" {
+		t.Fatalf("with the box: installed %v, %q", *got, v.said)
+	}
+	b.press("install")
+	if len(*got) != 1 {
+		t.Error("installed twice")
+	}
+	b.press("addons")
+	b.press("sources")
+	if b.step() != sourcesShown {
+		t.Error("Back twice is not at the sources")
+	}
+}
+
+// The box is nowhere to be ticked where nothing can be installed, and it is unticked when an add-on is opened.
+func TestTheBoxIsOnlyWhereItCounts(t *testing.T) {
+	b, tap, got := addonsBench(t)
+	tap("some")
+	for _, id := range []string{"weather-more", "big"} {
+		tap(id)
+		b.r.sourcesPageDraw(scene{sources: b.sourcesView(time.Now())})
+		b.sources.scroll = b.r.sourcesScrollMax()
+		b.r.sourcesPageDraw(scene{sources: b.sourcesView(time.Now())})
+		if len(b.r.srcHits) != 0 {
+			t.Errorf("%s has a box", id)
+		}
+		b.press("install")
+		b.press("addons")
+	}
+	tap("lamp-look")
+	b.sources.agreed = true
+	b.press("addons")
+	tap("lamp-look")
+	if b.sources.agreed || len(*got) != 0 {
+		t.Error("the box stayed ticked")
+	}
+}
+
+// Where the page does not fit the screen, the box is come to by scrolling past the warning; and in every
+// language the pages draw, the box is reachable and the list of add-ons too.
+func TestTheBoxIsReachedInEveryLanguage(t *testing.T) {
+	b, _, _ := addonsBench(t)
+	dir := os.Getenv("SHOW_PREVIEW")
+	src := addons.Source{ID: "some", Name: "Some One", Address: "github.com/some/addons"}
+	list := sampleAddons(src)
+	for _, lang := range []string{"", "ca", "ca-valencia", "de", "es", "fr", "gl", "it", "ja", "nl", "pl", "ro", "tr"} {
+		if err := config.Set().Screen().Language(lang); err != nil {
+			t.Fatal(err)
+		}
+		for _, panel := range []image.Point{{X: showWide, Y: showHigh}, {X: show8Wide, Y: show8High}, {X: show8High, Y: show8Wide}} {
+			img := image.NewRGBA(image.Rectangle{Max: panel})
+			r := newRenderer(img)
+			out := func(name string, v sourcesView) {
+				r.draw(scene{now: time.Date(2026, 12, 15, 9, 30, 0, 0, time.UTC), phase: "idle", sources: &v})
+				if dir == "" || lang != "de" {
+					return
+				}
+				f, err := os.Create(filepath.Join(dir, fmt.Sprintf("addons-%s-%d.png", name, panel.X)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := png.Encode(f, img); err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+			}
+			p := sourcesPage{step: sourcesAddons, source: addons.SourceState{Source: src, Have: true, Addons: 3}}
+			out("list", sourcesView{sourcesPage: p, addons: list})
+			if len(r.srcHits) != 3 {
+				t.Errorf("%s %v: %d add-ons listed", lang, panel, len(r.srcHits))
+			}
+			p.step, p.addon = sourcesAddon, list[0]
+			out("one", sourcesView{sourcesPage: p})
+			p.scroll, p.agreed = r.sourcesScrollMax(), true
+			out("box", sourcesView{sourcesPage: p})
+			if len(r.srcHits) != 1 || r.srcHits[0].at.Dy() < r.s(26) {
+				t.Errorf("%s %v: the box is not there to tick: %v", lang, panel, r.srcHits)
+			}
+			p.installing, p.scroll = true, 0
+			out("busy", sourcesView{sourcesPage: p, busy: "Lade lamp-look 1.2.0 herunter: 40%"})
+		}
+	}
+	_ = b
 }

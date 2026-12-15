@@ -1286,10 +1286,10 @@ func (m *Manager) Install(ctx context.Context, id, version, shown string, agreed
 	return m.InstallFrom(ctx, OriginalSource, id, version, shown, agreed)
 }
 
-// InstallFrom installs an add-on from a source's catalog and starts it. agreed is the box on the setup page's
-// warning, ticked, and shown is what the card showed above it (catalog.Shown): nothing is installed
-// without the box, nothing whose listing has changed since the page, and nothing but the setup page
-// asks for an install.
+// InstallFrom installs an add-on from a source's catalog and starts it. agreed is the box under the
+// warning, ticked, and shown is what was listed above it (catalog.Shown): nothing is installed without
+// the box, nothing whose listing has changed since, and nothing but the setup page and a Show's own
+// page of add-on sources asks for an install.
 func (m *Manager) InstallFrom(ctx context.Context, source, id, version, shown string, agreed bool) (err error) {
 	defer func() { m.refused(err) }()
 	if !agreed {

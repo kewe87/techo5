@@ -26,8 +26,8 @@ import (
 // The add-on sources' page (feature/addons, sources.go), opened from the General card: the sources
 // there are, and adding one by holding its QR code up to the camera or by typing its address. Either
 // way the source is looked up first and nothing kept, and the page then asks, with its name, its
-// address and its key, whether to trust it. Taking one away is on the setup page, as installing from
-// one is.
+// address and its key, whether to trust it. Taking one away is on the setup page. A tap on one shows
+// its add-ons, to install from there (addonsources_addons.go).
 
 var (
 	// sourcesPageFor is how long the page stays up untouched before it closes.
@@ -60,6 +60,8 @@ const (
 	sourcesTyping                    // the keyboard
 	sourcesBusy                      // looking one up, or adding it
 	sourcesAsking                    // the question
+	sourcesAddons                    // one source's add-ons
+	sourcesAddon                     // one of them
 )
 
 // sourcesPage is one opening of the page. All of it is under the display's lock.
@@ -74,12 +76,20 @@ type sourcesPage struct {
 	asked   addons.Asked
 	askedAt time.Time
 	cancel  context.CancelFunc // ends the work of sourcesBusy
+
+	source     addons.SourceState // whose add-ons are shown
+	addon      addons.Listing     // the one shown, as it was listed when it was opened
+	agreed     bool               // its box is ticked
+	installing bool
+	scroll     int
 }
 
 // sourcesView is the page as one frame draws it.
 type sourcesView struct {
 	sourcesPage
 	list   []addons.SourceState
+	addons []addons.Listing
+	busy   string // how far the install is
 	camera bool
 }
 
@@ -145,7 +155,7 @@ func (d *Display) sourcesView(now time.Time) *sourcesView {
 	if d.touchedAt.After(p.touched) {
 		p.touched = d.touchedAt
 	}
-	if d.qrscan != nil || p.step == sourcesBusy {
+	if d.qrscan != nil || p.step == sourcesBusy || p.installing {
 		p.touched = now
 	}
 	if now.Sub(p.touched) > sourcesPageFor {
@@ -157,8 +167,15 @@ func (d *Display) sourcesView(now time.Time) *sourcesView {
 	v := &sourcesView{sourcesPage: *p}
 	d.mu.Unlock()
 	v.camera = sourceCamera()
-	if v.step == sourcesShown {
+	switch v.step {
+	case sourcesShown:
 		v.list = sourceList()
+	case sourcesAddons:
+		v.addons = sourceAddons(v.source.ID)
+	case sourcesAddon:
+		if v.installing {
+			v.busy = sourceInstalling()
+		}
 	}
 	return v
 }
@@ -242,6 +259,12 @@ func (d *Display) trustAsked(p *sourcesPage, a addons.Asked) {
 		if err != nil && !slices.ContainsFunc(sourceList(), func(s addons.SourceState) bool { return s.ID == a.ID && s.Key == a.Key }) {
 			return func() { p.step, p.said, p.bad = sourcesShown, sourceErrText(err), true }
 		}
+		// Straight on to what it has, where it has something.
+		for _, s := range sourceList() {
+			if s.ID == a.ID && s.Addons > 0 {
+				return func() { p.step, p.source, p.scroll, p.said = sourcesAddons, s, 0, "" }
+			}
+		}
 		return func() { p.step, p.said, p.bad = sourcesShown, fmt.Sprintf(tr("addonsrc_added_s"), a.Name), false }
 	})
 }
@@ -277,6 +300,17 @@ func (d *Display) sourcesTap(x, y int) {
 		}
 	}
 	switch hit {
+	case "":
+		d.sourceRowTap(x, y)
+	case "sources", "addons":
+		d.mu.Lock()
+		p.said, p.scroll = "", 0
+		if p.step = sourcesShown; hit == "addons" {
+			p.step = sourcesAddons
+		}
+		d.mu.Unlock()
+	case "install":
+		d.installAsked(p)
 	case "back":
 		d.closeSources(true)
 	case "type":
@@ -362,6 +396,10 @@ func (r *renderer) sourcesButtons(step sourcesStep, camera, changed bool) []sour
 		if changed {
 			bs[1].style = btnDanger
 		}
+	case sourcesAddons:
+		bs = []sourcesButton{{act: "sources", label: tr("back"), style: btnSecondary}}
+	case sourcesAddon:
+		bs = []sourcesButton{{act: "addons", label: tr("back"), style: btnSecondary}, {act: "install", label: tr("ui_install"), style: btnPrimary}}
 	}
 	gap, bottom := r.s(20), r.h-r.s(camTestBottomBase)
 	w := (r.w - 2*r.margin - gap*2) / 3
@@ -384,6 +422,14 @@ func (r *renderer) sourcesPageDraw(s scene) int {
 	}
 	buttons := r.sourcesButtons(v.step, v.camera, v.asked.KeyChanged)
 	for _, b := range buttons {
+		if b.act == "install" {
+			if !v.offered() {
+				continue
+			}
+			if !v.agreed {
+				b.style = btnSecondary
+			}
+		}
 		r.labelButton(b.at, r.fit(r.faces().button, b.label, b.at.Dx()-r.s(28)), b.style)
 	}
 	foot := buttons[0].at.Min.Y - r.s(14)
@@ -400,7 +446,16 @@ func (r *renderer) sourcesPageDraw(s scene) int {
 			y += face.Metrics().Height.Ceil()
 		}
 	}
+	var hits []sourcesHit
 	switch v.step {
+	case sourcesAddons:
+		title(v.source.Name)
+		r.sourceAddonsDraw(v, image.Rect(r.margin, y, r.w-r.margin, foot))
+		return foot
+	case sourcesAddon:
+		title(v.addon.Addon.Name)
+		r.sourceAddonDraw(v, image.Rect(r.margin, y, r.w-r.margin, foot))
+		return foot
 	case sourcesBusy:
 		title(tr("addonsrc_title"))
 		y += r.s(20)
@@ -439,7 +494,7 @@ func (r *renderer) sourcesPageDraw(s scene) int {
 		}
 	default:
 		title(tr("addonsrc_title"))
-		said, c := tr("addonsrc_intro"), dim
+		said, c := tr("addonsrc_intro")+" "+tr("addonsrc_tap"), dim
 		if i := slices.IndexFunc(v.list, func(s addons.SourceState) bool { return s.OtherKey && !s.Off }); i >= 0 {
 			said, c = r.fit(r.tiny, v.list[i].Name, wide/2)+": "+tr("addonsrc_new_key"), danger
 		}
@@ -457,11 +512,13 @@ func (r *renderer) sourcesPageDraw(s scene) int {
 		}
 		for _, src := range v.list {
 			r.sourceLine(src, y, high, wide)
+			hits = append(hits, sourcesHit{at: image.Rect(r.margin, y, r.w-r.margin, y+high), id: src.ID})
 			y += high
 		}
 		y = max(y, below)
 		line(r.tiny, words, c)
 	}
+	r.sourcesDrawn(hits, 0)
 	return y
 }
 
