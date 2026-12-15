@@ -732,6 +732,12 @@ func TestATurn3Version(t *testing.T) {
 	}); err != nil {
 		t.Errorf("turn3 beside turn.style: %v", err)
 	}
+	if err := parse(func(v *Version) { shader(v); v.Requires = append(v.Requires, addonapi.LevelTurn4) }); err != nil {
+		t.Errorf("turn4 beside turn.style: %v", err)
+	}
+	if err := parse(func(v *Version) { v.Requires = append(v.Requires, addonapi.LevelTurn4) }); err == nil {
+		t.Error("turn4 required without turn.style: taken")
+	}
 	if err := parse(func(v *Version) { v.Requires = append(v.Requires, addonapi.LevelTurn3) }); err == nil {
 		t.Error("turn3 required without turn.style: taken")
 	}

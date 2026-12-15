@@ -665,10 +665,13 @@ type renderer struct {
 	// The small ring at rest in the layout "command" (page_ring.go): its minute's picture, what the home
 	// screen's backdrop leaves for the end of the frame, and where this frame drew it.
 	restCache restTile
-	restPend  *restPlan
-	restNext  image.Rectangle
-	restUnder *restBack // what the ring at rest on a page covers, as the page had it
-	seen      restSeen
+	// packMidAt is where the pictures of the add-on's look numbered packMidGen were on the turn's page last.
+	packMidAt  image.Rectangle
+	packMidGen uint64
+	restPend   *restPlan
+	restNext   image.Rectangle
+	restUnder  *restBack // what the ring at rest on a page covers, as the page had it
+	seen       restSeen
 	// pagePlaces is the pages' places for animations and the smaller faces they have made (page_blocks.go).
 	pagePlaces pageKeep
 

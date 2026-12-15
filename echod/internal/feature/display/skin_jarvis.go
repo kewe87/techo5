@@ -23,8 +23,15 @@ import (
 const jarvisBackdropGain = 0.25
 
 // jarvisBackdrop draws the skin's backdrop for the home clock in s.
-func (r *renderer) jarvisBackdrop(s scene) {
+func (r *renderer) jarvisBackdrop(s scene) { r.restBackdrop(s, jarvisCyan, restLookNow()) }
+
+// restBackdrop draws the grid in line, with the look l at rest behind the clock or beside it.
+func (r *renderer) restBackdrop(s scene, line color.RGBA, l restLook) {
 	if s.slideshow != nil {
+		return
+	}
+	if l.none() {
+		r.gridBackdrop(line, 0, 0, 0)
 		return
 	}
 	cx, cy, R, gain := 0, 0, 0.0, jarvisBackdropGain
@@ -44,12 +51,16 @@ func (r *renderer) jarvisBackdrop(s scene) {
 			R, gain = float64(b.Dx())/2/jarvisReach, 0.8
 		}
 	}
-	r.gridBackdrop(jarvisCyan, cx, cy, int(R*jarvisReach))
+	r.gridBackdrop(line, cx, cy, int(R*jarvisReach))
 	if plan != nil {
 		r.restPlanGrid(plan)
 	}
 	r.restPend = plan
-	if R > 0 {
+	switch {
+	case R > 0 && l.pack != nil:
+		half := int(math.Round(R * jarvisReach))
+		r.stillAt(l.pack, image.Rect(cx-half, cy-half, cx+half, cy+half), gain/jarvisRestGain)
+	case R > 0:
 		jarvisAtRest(r, s.now, cx, cy, R, gain)
 	}
 }

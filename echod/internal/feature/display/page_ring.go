@@ -4,6 +4,7 @@ package display
 
 import (
 	"image"
+	"image/draw"
 	"math"
 	"time"
 )
@@ -86,6 +87,19 @@ func (r *renderer) restRing(field image.Rectangle, now time.Time, night bool) bo
 	}
 	r.restBlit(t, cx, cy)
 	return true
+}
+
+// restLay lays the look l at rest in the field: the ring, or a look's still.
+func (r *renderer) restLay(l restLook, field image.Rectangle, now time.Time, night bool) bool {
+	if l.pack != nil {
+		st := packStillFor(l.pack, field.Dx(), night)
+		if st == nil {
+			return false
+		}
+		draw.Draw(r.dst, field, st.pix, image.Point{}, draw.Over)
+		return true
+	}
+	return l.ring && r.restRing(field, now, night)
 }
 
 // restBlit adds the tile's light to the screen with its middle at (cx, cy).
@@ -193,9 +207,9 @@ func (r *renderer) restHome() {
 			}
 		}
 		if p.spin.on {
-			r.spinRing(f, p.now, p.spin)
+			r.spinRest(f, p.now, p.spin)
 		} else {
-			r.restRing(f, p.now, p.night)
+			r.restLay(restLookNow(), f, p.now, p.night)
 		}
 		r.restNext = f
 		return
@@ -209,9 +223,13 @@ func (r *renderer) restPage(s scene) {
 	if !commandOn() || s.dock.layer || restBlocked(s) {
 		return
 	}
+	l := restLookNow()
+	if l.none() {
+		return
+	}
 	f := ringFieldFor(r.w, r.h)
 	if s.spin.on {
-		r.spinRing(f, s.now, s.spin) // the GPU's, over the page as it is
+		r.spinRest(f, s.now, s.spin) // the GPU's, over the page as it is
 		r.restNext = f
 		return
 	}
@@ -221,7 +239,7 @@ func (r *renderer) restPage(s scene) {
 	cx, cy := (f.Min.X+f.Max.X)/2, (f.Min.Y+f.Max.Y)/2
 	region := image.Rect(cx-half, cy-half, cx+half+1, cy+half+1).Intersect(r.dst.Rect)
 	under := &restBack{at: region, pix: r.grab(region)}
-	if r.restRing(f, s.now, nightNow(s.now)) {
+	if r.restLay(l, f, s.now, nightNow(s.now)) {
 		r.restNext = f
 		r.restUnder = under
 	}

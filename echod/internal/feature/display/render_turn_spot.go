@@ -28,6 +28,9 @@ const (
 	turnWordsTop = 318 // the first line of words' baseline
 )
 
+// packCentered is for the Show, which has the look's header and corner (turn_dock_gpu.go).
+func packCentered(*turnPackView) bool { return false }
+
 // turnJarvisBand is where the Jarvis ring goes on its own: in the middle of the face, clear of the rim.
 var turnJarvisBand = image.Rect(64, center-140, side-64, center+140)
 

@@ -30,10 +30,11 @@ func applySkin(p skinPanel, w, h int) {
 	}
 }
 
-// skinGrid is the backdrop "grid": the faint grid alone, in the skin's accent.
+// skinGrid is the backdrop "grid": the faint grid in the skin's accent, with what the turn screen rests with, if
+// it does (restLookNow).
 func (r *renderer) skinGrid(s scene) {
-	if p := skinPack(); p != nil && s.slideshow == nil {
-		r.gridBackdrop(rgb(p.Colors.Accent), 0, 0, 0)
+	if p := skinPack(); p != nil {
+		r.restBackdrop(s, rgb(p.Colors.Accent), restLookNow())
 	}
 }
 

@@ -20,8 +20,10 @@ import (
 
 // jarvisHUD is the header's layout for the word it says.
 type jarvisHUD struct {
-	face font.Face
-	sp   int // the letters' spacing
+	title, said string
+	face        font.Face
+	font        string // what names the face
+	sp          int    // the letters' spacing
 	// The rule's two ends, the text's baseline and the rule's row; pad is how far in the name and the word
 	// stand from them.
 	x0, x1, base, y, pad int
@@ -40,13 +42,19 @@ type jarvisHUD struct {
 	height int
 }
 
-// jarvisHUDLayout is the header's layout in said, at this renderer's size.
+// jarvisHUDLayout is the Jarvis header's layout in said, at this renderer's size.
 func (r *renderer) jarvisHUDLayout(said string) jarvisHUD {
-	h := jarvisHUD{face: jarvisFace(r.s(17)), sp: r.s(3)}
+	return r.hudLayout(jarvisName, said, jarvisFace(r.s(17)), "jarvis")
+}
+
+// hudLayout is the layout of a header with title and said in face, which font names. Either may be empty: the
+// rule is then even where it would be, and there is no lamp without a word.
+func (r *renderer) hudLayout(title, said string, face font.Face, font string) jarvisHUD {
+	h := jarvisHUD{title: title, said: said, face: face, font: font, sp: r.s(3)}
 	h.x0, h.x1 = r.margin, r.w-r.margin
 	h.base, h.y = r.s(27), r.s(38)
 	h.pad = r.s(12)
-	h.nameW = r.widthSpaced(h.face, jarvisName, h.sp)
+	h.nameW = r.widthSpaced(h.face, title, h.sp)
 	h.wordW = r.widthSpaced(h.face, said, h.sp)
 	h.nameX, h.wordX = h.x0+h.pad, h.x1-h.pad-h.wordW
 	sq := max(r.s(6), 3)
@@ -56,6 +64,12 @@ func (r *renderer) jarvisHUDLayout(said string) jarvisHUD {
 	h.step, h.mark = max(r.s(24), 6), max(r.s(4), 2)
 	h.nameEnd = h.x0 + h.nameW + 2*h.pad
 	h.wordStart = h.x1 - h.wordW - 2*h.pad - r.s(16) - sq
+	if title == "" {
+		h.nameEnd = h.x0 - 1
+	}
+	if said == "" {
+		h.wordStart, h.lamp = h.x1+1, image.Rectangle{}
+	}
 	h.markFrom = h.nameEnd + h.step
 	h.markTo = h.wordStart - h.step/2
 	h.height = r.s(44)
@@ -85,14 +99,17 @@ type jarvisStrip struct {
 	w, h int
 	gen  uint64
 	hud  jarvisHUD
-	said string
 }
 
-// jarvisStripFor is the header's strip for said, drawn again only when something it is made of changed.
+// jarvisStripFor is the Jarvis header's strip for said.
 func (r *renderer) jarvisStripFor(said string, glows bool) *jarvisStrip {
-	h := r.jarvisHUDLayout(said)
+	return r.hudStripFor(r.jarvisHUDLayout(said), glows)
+}
+
+// hudStripFor is the strip of the header h, drawn again only when something it is made of changed.
+func (r *renderer) hudStripFor(h jarvisHUD, glows bool) *jarvisStrip {
 	f := fnv.New64a()
-	_, _ = f.Write([]byte(said + "|" + strconv.Itoa(r.w) + "x" + strconv.Itoa(r.h) + "|" + strconv.Itoa(h.height) + "|" +
+	_, _ = f.Write([]byte(h.title + "|" + h.said + "|" + h.font + "|" + strconv.Itoa(r.w) + "x" + strconv.Itoa(r.h) + "|" + strconv.Itoa(h.height) + "|" +
 		strconv.FormatUint(fonts.Generation(), 10) + "|" + strconv.Itoa(h.nameW) + "|" + strconv.Itoa(h.wordW) + "|" +
 		strconv.FormatBool(glows)))
 	gen := f.Sum64()
@@ -102,7 +119,7 @@ func (r *renderer) jarvisStripFor(said string, glows bool) *jarvisStrip {
 	}
 	quiet, bright := jarvisRuleLevels(glows)
 	w, ht := r.w, h.height
-	st := &jarvisStrip{pix: make([]byte, w*ht*4), w: w, h: ht, gen: gen, hud: h, said: said}
+	st := &jarvisStrip{pix: make([]byte, w*ht*4), w: w, h: ht, gen: gen, hud: h}
 
 	// The letters, white on nothing: what lands in the alpha is the share of each pixel they cover.
 	scratch := image.NewRGBA(image.Rect(0, 0, w, ht))
@@ -116,8 +133,8 @@ func (r *renderer) jarvisStripFor(said string, glows bool) *jarvisStrip {
 			st.pix[i*4+channel] = scratch.Pix[i*4+3]
 		}
 	}
-	letters(jarvisName, h.nameX, 0)
-	letters(said, h.wordX, 1)
+	letters(h.title, h.nameX, 0)
+	letters(h.said, h.wordX, 1)
 
 	set := func(x, y int, channel int, v float64) {
 		if x < 0 || y < 0 || x >= w || y >= ht {

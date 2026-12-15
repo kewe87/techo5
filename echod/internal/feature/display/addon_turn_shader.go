@@ -65,6 +65,7 @@ type turnShaderReg struct {
 	ok    bool
 	dead  bool // banned, or refused by this side: the frames
 	retry time.Time
+	no    time.Time                // when the guard last did not let it draw
 	state addonapi.TurnShaderState // what it is for the add-on, its name left out
 }
 
@@ -150,10 +151,28 @@ func turnShaderBlocked(s scene) bool {
 // turnPackIn draws the pictures of the look v in band on the turn's page: its program where that may run, or its
 // frames.
 func (r *renderer) turnPackIn(s scene, band image.Rectangle, v *turnPackView, failed bool) {
-	if g := turnShadersNow.Load(); g != nil && !turnShaderBlocked(s) && g.claim(r.dst, band, s.eq, v, failed, s.now) {
+	mid := packSquare(band)
+	if !packCentered(v) {
+		mid = turnBandSquare(band)
+	}
+	r.packMidAt, r.packMidGen = mid, v.gen
+	at := r.turnPlaceIn(s, v, mid)
+	if g := turnShadersNow.Load(); g != nil && !turnShaderBlocked(s) && g.claim(r.dst, at, s.eq, v, failed, s.now) {
+		return
+	}
+	if at.at != at.mid || at.weight() < 1 {
+		drawTurnPackFaded(r.dst, at.at, v, s.eq.phase, failed, s.eq, s.now, at.weight())
 		return
 	}
 	drawTurnPack(r.dst, band, v, s.eq.phase, failed, s.eq, s.now)
+}
+
+// turnBandSquare is the square in the middle of band that a program has, in the steps the frames are scaled in.
+func turnBandSquare(band image.Rectangle) image.Rectangle {
+	side := min(band.Dx(), band.Dy(), gpu.AddonSideMax)
+	side = max(side-side%turnSideStep, 0)
+	at := image.Pt(band.Min.X+(band.Dx()-side)/2, band.Min.Y+(band.Dy()-side)/2)
+	return image.Rectangle{Min: at, Max: at.Add(image.Pt(side, side))}
 }
 
 // begin starts a frame drawn into dst: what is drawn elsewhere meanwhile (a preview) has no program.
@@ -163,9 +182,9 @@ func (g *turnShaders) begin(dst *image.RGBA) {
 	g.mu.Unlock()
 }
 
-// claim has the GPU draw the phase's program in band with the frame being drawn into dst, and says whether it
+// claim has the GPU draw the phase's program at its place with the frame being drawn into dst, and says whether it
 // will: where not, the frames are to be drawn. It never waits for the helper or for a check.
-func (g *turnShaders) claim(dst *image.RGBA, band image.Rectangle, ev *eqView, v *turnPackView, failed bool, now time.Time) bool {
+func (g *turnShaders) claim(dst *image.RGBA, place turnPlace, ev *eqView, v *turnPackView, failed bool, now time.Time) bool {
 	id, ok := addonStyleID(ev.style)
 	if !ok {
 		return false
@@ -197,43 +216,65 @@ func (g *turnShaders) claim(dst *image.RGBA, band image.Rectangle, ev *eqView, v
 		g.sayLocked(id, ref.Name, addonapi.TurnShaderState{State: addonapi.TurnShaderOff, Reason: addonapi.TurnShaderNight})
 		return false
 	}
-	if (phase == addonapi.TurnDone || phase == addonapi.TurnFailed) && now.Sub(g.since) >= turnPackLoopFor {
+	if (phase == addonapi.TurnDone || phase == addonapi.TurnFailed) && now.Sub(g.since) >= turnPackLoopFor && place.dock == 0 {
 		return false // it holds still from here (turnPackSettled): a still is the frames'
 	}
-	side := min(band.Dx(), band.Dy(), gpu.AddonSideMax)
-	side -= side % turnSideStep
-	if side <= 0 {
+	if place.at.Empty() {
 		return false
 	}
 	d := g.seams.Guard.May(reg.key, shaderguard.Input{TempC: math.Float64frombits(g.temp.Load())})
 	if !d.Draw {
 		st := turnShaderStateOf(d)
+		reg.no = now
 		if d.Banned {
 			reg.dead, reg.state = true, st
 		}
 		g.sayLocked(id, ref.Name, st)
 		return false
 	}
-	at := image.Pt(band.Min.X+(band.Dx()-side)/2, band.Min.Y+(band.Dy()-side)/2)
 	look := &gpu.AddonLook{
 		Program:    gpu.FxProgram{Slot: turnShaderSlot(v, ref.Name), Kind: gpu.FxAddon, Src: sh.source},
-		Rect:       image.Rectangle{Min: at, Max: at.Add(image.Pt(side, side))},
+		Rect:       place.at,
 		Time:       math.Mod(now.Sub(g.since).Seconds(), gpu.AddonAgeMax),
 		SinceBeat:  turnShaderAge(g.beat, now),
 		SinceFlash: turnShaderAge(g.flash, now),
 		Level:      turnEnergy(ev),
-		Fade:       1,
+		Fade:       place.weight(),
 		Phase:      slices.Index(turnShaderPhases, phase),
 		Bands:      turnShaderBands(ev.level),
 		Every:      gpu.AddonEveryMin,
 		For:        gpu.AddonForMax,
 	}
 	copy(look.Params[:], ref.Params)
+	if sh.docks {
+		look.Params[len(look.Params)-2], look.Params[len(look.Params)-1] = place.dock, place.fade
+	}
 	for i, t := range sh.textures {
 		look.Textures = append(look.Textures, gpu.FxTexture{Slot: gpu.AddonTex0 + i, W: t.img.Rect.Dx(), H: t.img.Rect.Dy(), Smooth: true, Pix: t.img.Pix, Gen: t.gen})
 	}
 	g.sayLocked(id, ref.Name, addonapi.TurnShaderState{State: addonapi.TurnShaderReady})
 	g.pending, g.by = look, reg
+	return true
+}
+
+// ready is whether every phase of the look v of add-on id is drawn by a program that may run: one that was let
+// not draw is left out of it for a while, so that a look does not come and go with each try.
+func (g *turnShaders) ready(id string, v *turnPackView, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.offLocked(now) || !g.seams.Fit() {
+		return false
+	}
+	for _, phase := range turnShaderPhases {
+		ref := v.pack.Phase(phase).Shader
+		if ref == nil {
+			return false
+		}
+		reg := g.regs[turnShaderKey{id, v.shaders[ref.Name].source}]
+		if reg == nil || !reg.ok || reg.dead || !reg.no.IsZero() && now.Sub(reg.no) < turnShaderOffFor {
+			return false
+		}
+	}
 	return true
 }
 

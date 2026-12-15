@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 )
@@ -33,7 +34,13 @@ func (r *renderer) jarvisTurn(s scene) {
 		drawJarvis(r.dst, band, s.eq, s.failed != "", s.now, ground)
 		r.jarvisBar(s, ground)
 	}
-	r.jarvisHeardWords(s, ground, line != "")
+	_, hot, _, _ := jarvisColors(s.eq.night, 0, ground)
+	r.jarvisHeardWords(s, ground, hot, line != "")
+	r.turnFailedUnder(s, line)
+}
+
+// turnFailedUnder writes line, why a request failed, under the picture in the middle of the screen; "" is none.
+func (r *renderer) turnFailedUnder(s scene, line string) {
 	if line == "" {
 		return
 	}
@@ -48,7 +55,7 @@ func (r *renderer) jarvisTurn(s scene) {
 
 // jarvisHeardWords writes what was heard under the ring, in two lines at most, where the owner chose to see it:
 // from when it is known until the page goes. Over the line of a request that failed there is room for one.
-func (r *renderer) jarvisHeardWords(s scene, ground color.RGBA, failed bool) {
+func (r *renderer) jarvisHeardWords(s scene, ground, hot color.RGBA, failed bool) {
 	if s.heard == "" || s.phase == "listening" || !config.Get().Screen.TurnHeard {
 		return
 	}
@@ -61,7 +68,6 @@ func (r *renderer) jarvisHeardWords(s scene, ground color.RGBA, failed bool) {
 	if len(lines) > most {
 		lines = append(lines[:most-1:most-1], r.fitText(r.small, strings.Join(lines[most-1:], " "), maxW))
 	}
-	_, hot, _, _ := jarvisColors(s.eq.night, 0, ground)
 	y := r.h - r.s(14) - r.s(24)
 	if failed {
 		y -= r.s(46)
@@ -82,14 +88,18 @@ const jarvisTurnPct = 58
 // from too.
 func (r *renderer) jarvisBar(s scene, ground color.RGBA) {
 	name, word, rule, glows := jarvisInks(s.eq.night, ground)
-	said := jarvisWord(s.eq.phase, s.failed != "", s.now)
-	h := r.jarvisHUDLayout(said)
-	r.textSpaced(h.face, jarvisName, h.nameX, h.base, name, h.sp)
-	r.textSpaced(h.face, said, h.wordX, h.base, word, h.sp)
+	h := r.jarvisHUDLayout(jarvisWord(s.eq.phase, s.failed != "", s.now))
+	r.hudBar(h, s.now, s.eq.phase == "listening", name, word, rule, glows)
+}
+
+// hudBar draws the header h in the inks given; blinking is the lamp's.
+func (r *renderer) hudBar(h jarvisHUD, now time.Time, blinking bool, name, word, rule color.RGBA, glows bool) {
+	r.textSpaced(h.face, h.title, h.nameX, h.base, name, h.sp)
+	r.textSpaced(h.face, h.said, h.wordX, h.base, word, h.sp)
 	// The lamp: a small square before the word.
 	lamp := 1.0
-	if s.eq.phase == "listening" {
-		lamp = 0.55 + 0.45*math.Sin(float64(s.now.UnixMilli())/160)
+	if blinking {
+		lamp = 0.55 + 0.45*math.Sin(float64(now.UnixMilli())/160)
 	}
 	for yy := h.lamp.Min.Y; yy < h.lamp.Max.Y; yy++ {
 		for xx := h.lamp.Min.X; xx < h.lamp.Max.X; xx++ {

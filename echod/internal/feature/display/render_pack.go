@@ -30,6 +30,16 @@ func (r *renderer) packTurn(s scene) {
 func (r *renderer) packTurnWith(s scene, v *turnPackView) {
 	ground := turnGround(s)
 	fillCanvas(r.dst, ground)
+	if packCentered(v) {
+		r.packTurnCentered(s, v, ground)
+		return
+	}
+	r.packTurnPage(s, v)
+	r.packOver(s, v, ground)
+}
+
+// packTurnPage draws the pictures and the turn's words.
+func (r *renderer) packTurnPage(s scene, v *turnPackView) {
 	failed := s.failed != ""
 	if hasTurn2Style(v.pack) {
 		r.packTurn2(s, v, failed)

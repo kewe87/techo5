@@ -1202,7 +1202,8 @@ A phase names its shader and the numbers it is given, beside the frames it falls
 ```
 
 `params` are up to 16 numbers from -1000 to 1000 (`prm0` to `prm3`, four each in order; those not given
-are 0). A phase with a shader must have `frames` or `loud`; a shader a pack names must have been put.
+are 0), or 14 for a program that reads `dock` or `fade` ([turn4](#turn4-into-the-corner-and-a-header-a-fork-extension)).
+A phase with a shader must have `frames` or `loud`; a shader a pack names must have been put.
 
 #### What a shader is given
 
@@ -1218,6 +1219,7 @@ A program declares nothing: it uses these names, which the device supplies, and 
 | `sinceBeat` | `float` | seconds since the look's beat, the moment a turn has heard enough and goes on to think; 3600 when there has been none lately |
 | `sinceFlash` | `float` | seconds since its flash, the moment an answer is said and the turn ends; 3600 likewise |
 | `prm0` to `prm3` | `vec4` | the phase's `params`, four each |
+| `dock`, `fade` | `float` | with `turn4`: how far the look is on its way into the corner, and how much of it is there; [below](#turn4-into-the-corner-and-a-header-a-fork-extension) |
 | `t0` to `t3` | `sampler2D` | the named pictures, premultiplied RGBA; read only as `texture2D(t0, uv)` |
 | `vec4 shade(vec2 p)` | function of the add-on's | the colour of pixel `p` (x right, y down, the pixel's middle at .5) as **premultiplied** RGBA |
 
@@ -1227,12 +1229,6 @@ white or draw outside its square. It never sees the page, the camera, the words 
 requests; the others stay as they were asked for. The bands, `level`, the two ages and `phase` are what the
 `loud` frames and the phase already say, beside which they tell a program nothing, and a program has no way
 to send anything anywhere.
-
-The names `dock` and `fade` are **reserved**: a later level will give a program two more numbers, 0 to 1,
-for a look that docks at the side of the screen as its answer comes up (how far it has docked, and how
-far it has faded in), and fields for a rectangle the device moves and for how often to redraw, beside
-`params` in a phase's `shader`. They are not there now, so a source that uses either name is refused, and
-the fields are refused as unknown keys; programs written now will not meet them.
 
 #### The rules
 
@@ -1245,7 +1241,7 @@ same in the daemon, in the fake daemon and in an add-on's own tests, before anyt
 | No preprocessor | `#` anywhere outside a comment: no `#define`, `#extension`, `#line`, `#pragma` |
 | Nothing declared | `uniform`, `attribute`, `varying`, `precision`; `out` and `inout`; any name starting `gl_`; `main` |
 | No screen | `canvas`, `csize` and `page`, which belong to the device's own effects |
-| Reserved | `dock` and `fade` |
+| Only read | `dock` and `fade` declared, assigned, called, indexed or used as a field: they may stand only where their value is read |
 | Loops | no `while` or `do`; a `for` only as `for (int i = 0; i < 8; i++)`, with `<` or `<=`, `i++` or `i += 2`, a whole-number start, a whole-number or global `const int N = 8;` bound and a body in braces; each loop runs at most 32 times, and the loops together weigh at most 256 (each counts its runs times those of the loops round it). **Reads only:** in the loop's body its variable may stand only where its value is read (`float(i)`, `bands[i]`, `i == 3`, `2 * i + 1`, an argument `f(i)`), never beside a type, `++` or `--`, an assignment operator, a `.` or a lone `(i)`; a `const int` that bounds a loop is declared once, at the top, and may stand only where it is read, anywhere in the source, so no variable, parameter, field or function of that name, and no second declaration, is taken. Two loops one after the other may use the same variable name |
 | Pictures | `texture2D(t0, uv)` to `t3` only; no `texture2DLod`, `texture2DProj`, `texture2DGrad`, `textureCube`, `texture`, `texelFetch`, `dFdx`, `dFdy`, `fwidth` |
 | One function | exactly one definition of `vec4 shade(vec2 p)` (the pixel's name is free) |
@@ -1279,12 +1275,62 @@ does not know as a reason to expect frames.
 To check a source in an add-on's own tests, call `addonapi.ValidTurnShader(source)`, which returns the
 estimated `Cost` or an error; `mkcatalog -shader FILE` does it for a file. The catalog never holds a
 shader's source (it is sent at run time, like a pack), so the catalog's check is only that the entry
-lists `turn.shader` with `turn.style`, and requires `turn1` and `turn3`.
+lists `turn.shader` with `turn.style`, and requires `turn1` and `turn3` (and `turn4` where it reads `dock` or
+`fade`).
 
 `Client.PutTurnShader` checks a shader as the device does and puts it. In the fake daemon,
 `turn.shader` is checked the same way, and the log says
 `shader "ring" checked (cost 25 of 2000); this fake has no GPU: frames are shown`; the pack's frames are
 what it draws.
+
+### turn4: into the corner, and a header, a fork extension
+
+> **Not part of the upstream API.** `turn4` is an extension of this fork. A device without it refuses a pack
+> with a `dock` or a `header` and a program that reads `dock` or `fade`, and its catalog skips a version that
+> requires `turn4`. An add-on that uses any of them lists `turn.style` and requires `turn4` beside `turn1`
+> (and `turn3` for its programs).
+
+When the answer is a page (the forecast, the rain map, the calendar, an add-on's page), any other look gives way
+to it. A look with a `dock` goes into the corner instead, the page comes up beside it, and it stays there while
+the device is still talking:
+
+```json
+"header": {"title": "ORBIT", "phase": true, "rules": true},
+"dock": {"rest": "still", "spin": true}
+```
+
+- `dock` (optional): the look docks. Where the corner is, how big the pictures are there and how fast they go are
+  the device's to say. It slides only a look that the graphics chip draws: **every phase** needs a `shader` that
+  has passed the device's check. At night, while the device is hot, and on devices that cannot, the turn and the
+  page come as they do for any look.
+  - `rest` (optional): a turn frame, the still the look rests with. The program gives way to it when the talk is
+    over; it stays in the corner of the home screen and of the device's pages where the skin keeps a place free
+    for it (`"layout": "command"`, [skin2](#skin2-the-devices-pages-a-fork-extension)), and stands dimly behind a
+    clock in the middle with the backdrop `grid`. Make it square and as dim as it is to stay; it is made smaller
+    for the corner, so 256 pixels a side is plenty. Without it, and elsewhere, the look fades out.
+  - `spin` (optional): now and then the still turns once around.
+- `header` (optional): a line across the top of the turn's page, drawn by the device in the skin's accent and in
+  the pack's `font` (or the screen's). It needs at least one of:
+  - `title`: up to 24 characters, at the left.
+  - `phase`: at the right what the turn is doing, in the device's language.
+  - `rules`: thin lines to either side of the pictures, for a look with no words of the turn's.
+
+A look with a `header` or a `dock` whose `words` are `"none"` has its pictures in the middle of the screen, in a
+square a little over half as high as it, and leaves the screen shortly after the answer. The owner can have what
+was heard written under it. Neither part goes with `over`, and the Echo Spot draws neither.
+
+Two more numbers are there for a program of such a look:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `dock` | `float` | 0 in the middle to 1 in the corner; 0 for a look that does not dock |
+| `fade` | `float` | 1 in full, less as the look goes to rest or out. The device dims the colour by itself |
+
+`size` is the square as it is at that moment, so a program drawn by its share of `size` needs neither; `dock` is
+for leaving out, small, what is too fine to see there. The device hands both over in the last two of the 16
+`params`, so a phase gives a program that reads either at most 14.
+
+The add-on is not told what page it stands beside, nor that it docked.
 
 ## Skins (`skin1`)
 
@@ -1378,7 +1424,7 @@ is) and at most once a second, taken or refused (`rate_limited`, saying how long
   live Talk, or Spot camera mark).
 - `clock` (optional): `{"backdrop": "…"}` — `""`, `"none"`, or one of the device's built-in home clock
   backdrops (`lcars`, `c64`, `basic`, `synthwave`, `hal`, `prairie`, `earthrise`, `controlroom`, `jarvis`),
-  drawn on Echo Show home clocks. With `skin2` also `grid`, a fine grid in the skin's `rules` color.
+  drawn on Echo Show home clocks. With `skin2` also `grid`, a fine grid in the skin's `accent`.
 - `pages` (optional, `skin2`): how the device's own pages are laid out, see
   [below](#skin2-the-devices-pages-a-fork-extension).
 - `card` (optional):

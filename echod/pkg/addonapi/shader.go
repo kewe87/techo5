@@ -29,11 +29,9 @@ import (
 // t3. It defines one function, vec4 shade(vec2 p), which returns the colour of the pixel p as premultiplied
 // RGBA.
 //
-// Names kept for a later level, so that a program written now never collides with them: dock and fade
-// (TurnShaderReserved). They are the numbers a docking turn look needs, 0 to 1, which the device will
-// give a program beside time and level without a declaration, as it does the rest; and a phase's shader
-// will gain optional fields for an animated rectangle and a redraw interval, which this level's
-// decoder, strict as every message's is, refuses until they exist.
+// With turn4 a program may also read dock and fade, the two numbers of a look that goes into the corner
+// (TurnDock). The device hands them over in the last two of the params (DeviceShader), so a program that
+// reads either has two params fewer (MaxDockShaderParams).
 
 // The limits on a shader, the same on the device and in ValidTurnShader.
 const (
@@ -68,6 +66,8 @@ const (
 	// strength, spin, the fixed scale's on/off) and two colours of three.
 	MaxTurnShaderParams = 16
 	MaxTurnShaderParam  = 1000
+	// MaxDockShaderParams is how many a phase gives a shader that reads dock or fade (turn4).
+	MaxDockShaderParams = MaxTurnShaderParams - 2
 	// TurnShaderBands is how many bands of the voice a shader is given, 0 to 1 each: the ring's 18 ticks,
 	// each as high as its band, is what wants them.
 	TurnShaderBands = 18
@@ -156,11 +156,66 @@ var TurnShaderUniforms = []ShaderUniform{
 	{"prm2", "vec4", "params 9 to 12"},
 	{"prm3", "vec4", "params 13 to 16"},
 	{"t0", "sampler2D", "the first named picture, premultiplied RGBA; t1, t2 and t3 are the next ones"},
+	{"dock", "float", "how far the look is on its way into the corner, 0 in the middle to 1 there; 0 for a look that does not dock (turn4)"},
+	{"fade", "float", "how much of the look is there, 1 in full, less as it goes to rest or out; the device dims the colour by itself (turn4)"},
 }
 
-// TurnShaderReserved are the names kept for later levels (see the note at the top of this file): a
-// source that uses one is refused now, so none written now can collide with them then.
-var TurnShaderReserved = []string{"dock", "fade"}
+// The names of turn4, and what the device has in their place.
+const (
+	shaderDock, shaderDockIs = "dock", "prm3.z"
+	shaderFade, shaderFadeIs = "fade", "prm3.w"
+)
+
+func isDockName(s string) bool { return s == shaderDock || s == shaderFade }
+
+// ShaderDocks is whether a source reads dock or fade.
+func ShaderDocks(src string) bool { return DeviceShader(src) != src }
+
+// DeviceShader is a source that passed ValidTurnShader as the device gives it to its drawing helper: dock
+// and fade, outside comments, as the two params they arrive in. A source that reads neither is as it was.
+func DeviceShader(src string) string {
+	var b strings.Builder
+	last, n := 0, len(src)
+	for i := 0; i < n; {
+		switch c := src[i]; {
+		case strings.HasPrefix(src[i:], "//"):
+			for i < n && src[i] != '\n' {
+				i++
+			}
+		case strings.HasPrefix(src[i:], "/*"):
+			end := strings.Index(src[i+2:], "*/")
+			if end < 0 {
+				end = n - i - 4
+			}
+			i = max(i+2, i+2+end+2)
+		case isShaderIdentChar(c):
+			j := i + 1
+			for j < n && isShaderIdentChar(src[j]) {
+				j++
+			}
+			is := ""
+			switch src[i:j] {
+			case shaderDock:
+				is = shaderDockIs
+			case shaderFade:
+				is = shaderFadeIs
+			}
+			if is != "" {
+				b.WriteString(src[last:i])
+				b.WriteString(is)
+				last = j
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	if last == 0 {
+		return src
+	}
+	b.WriteString(src[last:])
+	return b.String()
+}
 
 // Cost is what ValidTurnShader found out about a source that it takes.
 type Cost struct {
@@ -524,6 +579,15 @@ func ValidTurnShader(src string) (Cost, error) {
 	if is.any() {
 		return c, is.err()
 	}
+	if dev := DeviceShader(src); dev != src {
+		// The helper holds what it is given to the same limits.
+		if len(dev) > MaxShaderSource {
+			return c, tooLarge("a shader's source is at most %d bytes with each dock and fade counted as %d; this one is %d", MaxShaderSource, len(shaderDockIs), len(dev))
+		}
+		if n := len(lexShader(dev, &is)); n > MaxShaderTokens {
+			return c, tooLarge("a shader has at most %d tokens with each dock and fade counted as 3; this one has %d", MaxShaderTokens, n)
+		}
+	}
 	return c, nil
 }
 
@@ -636,8 +700,26 @@ func matchShader(toks []shaderTok, is *shaderIssues) ([]int, bool) {
 	return match, true
 }
 
-// isReservedShaderName is whether a name is kept for a later level.
-func isReservedShaderName(s string) bool { return slices.Contains(TurnShaderReserved, s) }
+// dockOnlyRead is whether the dock or fade at i stands where its value is read: not declared, not written,
+// not a part of something else.
+func dockOnlyRead(toks []shaderTok, i int) bool {
+	if i > 0 {
+		p := toks[i-1]
+		if p.kind == tkIdent && p.text != "return" && p.text != "else" || p.text == "." || p.text == "++" || p.text == "--" {
+			return false
+		}
+	}
+	if i+1 < len(toks) {
+		switch n := toks[i+1].text; n {
+		case "(", "[", ".", "++", "--", "=":
+			return false
+		case "==", "!=", "<=", ">=":
+		default:
+			return len(n) < 2 || toks[i+1].kind != tkOp || !strings.HasSuffix(n, "=")
+		}
+	}
+	return true
+}
 
 // checkShaderWords holds each token to the rules that need no structure: the words that are not
 // allowed, the length of names, and how pictures are read.
@@ -653,8 +735,8 @@ func checkShaderWords(toks []shaderTok, is *shaderIssues, c *Cost) {
 			is.add(t.line, "%q is not allowed: %s", t.text, why)
 		case strings.HasPrefix(t.text, "gl_"):
 			is.add(t.line, "%q is not allowed: the shader's pixel is the p that shade() gets", t.text)
-		case isReservedShaderName(t.text):
-			is.add(t.line, "%q is reserved for a later level of this API; use another name", t.text)
+		case isDockName(t.text) && !dockOnlyRead(toks, i):
+			is.add(t.line, "%q is a number the device gives: it is read, never declared or set", t.text)
 		}
 		if len(t.text) > MaxShaderIdent {
 			is.add(t.line, "the name %q… is longer than %d characters", t.text[:MaxShaderIdent], MaxShaderIdent)

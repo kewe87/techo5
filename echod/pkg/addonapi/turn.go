@@ -250,12 +250,42 @@ type TurnPack struct {
 	Words *TurnWords `json:"words,omitempty"`
 	// Font names a font the owner has installed on the setup page (turn2). If the device has no such
 	// font installed, it falls back to its own font silently.
-	Font   string               `json:"font,omitempty"`
+	Font string `json:"font,omitempty"`
+	// Header is a line across the top of the turn's page, which the device draws (turn4, a fork extension).
+	Header *TurnHeader `json:"header,omitempty"`
+	// Dock lets the pictures go into the corner when the answer is a page (turn4, a fork extension).
+	Dock   *TurnDock            `json:"dock,omitempty"`
 	Phases map[string]TurnPhase `json:"phases,omitempty"`
 	// Ring is the look on the light ring, for devices with one (the Dots): listening, thinking and
 	// replying, the phases the ring shows a turn in. A pack may have only Phases (a screen look), only
 	// Ring (a ring look), or both, and one add-on then serves every device.
 	Ring map[string]TurnRing `json:"ring,omitempty"`
+}
+
+// TurnHeader is a line the device draws across the top of the turn's page, in its own colors and face
+// (turn4): Title at the left, with Phase what the turn is doing at the right, in the device's language,
+// and with Rules thin lines to either side of the pictures. The pictures of a look with a header and no
+// words of the turn's are in the middle of the screen, a little over half as high as it.
+type TurnHeader struct {
+	Title string `json:"title,omitempty"`
+	Phase bool   `json:"phase,omitempty"`
+	Rules bool   `json:"rules,omitempty"`
+}
+
+// MaxTurnTitle is the most characters a header's title may have.
+const MaxTurnTitle = 24
+
+// TurnDock is a look that does not give way to a page the answer brings (the forecast, the calendar): its
+// pictures go into the corner and the page comes up beside them, while the device is still talking (turn4).
+// Where the corner is, how big the pictures are in it and how fast they go there is the device's to say. A
+// device that cannot slide them draws the turn and the page as it does for any look.
+//
+// Rest is a turn frame: the still picture that stays in the corner once the talk is over, on the home screen
+// and on the device's pages, where the skin leaves a place for it (pages.layout "command"). Without it, and
+// elsewhere, the pictures fade out. Spin has the still turn once around now and then.
+type TurnDock struct {
+	Rest string `json:"rest,omitempty"`
+	Spin bool   `json:"spin,omitempty"`
 }
 
 // TurnRing is what one phase of a turn shows on the light ring: frames of RingSegments colors each,
@@ -380,6 +410,9 @@ func (p *TurnPack) Names() []string {
 			}
 		}
 	}
+	if p.Dock != nil && p.Dock.Rest != "" && !slices.Contains(out, p.Dock.Rest) {
+		out = append(out, p.Dock.Rest)
+	}
 	slices.Sort(out)
 	return out
 }
@@ -434,6 +467,9 @@ func ValidTurnPackShaders(p *TurnPack, has, hasShader func(string) bool) error {
 		if p.FPS != 0 || p.Heading != nil || p.Words != nil || p.Font != "" {
 			return bad("a pack with no phases for the screen has no fps, heading, words or font")
 		}
+		if p.Header != nil || p.Dock != nil {
+			return bad("a pack with no phases for the screen has no header and does not dock")
+		}
 		return nil
 	}
 	if p.Over != "" && (len(p.Over) > MaxTurnOver || !validTurnOver(p.Over)) {
@@ -472,6 +508,9 @@ func ValidTurnPackShaders(p *TurnPack, has, hasShader func(string) bool) error {
 		if strings.TrimSpace(p.Font) == "" {
 			return bad("a pack's font is blank")
 		}
+	}
+	if err := validTurnHeaderDock(p, has); err != nil {
+		return err
 	}
 	if _, ok := p.Phases[TurnListening]; !ok {
 		return bad("a pack needs the %s phase; the others borrow from it", TurnListening)
@@ -563,6 +602,41 @@ func validRing(ring map[string]TurnRing) error {
 
 // bad is a bad_request.
 func bad(format string, a ...any) *Error { return Errorf(CodeBadRequest, format, a...) }
+
+// validTurnHeaderDock checks a pack's header and dock (turn4).
+func validTurnHeaderDock(p *TurnPack, has func(string) bool) error {
+	if p.Header == nil && p.Dock == nil {
+		return nil
+	}
+	if p.OverPage() {
+		return bad("a header and a dock are for a look on the turn's own page, not for one laid over a page")
+	}
+	if h := p.Header; h != nil {
+		if h.Title == "" && !h.Phase && !h.Rules {
+			return bad("a pack's header is empty: it has a title, the phase or the rules")
+		}
+		if h.Title != "" {
+			if err := words("a header's title", h.Title, MaxTurnTitle, false); err != nil {
+				return err
+			}
+			if strings.TrimSpace(h.Title) == "" {
+				return bad("a header's title is blank")
+			}
+		}
+	}
+	if d := p.Dock; d != nil {
+		if d.Spin && d.Rest == "" {
+			return bad("a look that spins at rest needs a picture to rest with (rest)")
+		}
+		if d.Rest != "" && !ValidName(d.Rest) {
+			return bad("the dock rests with %q, which is not a frame's name", d.Rest)
+		}
+		if d.Rest != "" && has != nil && !has(d.Rest) {
+			return bad("the dock rests with the frame %q, which the add-on has not put (turn.frame)", d.Rest)
+		}
+	}
+	return nil
+}
 
 // validTurnHeading checks a pack's per-phase heading settings (turn2).
 func validTurnHeading(h *TurnHeading) error {

@@ -52,6 +52,30 @@ func (st *turnStore) readsFrame(name string) bool {
 	return false
 }
 
+// dockParams holds the phases of p to the fewer params a shader that reads dock or fade is given (turn4),
+// with the shader name as source where it is being put. Under the server's mu.
+func (st *turnStore) dockParams(p *addonapi.TurnPack, name, source string) error {
+	if p == nil {
+		return nil
+	}
+	for phase, ph := range p.Phases {
+		if ph.Shader == nil || len(ph.Shader.Params) <= addonapi.MaxDockShaderParams {
+			continue
+		}
+		src := source
+		if k := st.shaders[ph.Shader.Name]; ph.Shader.Name != name {
+			if k == nil {
+				continue
+			}
+			src = k.source
+		}
+		if addonapi.ShaderDocks(src) {
+			return bad("the %s phase gives the shader %q %d params, and one that reads dock or fade is given at most %d", phase, ph.Shader.Name, len(ph.Shader.Params), addonapi.MaxDockShaderParams)
+		}
+	}
+	return nil
+}
+
 // TurnFrames is a pack and the bytes of every frame it names, by name, with a key that names each
 // frame's bytes (the same bytes, the same key), as the display reads them. Shaders are the drawing
 // programs the add-on put, by name, and ShaderFrames the frames they read that the pack does not name.
@@ -161,6 +185,10 @@ func (s *Server) turnOp(a *addon, req addonapi.Request) (any, error) {
 			s.mu.Unlock()
 			return nil, err
 		}
+		if err := st.dockParams(&p, "", ""); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
 		st.pack = &p
 		st.gen++
 		s.mu.Unlock()
@@ -240,6 +268,10 @@ func (s *Server) turnShader(a *addon, sink Turn, req addonapi.Request) (any, err
 		return nil, addonapi.Errorf(addonapi.CodeTooLarge,
 			"the add-on's shaders would read %d bytes of pictures with this one, and at most %d is allowed (four bytes a pixel)",
 			used, addonapi.MaxShaderTextureBudget)
+	}
+	if err := st.dockParams(st.pack, t.Name, t.Source); err != nil {
+		s.mu.Unlock()
+		return nil, err
 	}
 	if st.shaders == nil {
 		st.shaders = map[string]*keptShader{}

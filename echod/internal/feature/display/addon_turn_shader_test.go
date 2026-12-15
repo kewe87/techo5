@@ -180,7 +180,7 @@ func TestAnAddonsFramesAreDrawnWhereItsProgramMayNotRun(t *testing.T) {
 	t.Run("elsewhere", func(t *testing.T) {
 		k := ready(t)
 		k.g.begin(image.NewRGBA(k.r.dst.Rect))
-		if k.g.claim(k.r.dst, k.r.dst.Rect, &eqView{phase: "replying", style: shaderTestStyle}, k.v, false, k.now) {
+		if k.g.claim(k.r.dst, turnPlace{at: turnBandSquare(k.r.dst.Rect), fade: 1}, &eqView{phase: "replying", style: shaderTestStyle}, k.v, false, k.now) {
 			t.Error("a picture not for the screen was given a program")
 		}
 	})

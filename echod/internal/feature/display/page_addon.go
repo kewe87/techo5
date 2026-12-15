@@ -58,10 +58,14 @@ func (d *Display) addonAnswersLocked(id string, turn bool, now time.Time) {
 	d.dock.answer, d.dock.shown = answerRef{kind: "addon", owner: id, at: now}, false
 }
 
-// dockOffered is whether the Jarvis dock is in force: the ring is the turn screen, and it glows on the
-// ground it has.
+// dockOffered is whether the dock is in force: the turn screen is the Jarvis ring, and it glows on the ground it
+// has, or an add-on's look that docks and may be drawn by its programs (turn_dock_gpu.go).
 func dockOffered(now time.Time) bool {
-	return equalizerOn() && turnStyleValue() == "jarvis" && fxOverlayReady() && dockGlows(now)
+	if !equalizerOn() || !fxOverlayReady() {
+		return false
+	}
+	style := turnStyleValue()
+	return style == "jarvis" && dockGlows(now) || packMayDock(style, now)
 }
 
 // dockHasTurnLocked is whether the dock has an answer's page to take care of: the turn and the page are

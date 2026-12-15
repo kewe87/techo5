@@ -277,3 +277,50 @@ func TestValidTurnPackTurn2(t *testing.T) {
 		}
 	}
 }
+
+// A header and a dock are held to their rules, and the rest picture is one of the pack's frames.
+func TestTurnPackHeaderAndDock(t *testing.T) {
+	has := func(n string) bool { return n == "a" || n == "still" }
+	pack := func(json string) *TurnPack {
+		var p TurnPack
+		if err := Unmarshal([]byte(`{"place":"above","words":"none","phases":{"listening":{"frames":["a"],"fps":1}}`+json+`}`), &p); err != nil {
+			t.Fatalf("%s: %v", json, err)
+		}
+		return &p
+	}
+	for _, ok := range []string{
+		``, `,"header":{"title":"AURA"}`, `,"header":{"phase":true,"rules":true}`, `,"dock":{}`,
+		`,"dock":{"rest":"still"}`, `,"header":{"title":"AURA","phase":true},"dock":{"rest":"still","spin":true}`,
+	} {
+		if err := ValidTurnPack(pack(ok), has); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for js, why := range map[string]string{
+		`,"header":{}`:                          "is empty",
+		`,"header":{"title":"  "}`:              "is blank",
+		`,"dock":{"spin":true}`:                 "needs a picture",
+		`,"dock":{"rest":"gone"}`:               "has not put",
+		`,"dock":{"rest":"No"}`:                 "not a frame's name",
+		`,"over":"page","dock":{}`:              "laid over a page",
+		`,"over":"cue","header":{"phase":true}`: "laid over a page",
+	} {
+		if err := ValidTurnPack(pack(js), has); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v, want %q", js, err, why)
+		}
+	}
+	long := pack(`,"header":{"title":"` + strings.Repeat("A", MaxTurnTitle+1) + `"}`)
+	if err := ValidTurnPack(long, has); CodeOf(err) != CodeTooLarge {
+		t.Errorf("a long title: %v", err)
+	}
+	if got := pack(`,"dock":{"rest":"still"}`).Names(); len(got) != 2 || got[1] != "still" {
+		t.Errorf("the pack's frames are %v", got)
+	}
+	ring := &TurnPack{Ring: map[string]TurnRing{TurnListening: {Frames: [][]string{make([]string, RingSegments)}, FPS: 1}}, Dock: &TurnDock{}}
+	for i := range ring.Ring[TurnListening].Frames[0] {
+		ring.Ring[TurnListening].Frames[0][i] = "000000"
+	}
+	if err := ValidTurnPack(ring, has); err == nil {
+		t.Error("a look for the light ring alone docks")
+	}
+}

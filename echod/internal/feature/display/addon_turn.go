@@ -67,7 +67,8 @@ type turnPackView struct {
 
 // turnShaderView is one of a pack's programs: its source, and the frames it reads, decoded.
 type turnShaderView struct {
-	source   string
+	source   string // as the GPU's helper is given it (addonapi.DeviceShader)
+	docks    bool   // it reads dock or fade: the last two params are those
 	textures []turnShaderTexture
 }
 
@@ -309,7 +310,7 @@ func decodeTurnShaders(id string, tf addonhost.TurnFrames, frames map[string]*im
 	out := map[string]turnShaderView{}
 	gens := map[string]turnShaderTexture{}
 	for name, sh := range tf.Shaders {
-		view, ok := turnShaderView{source: sh.Source}, true
+		view, ok := turnShaderView{source: addonapi.DeviceShader(sh.Source), docks: addonapi.ShaderDocks(sh.Source)}, true
 		for _, n := range sh.Textures {
 			t, have := gens[n]
 			if !have {
@@ -510,6 +511,9 @@ func drawTurnPack(dst *image.RGBA, band image.Rectangle, v *turnPackView, phase 
 	drawTurnPackFaded(dst, band, v, phase, failed, ev, now, 1)
 }
 
+// turnNightDim is what a look without night frames is dimmed to at night, of 255.
+const turnNightDim = 140
+
 // drawTurnPackFaded is drawTurnPack with the pictures shown alpha of the way, 0 to 1: a look laid over
 // Rainbow comes and goes with its light (render_rainbow_pack.go).
 func drawTurnPackFaded(dst *image.RGBA, band image.Rectangle, v *turnPackView, phase string, failed bool, ev *eqView, now time.Time, alpha float64) {
@@ -525,7 +529,7 @@ func drawTurnPackFaded(dst *image.RGBA, band image.Rectangle, v *turnPackView, p
 	frames, dim := turnPackTimed(v, ph, ev.night, now)
 	a := min(alpha, 1)
 	if dim {
-		a *= 140.0 / 255
+		a *= float64(turnNightDim) / 255
 	}
 	put := func(f *image.RGBA, weight float64) {
 		var mask image.Image

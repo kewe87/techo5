@@ -18,9 +18,13 @@ func (r *renderer) dockCompose(s scene) {
 		return
 	}
 	v := dk.ring
+	c := composeIn{springs: dk.out.Springs, layer: true, keep: dk.keep, tag: dockTag(dk.out.State, v.phase), canvas: dk.out.Page}
+	if p := addonTurnPack(v.style); packDocks(p) {
+		r.packDockCompose(s, p, c)
+		return
+	}
 	ground := dockGround(v)
 	band := r.jarvisBand("")
-	c := composeIn{springs: dk.out.Springs, layer: true, keep: dk.keep, tag: dockTag(dk.out.State, v.phase), canvas: dk.out.Page}
 	if !r.jarvisCompose(s, v, band, ground, c) {
 		drawJarvis(r.dst, band, v, false, s.now, ground)
 	}

@@ -211,6 +211,9 @@ func (st *turnStore) pageShaders(names []string) (map[string]string, error) {
 		if len(k.textures) > 0 {
 			return nil, bad("the skin pack is refused: its pages name the shader %q, which reads pictures; a page's animation has none", n)
 		}
+		if addonapi.ShaderDocks(k.source) {
+			return nil, bad("the skin pack is refused: its pages name the shader %q, which reads dock or fade; a page's animation does not dock", n)
+		}
 		out[n] = k.source
 	}
 	return out, nil

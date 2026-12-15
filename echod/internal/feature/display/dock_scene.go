@@ -60,6 +60,7 @@ type dockState struct {
 	waitSince time.Time // when the machine's page was first asked of the canvas and not drawn
 	active    bool      // a talk was on in the last frame
 	ran       bool      // the machine was in during the talk that is on or has just been
+	paged     bool      // ... and had a page
 	lastNow   time.Time // the last frame's time: what the canvas's record is looked up by
 }
 
@@ -182,7 +183,7 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	}
 	blocked := dk.blocked || s.call.Phase != phone.Idle || s.ring.any()
 	before := dk.out
-	rest, restShown := commandOn(), false
+	rest, restShown := commandOn() && !restLookNow().none(), false
 	if rest && d.r != nil {
 		// The ring at rest the last frame drew in its field: a talk begins from it (page_ring.go).
 		restShown = d.r.restSeenAt() == ringFieldFor(d.r.w, d.r.h)
@@ -230,7 +231,7 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 		dk.answer, dk.shown, dk.waitSince = answerRef{}, false, time.Time{}
 	}
 	if out.Active && !dk.active {
-		dk.ran = false // a new talk
+		dk.ran, dk.paged = false, false // a new talk
 	}
 	dk.active = out.Active
 	if out.State != dockNone {
@@ -255,7 +256,9 @@ func (d *Display) dockScene(s *scene, view voice.State, at, now time.Time) {
 	dk.pageUp, dk.holds = pageWanted, pageWanted && out.HoldsPage
 	dockHolds.Store(dk.holds)
 	dk.out, dk.lastNow = out, now
-	ran := dk.ran
+	dk.paged = dk.paged || pageWanted
+	// A look with the turn's words on its page leaves them there when it has gone out, unless a page came.
+	ran := dk.ran && (dk.paged || turnCentered())
 	d.mu.Unlock()
 
 	if out.State != before.State && gpu.StatsOn() {

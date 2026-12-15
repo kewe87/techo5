@@ -129,8 +129,10 @@ func TestShaderRules(t *testing.T) {
 		{"the canvas", "vec4 shade(vec2 p) { return texture2D(canvas, p / csize); }\n", []string{`"canvas" is not allowed`, `"csize" is not allowed`, "texture2D reads one of t0 to t3"}},
 		{"out parameter", "void f(out float x) { x = 1.0; }\n" + tiny, []string{`"out" is not allowed`}},
 		{"inout parameter", "void f(inout float x) { x = 1.0; }\n" + tiny, []string{`"inout" is not allowed`}},
-		{"dock is kept", "vec4 shade(vec2 p) { float dock = 1.0; return vec4(dock); }\n", []string{`"dock" is reserved`}},
-		{"fade is kept", "vec4 shade(vec2 p) { return vec4(0.0) * fade; }\n", []string{`"fade" is reserved`}},
+		{"dock declared", "vec4 shade(vec2 p) { float dock = 1.0; return vec4(dock); }\n", []string{`"dock" is a number the device gives`}},
+		{"fade a parameter", "float f(float fade) { return 1.0; }\nvec4 shade(vec2 p) { return vec4(f(0.0)); }\n", []string{`"fade" is a number the device gives`}},
+		{"fade set", "vec4 shade(vec2 p) { fade *= 2.0; return vec4(0.0); }\n", []string{`"fade" is a number the device gives`}},
+		{"dock counted", "vec4 shade(vec2 p) { return vec4(dock++); }\n", []string{`"dock" is a number the device gives`}},
 		{"a name like fade", "vec4 shade(vec2 p) { float faded = 1.0; return vec4(faded); }\n", nil},
 
 		// Loops.
@@ -472,15 +474,9 @@ func TestTurnShaderWire(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"cost":143,"budget":2000,"draws":"frames","later":true}`), &res); err != nil || res.Cost != 143 || res.Draws != TurnDrawsFrames {
 		t.Errorf("%v %+v", err, res)
 	}
-	for _, u := range TurnShaderUniforms {
-		if isReservedShaderName(u.Name) {
-			t.Errorf("%s is given and reserved", u.Name)
-		}
-	}
 }
 
-// Every name the device gives a shader is one the source may use, and every one it keeps for later is
-// one it may not.
+// Every name the device gives a shader is one the source may use.
 func TestShaderUniformsAreUsable(t *testing.T) {
 	for _, u := range TurnShaderUniforms {
 		if u.Type == "sampler2D" {
@@ -488,8 +484,35 @@ func TestShaderUniformsAreUsable(t *testing.T) {
 		}
 		wantOK(t, "vec4 shade(vec2 p) { return vec4("+u.Name+"); }\n")
 	}
-	for _, n := range TurnShaderReserved {
-		wantIssue(t, "vec4 shade(vec2 p) { return vec4("+n+"); }\n", fmt.Sprintf("%q is reserved", n))
+}
+
+// dock and fade reach the helper as the two params they arrive in, and nothing else of a source changes.
+func TestDeviceShader(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{tiny, tiny},
+		{"// dock\nvec4 shade(vec2 p) { /* fade */ return vec4(dockx, fade_, 0.0, 0.0); }\n", ""},
+		{"vec4 shade(vec2 p) { return vec4(mix(1.0, 0.5, dock))*fade; } // fade", "vec4 shade(vec2 p) { return vec4(mix(1.0, 0.5, prm3.z))*prm3.w; } // fade"},
+		{"dock", "prm3.z"},
+		{"a/*x*/dock/**/fade", "a/*x*/prm3.z/**/prm3.w"},
+	} {
+		if c.want == "" {
+			c.want = c.src
+		}
+		if got := DeviceShader(c.src); got != c.want {
+			t.Errorf("%q becomes %q, want %q", c.src, got, c.want)
+		}
+		if ShaderDocks(c.src) != (c.want != c.src) {
+			t.Errorf("%q docks: %v", c.src, ShaderDocks(c.src))
+		}
+	}
+	// What the checker takes it also takes as the helper is given it.
+	src := "vec4 shade(vec2 p) { if (dock >= 0.5) return vec4(fade); return vec4(fade * (1.0 - dock)); }\n"
+	wantOK(t, src)
+	wantOK(t, DeviceShader(src))
+	long := "vec4 shade(vec2 p) { return vec4(dock); }\n"
+	long += "//" + strings.Repeat("x", MaxShaderSource-len(long)-2)
+	if _, err := ValidTurnShader(long); CodeOf(err) != CodeTooLarge {
+		t.Errorf("a source that is past the limit as the helper has it: %v", err)
 	}
 }
 

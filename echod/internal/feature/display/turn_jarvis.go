@@ -127,9 +127,16 @@ const jarvisArcSpeed = 0.7
 // request that failed stays up as long as an answer would, for its line to be read.
 const jarvisAfter = 1500 * time.Millisecond
 
-// jarvisOver is whether a turn that ended since ago, failed or not, is done with in the Jarvis style.
+// turnCentered is whether the turn screen chosen is a picture in the middle of the screen with none of the
+// turn's words: the Jarvis ring, and an add-on's look made so (packCentered).
+func turnCentered() bool {
+	style := turnStyleValue()
+	return style == "jarvis" || packCentered(addonTurnPack(style))
+}
+
+// jarvisOver is whether a turn that ended since ago, failed or not, is done with on such a screen.
 func jarvisOver(failed string, since time.Duration) bool {
-	return failed == "" && since >= jarvisAfter && turnStyleValue() == "jarvis"
+	return failed == "" && since >= jarvisAfter && turnCentered()
 }
 
 // jarvisNow moves the ring kept toward target, by how long it has been since the last frame, and
@@ -215,6 +222,11 @@ func jarvisWord(phase string, failed bool, now time.Time) string {
 // the rule under them, as the ring's lines are drawn at that moment (jarvisColors).
 func jarvisInks(night bool, ground color.RGBA) (name, word, rule color.RGBA, glows bool) {
 	line, hot, glows, gain := jarvisColors(night, jarvisState.look.warn, ground)
+	return hudInks(line, hot, glows, gain, night, ground)
+}
+
+// hudInks are jarvisInks for a header in the colors given.
+func hudInks(line, hot color.RGBA, glows bool, gain float64, night bool, ground color.RGBA) (name, word, rule color.RGBA, glow bool) {
 	if !glows {
 		return mix(ground, line, 0.75), line, line, false
 	}

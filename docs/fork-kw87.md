@@ -144,6 +144,12 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
   check on the device; everywhere else, and whenever it may not run (too slow, hot, night), the phase's pictures
   are drawn. Experimental: how warm it
   makes the device over a long time has not been measured. See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
+- **A look goes into the corner when the answer is a page (`turn4`), not upstream's API**: a look whose every phase
+  has a checked drawing program may ask to dock instead of giving way to the forecast or the calendar, may leave a
+  still there after the talk, and may have a line across the top that the device draws. The device puts the frame
+  together and moves the square; the program is told how far it is. A look that asks for none of this is drawn as
+  before. Checked against a reference on a software GL, not yet on a device. See
+  [turn4](addon-api.md#turn4-into-the-corner-and-a-header-a-fork-extension).
 
 ### The wake word during replies
 

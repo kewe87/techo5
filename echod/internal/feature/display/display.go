@@ -4043,7 +4043,7 @@ func (d *Display) frame() (next time.Duration) {
 		// The small ring turns: the page is in the canvas, or is drawn for it once a second.
 		d.clockDrawn = ""
 		if s.spin.keep {
-			d.r.spinRing(d.r.restSeenAt(), now, s.spin)
+			d.r.spinRest(d.r.restSeenAt(), now, s.spin)
 			d.dev.SetOverlay(fxOverlayTake())
 			if err := d.dev.Present(); err != nil {
 				slog.Warn("presenting the frame failed", "err", err)

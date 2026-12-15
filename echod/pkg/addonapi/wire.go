@@ -59,6 +59,9 @@ const (
 	// LevelTurn3 is a fork extension, not part of the upstream API: a small drawing program for a turn
 	// look (turn.shader, shader.go), beside turn.style, with the fallback of the look's own frames.
 	LevelTurn3 = "turn3"
+	// LevelTurn4 is a fork extension, not part of the upstream API: a turn look that goes into the corner
+	// when the answer is a page, and one with a header of the device's (TurnPack.Dock and Header, turn.go).
+	LevelTurn4 = "turn4"
 	// LevelPage1 is the page's options: a page on the whole screen (screen.full), and an add-on whose
 	// tile is left out of the drawer's Add-ons tab (addon.json's "drawer": false).
 	LevelPage1 = "page1"

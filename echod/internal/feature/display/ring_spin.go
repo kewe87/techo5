@@ -96,7 +96,7 @@ func (d *Display) ringSpinMay(s *scene, on, night bool, now time.Time) bool {
 	switch {
 	case d.r == nil || !commandOn() || d.r.restSeenAt().Empty() || animBlocked(*s, on, night):
 		return false
-	case !fxOverlayReady() || !dockGlows(now):
+	case !fxOverlayReady() || !restSpins(now):
 		return false
 	case d.r.artDrawn || s.showWeather && s.sky != fxNone || s.showRadar && len(s.radar.Frames) > 1:
 		return false
@@ -106,11 +106,29 @@ func (d *Display) ringSpinMay(s *scene, on, night bool, now time.Time) bool {
 	return d.anim == nil || !d.anim.running()
 }
 
+// restSpins is whether what rests in the corner turns: the ring where it glows, a look's still where it says so.
+func restSpins(now time.Time) bool {
+	l := restLookNow()
+	if l.pack != nil {
+		return l.pack.pack.Dock.Spin
+	}
+	return l.ring && dockGlows(now)
+}
+
 // running is whether an animation is on a page.
 func (a *animator) running() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.state != animOff
+}
+
+// spinRest has the GPU draw what rests in the field, as far around as the turn is.
+func (r *renderer) spinRest(field image.Rectangle, now time.Time, v spinView) {
+	if l := restLookNow(); l.pack != nil {
+		r.spinStill(l.pack, field, v)
+		return
+	}
+	r.spinRing(field, now, v)
 }
 
 // spinRing has the GPU draw the ring in the field, as far around as the turn is, over the page in the canvas.

@@ -4,6 +4,7 @@
 // refCompose (dock_compose_test.go) says, at the pixels it names.
 //
 //	JARVIS_GLSL_DUMP=/tmp/glsl go test -run TestDumpCompositor ./internal/feature/display    (echod/)
+//	DOCK_GLSL_DUMP=/tmp/glsl go test -run TestDumpDockFrame ./internal/feature/display    (an add-on's look's)
 //	cc -O2 -I/usr/include/libdrm -o test_fxshader test_fxshader.c -lEGL -lGLESv2 -lgbm -ldrm
 //	EGL_PLATFORM=surfaceless ./test_fxshader /tmp/glsl [/tmp/glsl/out]
 //
@@ -46,9 +47,9 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	const char *dir = argv[1];
-	int w, h, sw, sh, np;
+	int w, h, sw, sh, np, side = 0; // side is the second picture's (still.rgba), where the program has one
 	char *meta = (char *)slurp(dir, "meta.txt", NULL);
-	if (sscanf(meta, "%d %d %d %d %d", &w, &h, &sw, &sh, &np) != 5)
+	if (sscanf(meta, "%d %d %d %d %d %d", &w, &h, &sw, &sh, &np, &side) < 5)
 		return 2;
 	char *src = (char *)slurp(dir, "frame.glsl", NULL);
 	unsigned char *page = slurp(dir, "page.rgba", NULL);
@@ -87,6 +88,13 @@ int main(int argc, char **argv)
 	g.fx_tex[0] = texture();
 	glBindTexture(GL_TEXTURE_2D, g.fx_tex[0]);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, sw, sh, 0, GL_RGBA, GL_UNSIGNED_BYTE, strip);
+	if (side) {
+		g.fx_tex[1] = texture();
+		glBindTexture(GL_TEXTURE_2D, g.fx_tex[1]);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, side, side, 0, GL_RGBA, GL_UNSIGNED_BYTE, slurp(dir, "still.rgba", NULL));
+	}
 
 	size_t n = strlen(fs_fx_head) + strlen(src) + strlen(fs_fx_tail) + 1;
 	char *fs = malloc(n);
@@ -127,7 +135,7 @@ int main(int argc, char **argv)
 		glUniform1f(glGetUniformLocation(prog, "rotated"), 0);
 		panel_uniforms(prog);
 		g.fx_t0 = now_ms() - t * 1000;
-		fx_draw_with(prog, 1, np, params);
+		fx_draw_with(prog, side ? 3 : 1, np, params);
 		glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
 		if (glGetError() != GL_NO_ERROR) {
 			fprintf(stderr, "case %d: GL error\n", c);

@@ -212,7 +212,7 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 		}
 		if hasEqualizer && hasMicrophone() {
 			rows = append(rows, settingRow{id: "turnstyle", label: tr("turn_screen"), sub: tr("classic_or_a_picture_that_moves_with_the_voice"), kind: ctlChoice, value: currentTurnStyle().label})
-			if hasTurnHeard && turnStyleValue() == "jarvis" {
+			if hasTurnHeard && turnCentered() {
 				rows = append(rows, settingRow{id: "turnheard", label: tr("turn_heard"), sub: tr("turn_heard_sub"), kind: ctlToggle, on: config.Get().Screen.TurnHeard})
 			}
 		}

@@ -306,3 +306,37 @@ func TestTurnShaderNoScreen(t *testing.T) {
 		t.Errorf("a pack naming a shader on a device with no screen: %v", err)
 	}
 }
+
+// A program that reads dock or fade is given two params fewer, whichever of the program and the pack comes last.
+func TestTurnShaderDockParams(t *testing.T) {
+	pack := func(n int) addonapi.TurnPack {
+		return addonapi.TurnPack{Place: addonapi.TurnAbove, Phases: map[string]addonapi.TurnPhase{
+			addonapi.TurnListening: {Frames: []string{"a"}, FPS: 1, Shader: &addonapi.TurnShaderRef{Name: "ring", Params: make([]float64, n)}},
+		}}
+	}
+	const docks = "vec4 shade(vec2 p) { return vec4(dock * fade); }\n"
+	const plain = "vec4 shade(vec2 p) { return vec4(level); }\n"
+	r := newRig(t, everything)
+	r.s.SetTurn(&shaderSink{})
+	c := r.dial()
+	putFrames(t, c, 50, "a")
+	put := func(src string) error { _, err := c.PutTurnShader(ctx(t), "ring", src, nil); return err }
+	if err := put(docks); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetTurnPack(ctx(t), pack(addonapi.MaxDockShaderParams)); err != nil {
+		t.Errorf("%d params: %v", addonapi.MaxDockShaderParams, err)
+	}
+	if err := c.SetTurnPack(ctx(t), pack(addonapi.MaxTurnShaderParams)); code(err) != addonapi.CodeBadRequest {
+		t.Errorf("%d params: %v", addonapi.MaxTurnShaderParams, err)
+	}
+	if err := put(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetTurnPack(ctx(t), pack(addonapi.MaxTurnShaderParams)); err != nil {
+		t.Errorf("a program that does not dock: %v", err)
+	}
+	if err := put(docks); code(err) != addonapi.CodeBadRequest {
+		t.Errorf("a docking program under a pack with every param: %v", err)
+	}
+}
