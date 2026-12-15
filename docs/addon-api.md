@@ -111,7 +111,7 @@ Each is one line on the consent screen, word for word:
 | `screen.hold` | **Holds the screen on its page when Home Assistant asks, with touches going only to its page and swipes nowhere; hold both volume buttons for 5 seconds or use this page to end it.** | `screen.hold`, `screen.release` (requires `screen1` and `hold1`; only beside `screen` and a command or `switch` entity; not on the Dots or the Skylight Calendar 15) |
 | `panel` | **Takes the whole screen to run its own display, receiving touches and playing audio through this device; swipe down from the top edge, hold both volume buttons for 5 seconds, or use this page to leave it.** | `panel.take`, `panel.release`; `panel.state`, `panel.touch`, `panel.key`, `panel.input` events and `audio.sock` (requires `screen1` and `panel1`; only beside `screen`; not on the Dots) |
 | `turn.style` | Adds its own look for voice turns, on the screen or the light ring, shown while you talk to this device. It never sees what is said. | `turn.frame`, `turn.pack`, `turn.clear` (requires `turn1`; the screen look on the Shows and the Spot, the ring look on the Dots) |
-| `turn.shader` | **Runs its own small drawing program on the graphics chip for its look while you talk to this device. It draws only inside a square, never sees the screen, the camera or what is said, and the device shows plain pictures instead if it is slow or fails.** | `turn.shader` (fork extension, requires `turn1` and `turn3`; needs `turn.style` too; no device draws the program yet, see [turn3](#turn3-drawing-programs-turnshader-a-fork-extension)) |
+| `turn.shader` | **Runs its own small drawing program on the graphics chip for its look while you talk to this device. It draws only inside a square, never sees the screen, the camera or what is said, and the device shows plain pictures instead if it is slow or fails.** | `turn.shader` (fork extension, requires `turn1` and `turn3`; needs `turn.style` too; drawn by the 2nd gen Show 8, plain pictures elsewhere, see [turn3](#turn3-drawing-programs-turnshader-a-fork-extension)) |
 | `screen.skin` | Adds its own skin for the whole screen: colors, cards and a picture behind them, chosen with the Skin setting. It sees nothing on the screen. | `skin.file`, `skin.pack`, `skin.clear` (requires `skin1`; the Shows and the Spot; refused on the Dots) |
 | `voice.events` | Knows when somebody talks to this device (listening, thinking, answering), never what is said. | `voice.status`; the `voice` event (stage 3, requires `voice1`); the `turn` and `near_miss` events (stage 4, requires `device1`) |
 | `voice.transcripts` | **Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.** | the words in the `voice` event (stage 3, requires `voice1`; only beside `voice.events`) |
@@ -1142,13 +1142,9 @@ Classic until the next `turn.pack`.
 > (it does not know the key), and its catalog skips a version that requires `turn3`. Nothing here is
 > promised to upstream.
 >
-> **Not drawn on a device yet.** This level is the wire and the checker: a device takes the program,
-> checks it and keeps it, and always answers `"draws": "frames"`. The graphics helper has learned to draw
-> a program (it holds each one to these rules again, runs it in a square of its own and nowhere else, and
-> is tested against a software renderer), but the daemon does not give it one yet, and will not until the
-> parts that measure a program and guard against a slow one are there; until then the phase's frames are
-> what is shown, as the fallback below says. Nothing here has been drawn on a device, and the fake daemon
-> has no GPU either.
+> **Experimental.** A Show whose GPU draws its panel (in this fork that is the 2nd gen Show 8) runs a
+> program once it has passed a check there. The limits for time and heat are careful guesses, not measured
+> yet. The Spot, the Shows with the old Mali kernel driver and the fake daemon draw the phase's frames.
 
 An add-on with `turn.shader` (which needs `turn.style` as well, and `turn1`/`turn3` in its catalog entry's
 `requires`) may give the device a **shader**: a small fragment program in GLSL ES 1.00 that draws a phase
@@ -1176,8 +1172,8 @@ shaders at once, and the pictures of all of them together may take at most 6 MiB
 for `turn.frame`, four bytes a pixel, once however many shaders read it).
 
 It answers `{"cost": 143, "budget": 2000, "draws": "frames"}`: the estimated cost against what a program
-may cost, and what this device would draw it with, `"gpu"` or `"frames"`. **For now `draws` is always
-`"frames"`**, because no device draws programs yet; later it says `"gpu"` where one does. A client leaves a
+may cost, and what this device would draw it with, `"gpu"` or `"frames"`. `"gpu"` is what the device can do, not a
+promise: the program still has its check ahead, and `turn.shader.state` says how that went. A client leaves a
 field it does not know alone, as more may come.
 
 A refused put is `bad_request` with every reason and its line (`line 7: "while" is not allowed; line 9: ...`,
@@ -1249,14 +1245,28 @@ same in the daemon, in the fake daemon and in an add-on's own tests, before anyt
 | Cost | each operator and call counts 1, `sin cos tan asin acos atan pow exp exp2 log log2 sqrt inversesqrt normalize length distance mod` count 4, `texture2D` 8, a call of one of the source's own functions what its body costs, all times the runs of the loops round it; at most 2000, so functions that call one another in loops, or fan out into calls with no loop at all, are held to the same bound as one loop. The graphics helper checks a program again with the same rules, and both are tested with the same sources |
 
 It checks what can be checked from the text. It does not say whether the source is GLSL (the device's
-compiler decides that) or how long it takes on the chip. That is for the part that follows, and what is
-planned for it, none of it built yet, is that a device measures it and draws the frames instead for a
-program that is too slow, fails to compile or fails any other way, at night, when the device is hot, and
-on devices whose graphics driver is not one it trusts with a program (a Spot, and the Shows with the old
-Mali kernel driver, to begin with). `turn.shader.state` (`{"name": "ring", "state": "checking|ready|refused|off", "reason":
-"slow|compile|probe|device|night|heat"}`) is what a device will say of a program as it learns; the event
-is defined, and **this level sends none**. An add-on treats a state or a reason it does not know as a
-reason to expect frames.
+compiler decides that) or how long it takes on the chip. The device finds that out, and draws the phase's
+**frames** instead of its program whenever one of these holds:
+
+- The program has not passed the device's own check yet. It compiles the program and measures it in a
+  process of its own, between turns, for the look that is chosen, and at most once a minute for an add-on.
+- The program was too slow, does not compile, or the graphics helper died with it. The device remembers that
+  by the source, so a changed program is a new one.
+- It is night, the device is hot, or the program has been drawn for two minutes on end.
+- The GPU does not draw the panel, or it is behind the old Mali kernel driver.
+- Something is drawn over the turn's page, such as the volume or a notification.
+- The look is laid over a page (`over`): the listening light and the captions stay above its pictures.
+
+A program is drawn in the middle of the place its frames would have, in a square of at most 600 pixels a
+side, over the page. The device gives it the voice about ten times a second, and the chip draws it up to 30
+times a second, so `time` runs smoothly and `level` and `bands` move in steps. A picture of the screen (a
+screenshot) does not show it.
+
+The device says what becomes of a program in `turn.shader.state`, to the add-on it belongs to:
+`{"name": "ring", "state": "checking|ready|refused|off", "reason": "slow|compile|probe|device|night|heat"}`.
+`checking` and `ready` have no reason. `refused` is for good, `off` for now; `slow` with `off` is the two
+minutes. It comes when that changes, and again after a `turn.pack`. An add-on treats a state or a reason it
+does not know as a reason to expect frames.
 
 To check a source in an add-on's own tests, call `addonapi.ValidTurnShader(source)`, which returns the
 estimated `Cost` or an error; `mkcatalog -shader FILE` does it for a file. The catalog never holds a

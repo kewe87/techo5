@@ -3,16 +3,37 @@ package addonhost
 import (
 	"testing"
 
+	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi/serve"
 )
 
-// The device's turn side does not tell the add-on server that it draws a shader (serve.TurnShaders): so
-// every turn.shader is answered "draws": "frames", whatever the display or the graphics helper can do. A
-// later step that draws shaders on a device changes this on purpose, together with the guard and the
-// measurement it needs (see hardware/gpu's TestNothingGivesAnAddonShaderToTheHelperYet).
-func TestTheHostAnswersFramesForEveryShader(t *testing.T) {
-	var side serve.Turn = turnFanout{}
-	if _, ok := side.(serve.TurnShaders); ok {
-		t.Error("the host's turn side takes shaders: add-ons would be told they are drawn on the GPU")
+type plainScreen struct{}
+
+func (plainScreen) TurnChanged(string) {}
+
+type gpuScreen struct{ plainScreen }
+
+func (gpuScreen) TurnShaderPut(_, _ string, _ addonapi.Cost) string { return addonapi.TurnDrawsGPU }
+
+// A program put is answered with what the display would draw it with, and with "frames" where there is no
+// display or one that draws no programs (a Spot, a Dot).
+func TestTheHostAnswersForAShaderAsTheDisplayDoes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		side TurnSink
+		want string
+	}{
+		{"none", nil, addonapi.TurnDrawsFrames},
+		{"frames only", plainScreen{}, addonapi.TurnDrawsFrames},
+		{"programs", gpuScreen{}, addonapi.TurnDrawsGPU},
+	} {
+		var side serve.Turn = turnFanout{&Host{turnScreen: c.side}}
+		ts, ok := side.(serve.TurnShaders)
+		if !ok {
+			t.Fatal("the host's turn side takes no shaders")
+		}
+		if got := ts.TurnShaderPut("a", "ring", addonapi.Cost{}); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

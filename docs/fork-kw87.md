@@ -141,8 +141,9 @@ the daemon's commit, `tools/gpu`). With the older helper the pages are drawn wit
 - **A level between two loud steps draws both**, so a swell passes from one step to the next.
 - **Drawing programs for a look (`turn3`, `turn.shader`), not upstream's API**: an add-on may give a phase
   a small GLSL program, held to a much smaller language than GLSL by a tokenizer before it goes near a
-  compiler (`addonapi.ValidTurnShader`). Only the wire and that checker are in so far; no device draws a
-  program yet and every answer is "frames". See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
+  compiler (`addonapi.ValidTurnShader`). The 2nd gen Show 8 draws it on the turn's own page once it has passed a
+  check on the device; everywhere else, and whenever it may not run (too slow, hot, night), the phase's pictures
+  are drawn. Experimental: its limits for time and heat have not been measured on a device. See [turn3](addon-api.md#turn3-drawing-programs-turnshader-a-fork-extension).
 
 ### What a device starts with
 

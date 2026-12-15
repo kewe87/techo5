@@ -19,8 +19,9 @@ import (
 // the request below is held to its range there. What is checked here is what the helper would refuse, so
 // that a bug on this side shows as an error here and not as a frame that is not drawn.
 //
-// Nothing in the daemon gives this an add-on's source yet (the part that measures a program and guards
-// against a slow one is not there): FxAddonPresent has no caller outside tests, and a test says so.
+// In the daemon an add-on's source comes as a surface (fx_surfaces.go) from feature/display
+// addon_turn_shader.go, once the guard (feature/shaderguard) lets it: FxAddonPresent itself has no caller
+// outside tests, and a test says so.
 //
 // The helper keeps what it was given until it is replaced, as for FxPresent: a program is sent when its
 // text changes, a picture when its Gen does, the numbers in a buffer both map, once. A new helper is

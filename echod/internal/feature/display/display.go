@@ -3319,6 +3319,7 @@ func (d *Display) frame() (next time.Duration) {
 	began := time.Now()
 	if d.dev != nil {
 		fxOverlayBegin(d.dev.SetOverlay(nil)) // whether the GPU can draw this frame's effects (fx_overlay.go)
+		turnShaderBegin(d.r.dst)              // an add-on's program on the turn's page (addon_turn_shader.go)
 	}
 	// PANEL PORTRAIT SEAM: a Panel turned since the last frame is sized again here. Nothing elsewhere.
 	d.portraitBegin()
@@ -4068,12 +4069,17 @@ func (d *Display) frame() (next time.Duration) {
 	unskinned(d.dev, d.shotPlain)
 	if d.dev != nil {
 		d.dev.SetOverlay(fxOverlayTake())
-		d.animFrame(s, on, now, night, latestTime(touched, at))
+		d.animFrame(s, on, now, night, latestTime(touched, at)) // none while a turn's page is up
 	}
+	program := turnShaderPresent()
 	if err := d.dev.Present(); err != nil {
 		slog.Warn("presenting the frame failed", "err", err)
 	}
-	d.animShown()
+	if program {
+		turnShadersNow.Load().shown(d.dev.TakeSurfaces())
+	} else {
+		d.animShown()
+	}
 	d.answerShots()
 	if s.updateActive {
 		return 250 * time.Millisecond

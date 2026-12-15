@@ -586,6 +586,7 @@ func (d *Display) animStart(ctx context.Context) {
 	}})
 	a.born = time.Now()
 	d.anim = a
+	d.turnShadersStart(ctx, g)
 	detach := g.Attach()
 	go func() {
 		defer detach()

@@ -46,8 +46,14 @@ var (
 // 2026-12-06). Waiting past the hard stop lets the helper's job be stopped and answered first.
 const kbaseWait = 8 * time.Second
 
+// Kbase is whether the GPU is behind that driver: no add-on's program is given to it, as one that hangs could
+// take the device with it.
+func Kbase() bool { return kbase }
+
+var kbase = func() bool { _, err := os.Stat("/dev/mali0"); return err == nil }()
+
 func init() {
-	if _, err := os.Stat("/dev/mali0"); err == nil {
+	if kbase {
 		replyWait, liftWait = kbaseWait, kbaseWait
 	}
 }

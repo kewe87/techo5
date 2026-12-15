@@ -79,6 +79,22 @@ func (f turnFanout) TurnChanged(id string) {
 	}
 }
 
+// TurnShaderPut is the display's answer to what it would draw an add-on's program with (serve.TurnShaders).
+func (f turnFanout) TurnShaderPut(id, name string, cost addonapi.Cost) string {
+	f.h.turnMu.Lock()
+	t := f.h.turnScreen
+	f.h.turnMu.Unlock()
+	if ts, ok := t.(serve.TurnShaders); ok {
+		return ts.TurnShaderPut(id, name, cost)
+	}
+	return addonapi.TurnDrawsFrames
+}
+
+// TurnShaderState tells the add-on what became of its program on this device.
+func (h *Host) TurnShaderState(id string, s addonapi.TurnShaderState) {
+	h.srv.Emit(id, addonapi.EventTurnShaderState, s)
+}
+
 // ringLook gives the ring the add-on's ring look as its pack has it, or takes it away.
 func (h *Host) ringLook(id string) {
 	tf, ok := h.srv.TurnPack(id)

@@ -38,7 +38,7 @@ func (r *renderer) packTurnWith(s scene, v *turnPackView) {
 	if v.pack.Place == addonapi.TurnBeside {
 		top, bottom := r.s(headerH)+r.s(8), r.h-r.s(14)
 		split := r.w * 42 / 100
-		drawTurnPack(r.dst, image.Rect(r.s(16), top, split, bottom), v, s.eq.phase, failed, s.eq, s.now)
+		r.turnPackIn(s, image.Rect(r.s(16), top, split, bottom), v, failed)
 		left := split + r.s(24)
 		lines := r.eqWords(s, bottom-top, r.w-r.margin-left)
 		words := 0
@@ -49,7 +49,7 @@ func (r *renderer) packTurnWith(s scene, v *turnPackView) {
 		return
 	}
 	top, bot, under, bottom, lines := r.eqLayout(s, 58)
-	drawTurnPack(r.dst, image.Rect(r.s(40), top, r.w-r.s(40), bot), v, s.eq.phase, failed, s.eq, s.now)
+	r.turnPackIn(s, image.Rect(r.s(40), top, r.w-r.s(40), bot), v, failed)
 	r.eqText(lines, bot+under, bottom)
 }
 
@@ -68,12 +68,12 @@ type packLine struct {
 func (r *renderer) packTurn2(s scene, v *turnPackView, failed bool) {
 	top, bottom := r.s(headerH)+r.s(8), r.h-r.s(14)
 	if v.pack.WordsNone() && turnPackHeading(&v.pack, s.phase) == "" && !failed {
-		drawTurnPack(r.dst, image.Rect(r.s(40), top, r.w-r.s(40), bottom), v, s.eq.phase, failed, s.eq, s.now)
+		r.turnPackIn(s, image.Rect(r.s(40), top, r.w-r.s(40), bottom), v, failed)
 		return
 	}
 	if v.pack.Place == addonapi.TurnBeside {
 		split := r.w * 42 / 100
-		drawTurnPack(r.dst, image.Rect(r.s(16), top, split, bottom), v, s.eq.phase, failed, s.eq, s.now)
+		r.turnPackIn(s, image.Rect(r.s(16), top, split, bottom), v, failed)
 		left := split + r.s(24)
 		lines := r.packTurnWords(s, &v.pack, bottom-top, r.w-r.margin-left)
 		wordsH := packLinesHeight(lines)
@@ -94,7 +94,7 @@ func (r *renderer) packTurn2(s scene, v *turnPackView, failed bool) {
 	wordsH := packLinesHeight(lines)
 	bot := min(r.h*58/100, bottom-under-wordsH)
 	bot = max(bot, r.h*28/100)
-	drawTurnPack(r.dst, image.Rect(r.s(40), top, r.w-r.s(40), bot), v, s.eq.phase, failed, s.eq, s.now)
+	r.turnPackIn(s, image.Rect(r.s(40), top, r.w-r.s(40), bot), v, failed)
 	r.packTextAt(lines, bot+under, bottom, -1)
 }
 

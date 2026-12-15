@@ -340,6 +340,7 @@ func TestAddonLimitsAgreeEverywhere(t *testing.T) {
 // (feature/display page_anim*.go and the screen's surfaces), which are not an add-on's shaders.
 func builtinAnimFile(path string) bool {
 	for _, own := range []string{"/internal/feature/display/page_anim.go", "/internal/feature/display/page_anim_look.go",
+		"/internal/feature/display/addon_turn_shader.go",
 		"/internal/hardware/screen/screen_surfaces.go", "/internal/hardware/screen/overlay_panel.go"} {
 		if strings.HasSuffix(filepath.ToSlash(path), own) {
 			return true
@@ -348,12 +349,10 @@ func builtinAnimFile(path string) bool {
 	return false
 }
 
-// Nothing in the daemon loads an add-on's source into the helper or into a check of it: until the parts that
-// guard against a slow program (the lock file, the marker for a helper that died, the heat brake, the fall
-// back on frames) are there, FxAddonPresent and CheckShader have no caller outside this package's tests, but
-// the guard's (feature/shaderguard, which runs the check). When a step gives one, this is where it is decided
-// on, in the same change.
-func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
+// Shaders reach the helper by two ways and no others, both behind the guard (feature/shaderguard, which also
+// runs the check): the pages' own animations, and an add-on's turn look (feature/display
+// addon_turn_shader.go). A new way is decided on here, in the same change.
+func TestOnlyTheDisplayGivesShadersToTheHelper(t *testing.T) {
 	root := filepath.Join("..", "..", "..") // echod/
 	self, err := filepath.Abs(".")
 	if err != nil {
@@ -377,15 +376,15 @@ func TestNothingGivesAnAddonShaderToTheHelperYet(t *testing.T) {
 			return err
 		}
 		// The guard (feature/shaderguard) is the one place that runs a check: it holds the lock file, the marker, the
-		// rate and the verdicts. Nothing calls the guard yet; the display that does is the step after it.
+		// rate and the verdicts.
 		guard := strings.Contains(filepath.ToSlash(path), "/internal/feature/shaderguard/")
 		for _, w := range words {
 			if guard && w == "gpu.CheckShader" {
 				continue
 			}
 			// The built-in animations of the pages (feature/display page_anim*.go, named by the skin pack) and
-			// the screen's surfaces are the step that gives the helper shaders, through the guard (Register, May,
-			// Drew, Unload). They are not an add-on's: the format stays closed to add-ons.
+			// an add-on's turn look (addon_turn_shader.go) give the helper shaders as the screen's surfaces,
+			// through the guard (Register, May, Drew, Unload).
 			if (w == "gpu.AddonLook" || w == "gpu.FxAddon") && builtinAnimFile(path) {
 				continue
 			}

@@ -22,7 +22,7 @@ import (
 // declarations of its own, loops with a constant bound only, reads of its own pictures only, and limits
 // on its size, its nesting and its estimated cost. The same check runs in the daemon, the fake daemon
 // and an add-on's own tests, as ValidSkinPack's does for skins. What it cannot say is whether the
-// program compiles or how long it takes on the chip: a later step measures that on the device.
+// program compiles or how long it takes on the chip: feature/shaderguard finds that out on the device.
 //
 // What a program is given, and nothing else (TurnShaderUniforms; a program declares none of them):
 // size, time, level, phase, sinceBeat, sinceFlash, bands (18 numbers), prm0 to prm3 and the pictures t0 to

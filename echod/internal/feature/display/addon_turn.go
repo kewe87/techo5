@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	picscale "golang.org/x/image/draw"
@@ -60,7 +61,30 @@ type turnPackView struct {
 	pack   addonapi.TurnPack
 	frames map[string]*image.RGBA
 	keys   map[*image.RGBA]string // each frame's key, which names its bytes, for its scaled copies
+	// shaders are the pack's drawing programs (turn3), with the pictures they read: addon_turn_shader.go.
+	shaders map[string]turnShaderView
 }
+
+// turnShaderView is one of a pack's programs: its source, and the frames it reads, decoded.
+type turnShaderView struct {
+	source   string
+	textures []turnShaderTexture
+}
+
+// turnShaderTexture is a frame a program reads, and a number no other decoded one has, which tells the GPU's
+// helper whether it has it.
+type turnShaderTexture struct {
+	img *image.RGBA
+	gen uint64
+}
+
+var turnShaderGen atomic.Uint64
+
+// turnShaderDrawn is whether the last frame was drawn with an add-on's program; only a Show draws them.
+var turnShaderDrawn = func() bool { return false }
+
+// turnShaderChanged is told that an add-on's pack was set or taken away.
+var turnShaderChanged = func(id string) {}
 
 // turnScaledKey names a frame scaled to a side.
 type turnScaledKey struct {
@@ -165,7 +189,10 @@ var turnReconnect = setup.ReconnectWhenIdle
 type addonTurnSink struct{ d *Display }
 
 // TurnChanged decodes the add-on's pack again, off the draw path, and draws when it is done.
-func (k addonTurnSink) TurnChanged(id string) { decodeTurnPack(id) }
+func (k addonTurnSink) TurnChanged(id string) {
+	decodeTurnPack(id)
+	turnShaderChanged(id)
+}
 
 // addonTurnStart gives the add-on host the turn side, as the display opens.
 func (d *Display) addonTurnStart(sel *component.Options) {
@@ -272,7 +299,39 @@ func decodeTurnFrames(id string, tf addonhost.TurnFrames) *turnPackView {
 		v.frames[n] = img
 		v.keys[img] = fb.Key
 	}
+	v.shaders = decodeTurnShaders(id, tf, v.frames)
 	return v
+}
+
+// decodeTurnShaders is the pack's programs with the pictures they read decoded, those the pack's phases show
+// among frames. One whose picture does not decode is left out: its phases are drawn from their frames.
+func decodeTurnShaders(id string, tf addonhost.TurnFrames, frames map[string]*image.RGBA) map[string]turnShaderView {
+	out := map[string]turnShaderView{}
+	gens := map[string]turnShaderTexture{}
+	for name, sh := range tf.Shaders {
+		view, ok := turnShaderView{source: sh.Source}, true
+		for _, n := range sh.Textures {
+			t, have := gens[n]
+			if !have {
+				img := frames[n]
+				if img == nil {
+					var err error
+					if img, err = decodeTurnFrame(tf.ShaderFrames[n].Data); err != nil {
+						slog.Warn("display: a picture an add-on's program reads does not decode; its frames are drawn", "addon", id, "shader", name, "err", err)
+						ok = false
+						break
+					}
+				}
+				t = turnShaderTexture{img, turnShaderGen.Add(1)}
+				gens[n] = t
+			}
+			view.textures = append(view.textures, t)
+		}
+		if ok {
+			out[name] = view
+		}
+	}
+	return out
 }
 
 // decodeTurnFrame decodes one frame, its header held to the limits before anything is decoded and its
@@ -512,6 +571,9 @@ func turnPackEvery(style string) (time.Duration, bool) {
 			fps = max(fps, 10, v.pack.PhaseFPS(name))
 		}
 	}
+	if turnShaderDrawn() {
+		fps = max(fps, 10) // the voice, for the program drawn
+	}
 	return time.Second / time.Duration(fps), true
 }
 
@@ -532,7 +594,8 @@ func turnPackSettled(v *eqView, failed bool, now time.Time) bool {
 	if v.night && len(ph.Night) > 0 {
 		list = ph.Night
 	}
-	if len(list) <= 1 {
+	program := turnShaderDrawn()
+	if len(list) <= 1 && !program {
 		return true
 	}
 	addonTurn.mu.Lock()
@@ -540,6 +603,9 @@ func turnPackSettled(v *eqView, failed bool, now time.Time) bool {
 	addonTurn.mu.Unlock()
 	if !same {
 		return false
+	}
+	if program {
+		return now.Sub(since) >= turnPackLoopFor
 	}
 	if !ph.Once {
 		// A looping done or failed look plays a while, then holds: an answer left up until tapped
