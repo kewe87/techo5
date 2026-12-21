@@ -37,6 +37,7 @@
 
 Pictures side by side, every difference and how to go back: **[docs/fork-kw87.md](docs/fork-kw87.md)**.
 Installing: [the latest release](https://github.com/kewe87/techo5/releases/latest) says how.
+Already running TECHO5: [Switching from the original](docs/fork-kw87.md#switching-from-the-original).
 
 ## Thanks
 
@@ -159,9 +160,9 @@ EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and View Assist:
 ## Install
 
 > **This section is the original's and installs the original.** This fork's releases are for the Echo Show 8 2nd gen
-> only: a unit that runs TECHO5 already takes one as
-> [the release page](https://github.com/kewe87/techo5/releases/latest) says, a new one is set up first as in
-> [docs/install-athena.md](docs/install-athena.md).
+> only: a unit that runs TECHO5 already is switched over its USB cable
+> ([Switching from the original](docs/fork-kw87.md#switching-from-the-original), with the way back), a new one is set up
+> first as in [docs/install-athena.md](docs/install-athena.md).
 
 Every Echo has to be unlocked first. The unlocks are other people's work, linked from each guide.
 
