@@ -18,7 +18,7 @@ import (
 // With Show what was heard the words stand under the ring, clear of it, on every panel: not while it still
 // listens, at any length, and never the answer. HEARD_PREVIEW names a folder for the pictures.
 func TestJarvisShowsWhatWasHeardWhenAsked(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	at := time.Date(2026, 12, 10, 20, 0, 0, 0, time.Local)
 	l, p := eqVoice(0.6, 2)
 	long := "Turn on the porch light and the light in the hall, close the blinds in the living room, and then tell me how warm it is going to be tomorrow in the afternoon"

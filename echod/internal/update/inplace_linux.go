@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -28,7 +30,8 @@ import (
 var (
 	// inPlaceBoard is true on the boards whose store may hold one slot only. Every other board
 	// keeps the A/B install.
-	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie"
+	inPlaceBoard = archSuffix == "-cannoli" || archSuffix == "-brownie" || archSuffix == "-laser" ||
+		archSuffix == "-churro"
 
 	// inPlaceSuffix names which in-place board this binary was built for, as a variable so a test
 	// can exercise each board's guide text without rebuilding.
@@ -41,6 +44,9 @@ var (
 	// slotMargin is what stays free on the partition after an install: the logs, the state and
 	// UBIFS's own bookkeeping.
 	slotMargin int64 = 8 << 20
+
+	// procMounts is the mount table checked before emptying a spare slot (a stand-in in tests).
+	procMounts = "/proc/mounts"
 )
 
 type slotPlan int
@@ -103,12 +109,33 @@ var (
 		inPlace:    "Updates with Fire OS kept (in place)",
 		techo5Only: "TECHO5 only",
 	}
+	// laserGuide: the Echo 4th gen installs as the Echo Dot 4th gen does, Fire OS kept in slot A and the
+	// store on userdata, under a guide of its own in techo5-dot.
+	laserGuide = boardGuide{
+		doc:        "docs/install-laser.md",
+		inPlace:    "Updates with Fire OS kept (in place)",
+		techo5Only: "TECHO5 only",
+	}
+	// churroGuide: the Echo Pop installs with its slots on volumes of their own (userdata and system_b),
+	// so its updates go to the other slot; an in-place install waits on the ramdisk side (slotctl
+	// inplace-apply on boot_b, /run/techo5/inplace), and until then stops at the check for it
+	// (installInPlace).
+	churroGuide = boardGuide{
+		doc:        "docs/install-churro.md",
+		inPlace:    "in place",
+		techo5Only: "How the two boot slots are laid out",
+	}
 )
 
 // inPlaceGuide returns the guide for the in-place board this binary was built for.
 func inPlaceGuide() boardGuide {
-	if inPlaceSuffix == "-brownie" {
+	switch inPlaceSuffix {
+	case "-brownie":
 		return brownieGuide
+	case "-churro":
+		return churroGuide
+	case "-laser":
+		return laserGuide
 	}
 	return cannoliGuide
 }
@@ -149,16 +176,42 @@ func gzipUnpackedSize(path string) int64 {
 // frees: no per-file on-flash size can be read (UBIFS reports st_blocks as the size rounded up to 4 KiB,
 // uncompressed, which would credit more than the apparent size), so the apparent size is what there is
 // and the 10% and the margin in need() cover the rest.
+//
+// A file with several names counts once: the Echo Dots' root filesystems carry btbridge and ubiblock as
+// hard links to echod (TECHO5's cmd/internal/multicall), and counting each name would credit an emptied
+// slot with echod's size three times over, room that is not there. And a file counts only when every one
+// of its names is inside dir: a slot built by a delta update (delta.go) shares the inodes of its files
+// under /usr, /lib, /bin and /sbin with the slot it was built beside, and emptying one of the two frees
+// none of them.
 func dirSize(dir string) int64 {
 	var n int64
+	type inode struct{ dev, ino uint64 }
+	type names struct {
+		size        int64
+		nlink, seen uint64
+	}
+	shared := map[inode]*names{}
 	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
 			if fi, e := d.Info(); e == nil {
+				if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+					id := inode{uint64(st.Dev), uint64(st.Ino)}
+					if shared[id] == nil {
+						shared[id] = &names{size: fi.Size(), nlink: uint64(st.Nlink)}
+					}
+					shared[id].seen++
+					return nil
+				}
 				n += fi.Size()
 			}
 		}
 		return nil
 	})
+	for _, f := range shared {
+		if f.seen >= f.nlink {
+			n += f.size
+		}
+	}
 	return n
 }
 
@@ -233,7 +286,17 @@ func installPlan(tar string) (slotPlan, int64, error) {
 	if free < 0 {
 		return planOtherSlot, unpacked, nil
 	}
-	plan := chooseSlotPlan(true, free+dirSize(dir), unpacked)
+	// What emptying the other slot gives back: its bytes, or for a slot a delta update built, the
+	// conservative bound of what its tree took (spareFreed).
+	// Only asked for when the free space alone does not take the tree (it can take a while).
+	var credit int64
+	if free < need(unpacked) {
+		credit = dirSize(dir)
+		if sp, ok := findSpare(context.Background(), root); ok && sp.name == other {
+			credit = spareFreed(sp)
+		}
+	}
+	plan := chooseSlotPlan(true, free+credit, unpacked)
 	if plan == planInPlace && !oneVolume(root, filepath.Join(root, "slots", bootedSlot()), dir) {
 		// The slots have volumes of their own: no in-place update (it could empty the only slot for a
 		// tree that does not fit); the A/B install reports its own ENOSPC cleanly.
@@ -252,6 +315,15 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 			"%s, %q), or give the slots volumes of their own (%s)", g.doc, g.inPlace, g.volumes())
 	}
 	root := storeRoot()
+	// The ramdisk measures what emptying the running slot frees by its names (slotctl slot_bytes), which
+	// over-credits files the running slot shares with the other one (a slot built by a delta update). So
+	// the other slot is emptied first: with it empty, nothing is shared.
+	if !otherSlotEmpty(root) {
+		if _, ok := emptySpareSlot(ctx, root, func(int64, func() int64) bool { return true }, "before an in-place update"); !ok || !otherSlotEmpty(root) {
+			return fmt.Errorf("update: an in-place update needs the other slot empty, and slot %s could not be emptied; "+
+				"nothing was changed", otherSlotIn(root, bootedSlot()).Name)
+		}
+	}
 	st, err := os.Stat(tar)
 	if err != nil {
 		return err
@@ -259,6 +331,8 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 	if err := inPlaceRoom(freeAt(root)+st.Size(), dirSize(filepath.Join(root, "slots", bootedSlot())), st.Size(), unpacked); err != nil {
 		return roomHint(err)
 	}
+	// The running slot is replaced at the next boot: a record of what its tree took no longer applies.
+	os.Remove(filepath.Join(root, "slots", bootedSlot()+flashSuffix))
 	slog.Warn("update: no room for a second slot; the running slot is replaced at the next boot",
 		"file", tar, "unpacked", unpacked)
 	report(phase, installStep)
@@ -270,12 +344,335 @@ func installInPlace(ctx context.Context, tar string, unpacked int64, phase func(
 	return nil
 }
 
+// otherSlotEmpty is whether the slot that is not booted has no directory or an empty one.
+func otherSlotEmpty(root string) bool {
+	other := otherSlotIn(root, bootedSlot()).Name
+	if other == "" {
+		return true
+	}
+	names, err := os.ReadDir(filepath.Join(root, "slots", other))
+	return errors.Is(err, fs.ErrNotExist) || (err == nil && len(names) == 0)
+}
+
 // sweepStaleInPlace removes a staged tarball no marker asks for (the power went between slotctl's
 // two writes): it only takes up the room the next download needs.
 func sweepStaleInPlace() {
 	root := storeRoot()
-	if _, err := os.Stat(filepath.Join(root, "inplace.pending")); err == nil {
+	if !absent(filepath.Join(root, "inplace.pending")) {
 		return
 	}
 	os.Remove(filepath.Join(root, "inplace.tar.gz"))
+}
+
+// absent reports whether nothing at all is at path: only a "no such file" answer counts. Any other
+// error (a loop of links, an I/O error) is a marker that may be there, so what it guards stays.
+func absent(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// slotState reads slots/<name>.state in store root. A missing or empty file means "none"
+// (never installed); any other read error fails closed.
+func slotState(root, name string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(root, "slots", name+".state"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "none", nil
+		}
+		return "", err
+	}
+	st := strings.TrimSpace(string(b))
+	if st == "" {
+		return "none", nil
+	}
+	return st, nil
+}
+
+// unescapeMountPath decodes /proc/mounts octal escapes (\040, \011, \012, \134, ...) in one
+// left-to-right pass, mirroring techo5-dot's update_boot_ubi.py mount-table guard. A NUL escape
+// (\000) is rejected.
+func unescapeMountPath(raw string) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		if raw[i] == '\\' && i+3 < len(raw) &&
+			raw[i+1] >= '0' && raw[i+1] <= '3' &&
+			raw[i+2] >= '0' && raw[i+2] <= '7' &&
+			raw[i+3] >= '0' && raw[i+3] <= '7' {
+			v := (raw[i+1]-'0')*64 + (raw[i+2]-'0')*8 + (raw[i+3] - '0')
+			if v == 0 {
+				return "", false
+			}
+			b.WriteByte(v)
+			i += 4
+			continue
+		}
+		b.WriteByte(raw[i])
+		i++
+	}
+	return b.String(), true
+}
+
+// checkNoMountUnder fails closed unless procMounts can be read and parsed cleanly and has no mount
+// at or under dir (or its symlink-resolved path). Mirrors techo5-dot's update_boot_ubi.py
+// --drop-spare-slot guard.
+func checkNoMountUnder(dir string) error {
+	clean := filepath.Clean(dir)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return fmt.Errorf("update: refusing mount check on %q", dir)
+	}
+	targets := []string{clean}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("update: resolving %s: %w", dir, err)
+	}
+	real = filepath.Clean(real)
+	if !filepath.IsAbs(real) || real == "/" {
+		return fmt.Errorf("update: refusing mount check on resolved %q", real)
+	}
+	if real != clean {
+		targets = append(targets, real)
+	}
+
+	data, err := os.ReadFile(procMounts)
+	if err != nil {
+		return fmt.Errorf("update: reading %s: %w", procMounts, err)
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("update: %s is empty", procMounts)
+	}
+	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+	for _, line := range lines {
+		fields := strings.Split(string(line), " ")
+		if len(fields) < 2 || fields[0] == "" || fields[1] == "" {
+			return fmt.Errorf("update: malformed line in %s", procMounts)
+		}
+		mp, ok := unescapeMountPath(fields[1])
+		if !ok {
+			return fmt.Errorf("update: invalid mount path in %s", procMounts)
+		}
+		mp = filepath.Clean(mp)
+		for _, target := range targets {
+			if mp == target || strings.HasPrefix(mp, target+"/") {
+				return fmt.Errorf("update: %s is mounted at or under %s", mp, target)
+			}
+		}
+	}
+	return nil
+}
+
+// removeOneFS removes the directory tree rooted at root without crossing onto another filesystem or
+// following symlinks.
+func removeOneFS(root string) error {
+	fi, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("update: %s is not a directory", root)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("update: cannot read device for %s", root)
+	}
+	return removeOneFSRec(root, uint64(st.Dev))
+}
+
+func removeOneFSRec(path string, wantDev uint64) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("update: cannot read device for %s", path)
+	}
+	if uint64(st.Dev) != wantDev {
+		return fmt.Errorf("update: %s is on another filesystem", path)
+	}
+	if !fi.IsDir() {
+		return os.Remove(path)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	ffi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	fst, ok := ffi.Sys().(*syscall.Stat_t)
+	if !ok || uint64(fst.Dev) != wantDev {
+		f.Close()
+		return fmt.Errorf("update: %s is on another filesystem", path)
+	}
+	names, err := f.Readdirnames(-1)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := removeOneFSRec(filepath.Join(path, name), wantDev); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
+}
+
+// syncDir flushes directory metadata (such as unlinks) to flash.
+func syncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
+	}
+}
+
+// makeRoomFromOtherSlot empties the non-active, non-booted, non-trial other slot on a one-store
+// board (cannoli, brownie) when doing so makes enough room for a rootfs download of needBytes
+// (plus slotMargin) that did not otherwise fit. It returns true only when the other slot was
+// emptied; on any refusal or error it returns false so the caller reports the original room error.
+func makeRoomFromOtherSlot(ctx context.Context, dir string, needBytes int64) bool {
+	if needBytes <= 0 {
+		return false
+	}
+	_, ok := emptySpareSlot(ctx, dir, func(free int64, credit func() int64) bool {
+		c := credit()
+		return c > 0 && free+c >= needBytes+slotMargin
+	}, "to make room for the download")
+	return ok
+}
+
+// spareSlot is the other slot of a one-store board as findSpare found it: one that may be emptied.
+type spareSlot struct {
+	root, name, dir string
+	missing         bool  // no directory at all: empty already
+	size            int64 // what emptying it frees (dirSize)
+	state, version  string
+}
+
+// findSpare checks, without changing anything, that the other slot of a one-store board may be emptied:
+// a store with no in-place install staged and no slot volumes; a good booted slot that is also the active
+// one (no switch pending); the other slot good, bad or never installed, a directory or nothing, on the
+// store's filesystem (and dir's), with nothing mounted in it.
+func findSpare(ctx context.Context, dir string) (spareSlot, bool) {
+	var no spareSlot
+	if !inPlaceBoard || ctx.Err() != nil {
+		return no, false
+	}
+	root := storeRoot()
+	if _, err := os.Stat(filepath.Join(root, ".techo5-store")); err != nil {
+		return no, false
+	}
+	if !absent(filepath.Join(root, "inplace.pending")) || !absent(filepath.Join(root, "slot-volumes")) {
+		return no, false
+	}
+
+	booted := bootedSlot()
+	if booted != "a" && booted != "b" {
+		return no, false
+	}
+	activeBytes, err := os.ReadFile(filepath.Join(root, "active"))
+	if err != nil {
+		return no, false
+	}
+	active := strings.TrimSpace(string(activeBytes))
+	if active != "a" && active != "b" {
+		return no, false
+	}
+	// Never touch a slot when a switch is pending (active != booted): the other slot is active,
+	// and the inactive slot is the running root.
+	if active != booted {
+		return no, false
+	}
+	bootedState, err := slotState(root, booted)
+	if err != nil || bootedState != "good" {
+		return no, false
+	}
+
+	other := otherSlotIn(root, booted)
+	if (other.Name != "a" && other.Name != "b") || other.Name == booted || other.Name == active {
+		return no, false
+	}
+	otherState, err := slotState(root, other.Name)
+	if err != nil {
+		return no, false
+	}
+	// Refuse if the other slot is on trial or in any unexpected state.
+	if otherState != "good" && otherState != "bad" && otherState != "none" {
+		return no, false
+	}
+
+	bootedDir := filepath.Join(root, "slots", booted)
+	otherDir := filepath.Join(root, "slots", other.Name)
+	fi, err := os.Lstat(otherDir)
+	missing := errors.Is(err, fs.ErrNotExist)
+	if !missing && (err != nil || !fi.IsDir()) {
+		return no, false
+	}
+	// Emptying the other slot only frees room for dir when root, dir, and both slots share one
+	// filesystem (not separate slot volumes).
+	if !oneVolume(root, dir, bootedDir, otherDir) {
+		return no, false
+	}
+	if !missing {
+		if err := checkNoMountUnder(otherDir); err != nil {
+			return no, false
+		}
+	}
+	sp := spareSlot{root: root, name: other.Name, dir: otherDir, missing: missing, state: otherState, version: other.Version}
+	if !missing {
+		sp.size = dirSize(otherDir)
+	}
+	return sp, true
+}
+
+// empty empties the spare slot: its state file goes first, synced, so nothing ever boots it half
+// emptied, then its tree. why is said in the log.
+func (sp spareSlot) empty(ctx context.Context, why string) bool {
+	// An update canceled while the slot was being sized leaves it where it is.
+	if ctx.Err() != nil {
+		return false
+	}
+	slotsDir := filepath.Join(sp.root, "slots")
+	statePath := filepath.Join(slotsDir, sp.name+".state")
+	if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	os.Remove(filepath.Join(slotsDir, sp.name+flashSuffix)) // what its tree took no longer applies
+	syncDir(slotsDir)
+	if sp.missing {
+		return true
+	}
+	if err := removeOneFS(sp.dir); err != nil {
+		syncDir(slotsDir)
+		slog.Warn("update: could not finish emptying the other slot", "slot", sp.name, "err", err)
+		return false
+	}
+	syncDir(slotsDir)
+	rel := sp.version
+	if rel == "" {
+		rel = "unknown"
+	}
+	slog.Info("update: emptied the other slot "+why, "slot", sp.name, "release", rel, "freed", sp.size)
+	return true
+}
+
+// emptySpareSlot empties the other slot of a one-store board when findSpare allows it and enough
+// (given the free bytes at dir and what the other slot holds) says to. It returns the slot's name and
+// true once it is empty; a slot with no directory is empty already. why is said in the log.
+func emptySpareSlot(ctx context.Context, dir string, enough func(free int64, credit func() int64) bool, why string) (string, bool) {
+	sp, ok := findSpare(ctx, dir)
+	if !ok {
+		return "", false
+	}
+	free := freeAt(dir)
+	// What emptying it gives back is worked out only if enough asks (it can take a while).
+	if free < 0 || !enough(free, func() int64 { return spareFreed(sp) }) {
+		return "", false
+	}
+	if !sp.empty(ctx, why) {
+		return "", false
+	}
+	return sp.name, true
 }

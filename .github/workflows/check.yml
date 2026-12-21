@@ -27,12 +27,14 @@ jobs:
       - name: Build and vet
         working-directory: echod
         run: |
-          for tags in "" dot dot,donut dot,cannoli dot,cannoli,brownie spot panel; do
+          for tags in "" dot dot,donut dot,cannoli dot,cannoli,brownie dot,cannoli,brownie,laser dot,cannoli,churro spot panel; do
             echo "== tags: ${tags:-show}"
             go build -tags "$tags" ./...
             go vet -tags "$tags" ./...
             GOOS=linux GOARCH=arm GOARM=7 go build -tags "$tags" ./...
           done
+          # The owner signs on Windows (sign-catalog.ps1, release.ps1), so these two must build there.
+          GOOS=windows GOARCH=amd64 go build ./cmd/mkcatalog ./cmd/mkmanifest
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "not gofmt'd"; exit 1; }
 
       - name: Translation status (docs/translating.md is what the catalogs say)
@@ -45,6 +47,9 @@ jobs:
 
       - name: Boot layer tests (bootctl, slotctl, under busybox in Docker)
         run: python3 tools/test_boot_layer.py
+
+      - name: IPv6 address settings (stable secret, #1063)
+        run: python3 tools/test_ipv6_private.py
 
       - name: Echo Show 5 2nd gen on Linux 6.18 (release init, FPGA program extraction, rootfs variant)
         run: |
@@ -59,3 +64,6 @@ jobs:
           python3 tools/test_thinksmart_firmware.py
           python3 tools/test_install_thinksmart.py
           python3 tools/test_thinksmart_release.py
+
+      - name: Lenovo Smart Clock store tools tests
+        run: python3 tools/test_sparrow.py

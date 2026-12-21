@@ -8,7 +8,7 @@
 // Home Assistant calls logged. Its scenes and skin are checked as the device checks them, and said in
 // the log.
 //
-//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-mic file.wav] [-- program args...]
+//	techo5-addon-fake -manifest addon.json [-settings values.json] [-socket path] [-library use=DIR] [-mic file.wav] [-uploads DIR] [-- program args...]
 //
 // With a program after --, it runs it with TECHO5_ADDON_API set, as the device does; without, it
 // prints the export line to run the add-on by hand. Type help for the keyboard's commands.
@@ -47,6 +47,7 @@ func main() {
 	var libs libraryFlags
 	flag.Var(&libs, "library", "serve a local folder as one of the add-on's libraries, as use=DIR (may be repeated)")
 	micWav := flag.String("mic", "", "loop a mono 16-bit WAV file into the add-on's mic.sock when it calls mic.start")
+	flag.StringVar(&fakeUploadsDir, "uploads", "", "keep the sounds uploaded for a sound.upload add-on in this folder (default: a temporary one)")
 	delay := flag.Int("audio-delay", int(fakeAudioDelay.Milliseconds()), "the delay_ms audio.state tells an audio.play add-on, in milliseconds (0 leaves it out)")
 	flag.Parse()
 	fakeAudioDelay = time.Duration(max(*delay, 0)) * time.Millisecond // a device never says a negative delay
@@ -95,7 +96,7 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	if _, ok := display.AddonScreens[draw.size]; draw.to != "" && !ok {
 		return fmt.Errorf("-size %q: the PNG is drawn for show5, show8 or spot", draw.size)
 	}
-	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw,
+	d := &fake{out: out, family: family, timers: map[string]*fakeTimer{}, settings: map[string]any{}, draw: draw, weatherTemp: 63,
 		state: fakeState(family), alarms: []addonapi.DeviceAlarm{}, locale: fakeLocale, radioStations: defaultFakeStations()}
 	if values != "" {
 		vb, err := os.ReadFile(values)
@@ -168,10 +169,20 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 	fw := newFakeWake(d)
 	d.wake = fw
 	s.SetWake(fw)
+	// The folder the keyboard's upload keeps sounds in, as the setup page would (upload.go).
+	d.uploadsDir = fakeUploadsDir
+	if d.uploadsDir == "" {
+		dir, err := os.MkdirTemp("", "techo5-addon-uploads")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		d.uploadsDir = filepath.Join(dir, "uploads")
+	}
 	path, err := s.Open(serve.Grant{ID: m.ID, UID: uid, Caps: m.Capabilities, Commands: m.Commands, Entities: m.Entities,
-		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), HARead: m.HARead, HACall: m.HACall,
+		Settings: m.Settings, Files: m.Files, BinDir: filepath.Dir(manifest), UploadsDir: d.uploadsDir, HARead: m.HARead, HACall: m.HACall,
 		Libraries: libUses, FaceTime: m.Face != nil && m.Face.Time, Looks: m.Looks, StandsIn: m.StandsIn,
-		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1}}) // as a listing that requires device1, sound1, volume1, face1, radio1, look1, mic1, wake1, audio1 and videostream1 would be
+		Levels: []string{addonapi.LevelDevice1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelUpload1, addonapi.LevelFace1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelVideoStream1, addonapi.LevelCategory1}}) // as a listing that requires device1, sound1, volume1, weather1, upload1, face1, radio1, look1, mic1, wake1, audio1, videostream1 and category1 would be
 	if err != nil {
 		return err
 	}
@@ -186,6 +197,14 @@ func runFake(manifest, values, socket, family string, program []string, in io.Re
 		tmpDir = dir
 	}
 	fmt.Fprintf(out, "serving %s on %s\n", m.ID, path)
+	if m.Place != "" { // the page of the device in Home Assistant, when the catalog gives the same
+		fmt.Fprintf(out, "place is %s\n", m.Place)
+	}
+	for _, e := range m.Entities {
+		if e.Category != "" { // Home Assistant files it under "Configuration" or "Diagnostic"
+			fmt.Fprintf(out, "entity %s is %s\n", e.Ref(), e.Category)
+		}
+	}
 	if len(program) > 0 {
 		cmd := exec.Command(program[0], program[1:]...)
 		cmd.Env = append(os.Environ(), addonapi.EnvSocket+"="+path)
@@ -245,6 +264,11 @@ type fake struct {
 	state  addonapi.DeviceState
 	alarms []addonapi.DeviceAlarm
 	locale addonapi.Locale
+	// weatherTemp is the temperature the fake's weather has now, and weatherOff is whether it has no forecast.
+	weatherTemp float64
+	weatherOff  bool
+	// uploadsDir is where the keyboard's upload keeps the add-on's sounds (upload.go).
+	uploadsDir string
 
 	// The built-in radio (radio1, radio.go), as the add-on or the keyboard drives it.
 	radioStations []addonapi.RadioStation
@@ -682,7 +706,7 @@ func (d *fake) answerCall(_ context.Context, call addonapi.AnswerCall) error {
 const help = `the keyboard's commands:
   command NAME [JSON]   call a command from Home Assistant, as addon_command does, and wait for its answer
   press NAME            press a command's button, which waits for nothing
-  entity ID JSON        Home Assistant sets one of the add-on's entities (a switch, select or number)
+  entity ID JSON        Home Assistant sets one of the add-on's entities (a switch, select, number or text)
   push ID               Home Assistant presses one of the add-on's button entities
   settings JSON         the setup page saves these settings
   test [JSON]           the setup page's Test, with these values (or the ones saved)
@@ -703,6 +727,10 @@ const help = `the keyboard's commands:
   select ID [1|2]       select a registered add-on wake word in slot 1 (default) or 2 and send wake.active
   unselect [ID|1|2]     clear one wake word slot (or all slots) and send wake.active
   nearmiss WORD PEAK [CUTOFF] a wake word came close (near_miss, to an add-on granted voice.events)
+  weather [TEMP|off]    the weather changes: a new temperature now, or no forecast (the weather event, to an add-on granted weather.read)
+  upload FILE           upload a WAV for the add-on, as its card on the setup page would (the uploads event, to an add-on granted sound.upload)
+  unupload NAME         delete a sound uploaded for the add-on, as its card would
+  uploads               list the sounds uploaded for the add-on
   button NAME [PRESS]   a button is pressed: action, mute, volume_down or volume_up; press, hold, long_hold,
                         double_press or triple_press (to an add-on granted buttons)
   state FIELD VALUE     the device's state changes: muted, night, dnd, quiet or home on|off, volume 0..1,
@@ -763,7 +791,8 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			}
 		case "entity", "push":
 			id, raw, _ := strings.Cut(rest, " ")
-			if _, ok := addonapi.FindEntity(m.Entities, id); !ok {
+			e, ok := addonapi.FindEntity(m.Entities, id)
+			if !ok {
 				d.say("the add-on declares no entity %q", id)
 				continue
 			}
@@ -772,6 +801,13 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 				if err := json.Unmarshal([]byte(raw), &ev.State); err != nil {
 					d.say("the state is JSON: %v", err)
 					continue
+				}
+				if e.Domain == addonapi.DomainText {
+					// As the daemon does: text the entity could not hold never reaches the add-on.
+					if err := e.CheckState(ev.State); err != nil {
+						d.say("%v", err)
+						continue
+					}
 				}
 			}
 			d.srv.EntityCommand(d.id, ev)
@@ -816,6 +852,10 @@ func (d *fake) keyboard(in io.Reader, m catalog.Manifest) error {
 			d.answerKeys(rest)
 		case "select", "unselect":
 			d.wake.keys(verb, rest)
+		case "weather":
+			d.weatherKeys(rest)
+		case "upload", "unupload", "uploads":
+			d.uploadKeys(verb, rest, m)
 		case "button", "nearmiss", "state", "alarm", "locale", "shutdown":
 			d.deviceKeys(verb, rest)
 		case "ha", "actions", "calls":

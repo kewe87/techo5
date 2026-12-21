@@ -19,43 +19,81 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/sandbox"
 )
 
-// The wake word the unit's own Amazon engine offers. It is a choice of its own beside our "Alexa"
+// The first wake word the unit's own Amazon engine offered. It is a choice of its own beside our "Alexa"
 // (owner, 2026-12-13): the same word, heard by Amazon's engine instead of our model, until it is
-// measured better and becomes the default.
+// measured better and becomes the default. The other words the unit's own copy holds are offered beside
+// it (words.go).
 const (
-	WordID     = "vendor_alexa" // wake.VendorPrefix + "alexa"; this package stays free of lib/wake (and TFLite) for vendorwake-exec
+	WordID     = "vendor_alexa" // WordIDFor(wordKeyword)
 	WordPhrase = "Alexa (Amazon's engine)"
 
-	// wordKeyword is the keyword the word's model set reports for the word itself.
+	// wordKeyword is the folder of the Alexa model set, and the keyword it reports for the word itself.
 	wordKeyword = "ALEXA"
-	// stopKeyword is the follow-up keyword the ALEXA model set reports right after the word itself.
+	// stopKeyword is the follow-up keyword each word's model set reports right after the word itself.
 	stopKeyword = "STOP"
 	// stopWindowSamples is how long after an accepted ALEXA wake a following STOP may end, in
 	// 16 kHz helper samples (2 s): matches detect's addonStopWindow for "<word>, stop" said as one
 	// phrase, leaving room for a short pause while ignoring stray later STOP reports.
 	stopWindowSamples = 2 * sandbox.SampleRate
+	// stopWithin is the same window by wall clock, from when the wake was reported, for when the
+	// engine's positions cannot be used (#866).
+	stopWithin = 2 * time.Second
+
+	// The engine's begin and end are taken as stream positions only when they are sane for one word:
+	// end not before begin, at most maxWordSamples apart (3 s), and end at most positionSlackSamples
+	// (1 s) past the samples written to this helper. The Echo 2nd gen's older engine gave an end that
+	// kept every later word out as a repeat of the first (#866).
+	maxWordSamples       = 3 * sandbox.SampleRate
+	positionSlackSamples = sandbox.SampleRate
+	// An accept that begins before the last wake's word ended is that word reported again only within
+	// repeatWithin (2 s) of the wake; with positions that cannot be used, any accept within
+	// repeatWithinByTime (1.5 s) of the wake is. No report keeps the word out for longer.
+	repeatWithin       = 2 * time.Second
+	repeatWithinByTime = 1500 * time.Millisecond
+
+	// At most wakeLogBurst "word accepted" lines are written per wakeLogInterval; the next one
+	// written says how many were left out.
+	wakeLogBurst    = 10
+	wakeLogInterval = time.Minute
 	// Locale is the fallback keyword model set the helper loads when the device's language has no model
 	// on the unit.
 	Locale = "en-US"
-
-	// StoreDir is the Dots' device store, where the boot script and AdoptScript put the adopted engine.
-	StoreDir = "/store/techo5"
 
 	// AdoptScript is the board's own script that mounts its Fire OS system read-only, adopts the engine
 	// into StoreDir and unmounts again (techo5-dot rootfs). Only Dot images have it.
 	AdoptScript = "/usr/local/sbin/techo5-vendor-wake-adopt"
 )
 
-// Offerable is whether this image can run the vendor engine at all: the helper, its launcher and the
-// board's adopt script are all there. Whether the unit's Fire OS has the engine is found out when
-// somebody chooses the word (EnsureAdopted), not before, so no unit copies it unasked.
+// Offerable is whether this image can offer the vendor engine as a wake word choice.
+//
+// The Panel never offers it. On images that ship the two helper binaries and the Dot adopt script,
+// the word is offered at once and Fire OS is adopted on demand when chosen (EnsureAdopted), so no
+// unit copies it unasked. On images with the helpers but no adopt script (Shows and Spot), the word
+// is offered once an adopted copy is already in StoreDir (from the setup page upload or
+// `techo5 tools vendor-wake adopt`).
 func Offerable() bool {
-	for _, p := range []string{sandbox.DefaultHelperPath, sandbox.DefaultExecPath, AdoptScript} {
-		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
-			return false
-		}
+	if isPanel {
+		return false
 	}
-	return true
+	if !isRegularFile(helperPath) || !isRegularFile(execPath) {
+		return false
+	}
+	if hasAdoptScript() {
+		return true
+	}
+	return StoreDir != "" && Adopted(StoreDir, Locale)
+}
+
+func isRegularFile(p string) bool {
+	if p == "" {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.Mode().IsRegular()
+}
+
+func hasAdoptScript() bool {
+	return isRegularFile(adoptScript)
 }
 
 // Adopted is whether the store already holds the engine and the locale's keyword models.
@@ -73,15 +111,23 @@ func Adopted(store, locale string) bool {
 // within vendorwake-exec's import allow-list.
 var TECHO5Build string
 
-// adoptScript is AdoptScript, a variable for tests.
-var adoptScript = AdoptScript
+// helperPath, execPath and adoptScript are the shipped binary and script paths, variables for tests.
+var (
+	helperPath  = sandbox.DefaultHelperPath
+	execPath    = sandbox.DefaultExecPath
+	adoptScript = AdoptScript
+)
 
 // adoptRun runs AdoptScript; a test replaces it.
-var adoptRun = func(ctx context.Context, locales string) (string, int, error) {
-	cmd := exec.CommandContext(ctx, adoptScript, "--locales", locales)
+var adoptRun = func(ctx context.Context, locales, words string) (string, int, error) {
+	args := []string{"--locales", locales}
+	if words != "" {
+		// Only when asked: a Dot image older than the word lists has a script that refuses the option.
+		args = append(args, "--words", words)
+	}
+	cmd := exec.CommandContext(ctx, adoptScript, args...)
 	// Stopped (the word let go, the timeout, shutdown), the script gets SIGTERM rather than SIGKILL, so
-	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap
-	// ([ring]'s check).
+	// its trap unmounts Fire OS, removes a ubiblock it made and frees the lock; the shell runs the trap.
 	// The script and what it starts are one process group, all sent SIGTERM: the copy ends at once and
 	// the script's trap cleans up straight after (a lone shell would wait for its foreground copy).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -111,9 +157,15 @@ var errAdoptBusy = errors.New("Amazon's engine is already being copied; try agai
 // busyRetry is how long Runner waits between tries while the copy is busy, up to busyFor.
 var busyRetry, busyFor = 5 * time.Second, 3 * time.Minute
 
-// EnsureAdopted copies the engine from the unit's own Fire OS into the store when the requested
-// locale is not there yet (owner, 2026-12-13: on choosing the word, with no restart; only units that
-// choose it pay the write).
+// EnsureAdopted prepares the adopted engine in store and returns the keyword model locale to load.
+//
+// On images with no adopt script (Shows and Spot), EnsureAdopted never runs an adopt script: if a
+// copy is already in store it picks the best adopted locale for the request and returns it; without
+// a copy it returns an owner-facing error pointing to the setup page.
+//
+// On Dots (where AdoptScript is present), EnsureAdopted copies the engine from the unit's own Fire
+// OS into the store when the requested locale is not there yet (owner, 2026-12-13: on choosing the
+// word, with no restart; only units that choose it pay the write).
 //
 // When the requested locale's region is absent from the unit's Fire OS, it tries other regional
 // variants of the same language present on the unit before falling back to Locale (en-US). Once an
@@ -126,6 +178,25 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 	locale = strings.TrimSpace(locale)
 	if locale == "" {
 		locale = Locale
+	}
+
+	if !hasAdoptScript() {
+		adopted := AdoptedLocales(store)
+		active := SelectLocale(locale, "", adopted)
+		if Adopted(store, active) {
+			if active != locale {
+				slog.Info("vendor wake: using adopted locale", "requested", locale, "active", active)
+			}
+			return active, nil
+		}
+		if Adopted(store, Locale) {
+			if locale != Locale {
+				slog.Info("vendor wake: requested locale not in adopted copy; falling back to default", "requested", locale, "active", Locale)
+			}
+			return Locale, nil
+		}
+		//lint:ignore ST1005 the owner reads it as the wake word problem; Amazon is a name
+		return "", errors.New("Amazon's engine is not on this unit yet; upload your own Fire OS backup or update file on the setup page")
 	}
 
 	candidates := CandidateLocales(locale, "")
@@ -214,9 +285,13 @@ func EnsureAdopted(ctx context.Context, store, locale string) (string, error) {
 }
 
 func runAdoptScript(ctx context.Context, locales []string) error {
+	return runAdoptScriptWords(ctx, locales, nil)
+}
+
+func runAdoptScriptWords(ctx context.Context, locales, words []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	out, code, err := adoptRun(ctx, strings.Join(locales, ","))
+	out, code, err := adoptRun(ctx, strings.Join(locales, ","), strings.Join(words, ","))
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("copying Amazon's engine from Fire OS took too long")
 	}
@@ -228,6 +303,7 @@ func runAdoptScript(ctx context.Context, locales []string) error {
 	case 0:
 		return nil
 	case 5:
+		noFireOS.Store(true)
 		return errors.New("this unit has no Fire OS left to take Amazon's engine from")
 	case 6:
 		return errors.New("this unit's Fire OS has no Amazon wake engine")
@@ -272,19 +348,44 @@ type helper interface {
 	Close() error
 }
 
-// spawn starts one sandboxed helper; a test replaces it.
-var spawn = func(ctx context.Context, store, locale string) (helper, error) {
-	manifest, err := sandbox.DefaultManifest(locale)
-	if err != nil {
-		return nil, err
+// WordSet is one word's model set as the helper loads it: the word, the locale it is taken from
+// (WordLocale), and the folder of the set it runs in when that is not its own (WordFolder: HEY_DISNEY in
+// ALEXA). Words in the same set share one decoder.
+type WordSet struct {
+	Word, Locale string
+	Folder       string // empty: the word's own folder
+}
+
+// folder is the folder of the set the word runs in.
+func (ws WordSet) folder() string {
+	if ws.Folder != "" {
+		return ws.Folder
+	}
+	return ws.Word
+}
+
+// spawn starts one sandboxed helper running every set at once (one engine, a decoder per set; a
+// detection's Set is the index in sets); a test replaces it.
+var spawn = func(ctx context.Context, store string, sets []WordSet) (helper, error) {
+	manifests := make([]string, 0, len(sets))
+	for _, ws := range sets {
+		m, err := sandbox.WordManifest(ws.Locale, ws.folder())
+		if err != nil {
+			return nil, err
+		}
+		manifests = append(manifests, m)
+	}
+	if len(manifests) == 0 {
+		return nil, errors.New("no word to listen for")
 	}
 	return sandbox.Spawn(ctx, sandbox.Config{
-		Store:      store,
-		HelperPath: sandbox.DefaultHelperPath,
-		Manifest:   manifest,
-		UID:        sandbox.DefaultUID,
-		GID:        sandbox.DefaultGID,
-		Logger:     slog.Default().With("engine", "vendor"),
+		Store:          store,
+		HelperPath:     sandbox.DefaultHelperPath,
+		Manifest:       manifests[0],
+		ExtraManifests: manifests[1:],
+		UID:            sandbox.DefaultUID,
+		GID:            sandbox.DefaultGID,
+		Logger:         slog.Default().With("engine", "vendor"),
 	})
 }
 
@@ -298,37 +399,69 @@ const (
 	// frameQueue is how many frames wait for the helper before the newest are dropped: the audio path
 	// never waits on it.
 	frameQueue = 64
+
+	// dropLogInterval is how often Runner checks for dropped or stalled frames so it writes at most
+	// one diagnostic warning per minute and stays silent when no frames are lost.
+	dropLogInterval = time.Minute
 )
+
+// startSettle is how long a new Runner waits before it copies or spawns (a variable for tests).
+var startSettle = 300 * time.Millisecond
 
 // The pause before a restart doubles from backoffMin to backoffMax (variables for tests).
 var backoffMin, backoffMax = time.Second, time.Minute
 
-// Runner keeps one vendor engine running for the detect engine: adopted if need be, sandboxed,
-// restarted when it stops. Feed and Heard never block.
+// clock is the wall clock the Runner judges repeats and STOP by; a test replaces it.
+var clock = time.Now
+
+// newDropTicker starts the periodic ticker for drop diagnostics; a test replaces it.
+var newDropTicker = func(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// Runner keeps one vendor engine running for the detect engine, listening for every word asked of it at
+// once (one helper, a decoder per word): adopted if need be, sandboxed, restarted when it stops. Feed and
+// Heard never block.
 type Runner struct {
 	store, locale string
+	words         []string
 	frames        chan []int16
-	heard         atomic.Bool
-	heardStop     atomic.Bool
+	heard         []atomic.Bool // per word, in words' order
+	heardStop     []atomic.Bool
+	wordFailure   []atomic.Pointer[string] // per word: why it could not be listened for
 	ready         atomic.Bool
 	dropped       atomic.Uint64
+	stalled       atomic.Uint64
+	sent          atomic.Uint64
 	activeLocale  atomic.Pointer[string]
 	failure       atomic.Pointer[string]
+	wakeLog       wakeLog // used only by the run goroutine
 	cancel        context.CancelFunc
 	done          chan struct{}
 	pool          sync.Pool
 }
 
-// Start begins adopting (when needed) and running the engine in the background, once after (the same
-// word's previous Runner, still stopping; nil for none) has ended: two helpers at once would share the
-// sandbox uid's process limit and its memory cgroup.
-func Start(store, locale string, after <-chan struct{}) *Runner {
+// Start begins adopting (when needed) and running the engine for words (folder names such as ALEXA and
+// COMPUTER; at most sandbox.MaxModelSets, empty for Alexa alone) in the background, once after (the
+// previous Runner, still stopping; nil for none) has ended: two helpers at once would share the sandbox
+// uid's process limit and its memory cgroup.
+func Start(store, locale string, words []string, after <-chan struct{}) *Runner {
 	locale = strings.TrimSpace(locale)
 	if locale == "" {
 		locale = Locale
 	}
+	if len(words) == 0 {
+		words = []string{wordKeyword}
+	}
+	words = slices.Clone(words)
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &Runner{store: store, locale: locale, frames: make(chan []int16, frameQueue), cancel: cancel, done: make(chan struct{})}
+	r := &Runner{
+		store: store, locale: locale, words: words,
+		heard: make([]atomic.Bool, len(words)), heardStop: make([]atomic.Bool, len(words)),
+		wordFailure: make([]atomic.Pointer[string], len(words)),
+		frames:      make(chan []int16, frameQueue), cancel: cancel, done: make(chan struct{}),
+	}
 	go func() {
 		if after != nil {
 			select {
@@ -340,6 +473,14 @@ func Start(store, locale string, after <-chan struct{}) *Runner {
 				close(r.done)
 				return
 			}
+		}
+		// Two slots chosen together start one engine after the other, each restarting it with one more
+		// word: a Runner let go of within startSettle never copies or spawns anything.
+		select {
+		case <-time.After(startSettle):
+		case <-ctx.Done():
+			close(r.done)
+			return
 		}
 		r.run(ctx)
 	}()
@@ -378,12 +519,38 @@ func (r *Runner) Feed(frame []int16) {
 	}
 }
 
-// Heard is whether the engine accepted the word since the last call.
-func (r *Runner) Heard() bool { return r.heard.Swap(false) }
+// Words is the words this Runner listens for, in the order it was started with.
+func (r *Runner) Words() []string { return slices.Clone(r.words) }
 
-// HeardStop is whether the engine accepted STOP within stopWindowSamples after an accepted word
+func (r *Runner) wordIndex(word string) int { return slices.Index(r.words, word) }
+
+// Heard is whether the engine accepted the word since the last call.
+func (r *Runner) Heard(word string) bool {
+	if i := r.wordIndex(word); i >= 0 {
+		return r.heard[i].Swap(false)
+	}
+	return false
+}
+
+// HeardStop is whether the engine accepted the word's STOP within stopWindowSamples after the word
 // since the last call.
-func (r *Runner) HeardStop() bool { return r.heardStop.Swap(false) }
+func (r *Runner) HeardStop(word string) bool {
+	if i := r.wordIndex(word); i >= 0 {
+		return r.heardStop[i].Swap(false)
+	}
+	return false
+}
+
+// WordFailed is why one word could not be listened for (its model set is not on the unit) while the
+// others run, once that is known.
+func (r *Runner) WordFailed(word string) (string, bool) {
+	if i := r.wordIndex(word); i >= 0 {
+		if p := r.wordFailure[i].Load(); p != nil {
+			return *p, true
+		}
+	}
+	return "", false
+}
 
 // Failed is why the engine was given up on, once it has been.
 func (r *Runner) Failed() (string, bool) {
@@ -433,12 +600,30 @@ func (r *Runner) run(ctx context.Context) {
 		return
 	}
 	r.activeLocale.Store(&active)
-	slog.Info("vendor wake: using keyword models", "locale", active)
+	sets := r.wordSets(active)
+	if len(sets) == 0 {
+		if ctx.Err() == nil {
+			r.fail("none of the chosen words is in this unit's copy of Amazon's engine")
+		}
+		return
+	}
+	slog.Info("vendor wake: using keyword models", "locale", active, "words", sets)
+	dropCtx, dropCancel := context.WithCancel(ctx)
+	var dropWG sync.WaitGroup
+	dropWG.Add(1)
+	go func() {
+		defer dropWG.Done()
+		r.logDrops(dropCtx)
+	}()
+	defer func() {
+		dropCancel()
+		dropWG.Wait()
+	}()
 	var crashes []time.Time
 	pause := backoffMin
 	for ctx.Err() == nil {
 		started := time.Now()
-		err := r.once(ctx, active)
+		err := r.once(ctx, sets)
 		if ctx.Err() != nil {
 			return
 		}
@@ -457,7 +642,12 @@ func (r *Runner) run(ctx context.Context) {
 			r.fail(fmt.Sprintf("Amazon's engine stopped %d times in %v (last: %v)", len(crashes), crashWindow, err))
 			return
 		}
-		slog.Warn("vendor wake: the engine stopped; starting it again", "err", err, "in", pause)
+		slog.Warn("vendor wake: the engine stopped; starting it again",
+			"err", err,
+			"in", pause,
+			"dropped", r.dropped.Load(),
+			"stalled", r.stalled.Load(),
+		)
 		select {
 		case <-ctx.Done():
 			return
@@ -467,29 +657,112 @@ func (r *Runner) run(ctx context.Context) {
 	}
 }
 
+// wordSets resolves each word's model set under the active locale (WordLocale), marking the words the
+// unit has no copy of as failed so the rest still run.
+func (r *Runner) wordSets(active string) []WordSet {
+	var sets []WordSet
+	for i, w := range r.words {
+		loc := WordLocale(r.store, active, w)
+		if loc == "" {
+			why := fmt.Sprintf("%s is not in this unit's copy of Amazon's engine", PhraseFor(w))
+			slog.Warn("vendor wake: word not adopted", "word", w, "locale", active)
+			r.wordFailure[i].Store(&why)
+			continue
+		}
+		if loc != active {
+			slog.Info("vendor wake: word not in this language; using the en-US model", "word", w, "locale", active)
+		}
+		ws := WordSet{Word: w, Locale: loc}
+		if f := WordFolder(r.store, loc, w); f != w {
+			ws.Folder = f
+		}
+		sets = append(sets, ws)
+	}
+	return sets
+}
+
+// helperSets is the sets one helper loads for words' sets, each once (words sharing a set share its
+// decoder), and for each the indexes in words of the words it runs.
+func helperSets(words []WordSet) ([]WordSet, [][]int) {
+	var (
+		sets  []WordSet
+		inSet [][]int
+	)
+	for i, ws := range words {
+		j := slices.IndexFunc(sets, func(s WordSet) bool { return s.folder() == ws.folder() && s.Locale == ws.Locale })
+		if j < 0 {
+			sets = append(sets, WordSet{Word: ws.folder(), Locale: ws.Locale})
+			inSet = append(inSet, nil)
+			j = len(sets) - 1
+		}
+		inSet[j] = append(inSet[j], i)
+	}
+	return sets, inSet
+}
+
+// logDrops logs at most one warning per dropLogInterval when queue drops or stalled frames
+// increased during that interval, staying silent when no frames were lost.
+func (r *Runner) logDrops(ctx context.Context) {
+	ticks, stop := newDropTicker(dropLogInterval)
+	defer stop()
+	var lastDropped, lastStalled, lastSent uint64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			dropped := r.dropped.Load()
+			stalled := r.stalled.Load()
+			sent := r.sent.Load()
+			dDrop := dropped - lastDropped
+			dStall := stalled - lastStalled
+			dSent := sent - lastSent
+			lastDropped, lastStalled, lastSent = dropped, stalled, sent
+			if dDrop > 0 || dStall > 0 {
+				slog.Warn("vendor wake: frames dropped",
+					"dropped", dDrop,
+					"stalled", dStall,
+					"sent", dSent,
+					"dropped_total", dropped,
+					"stalled_total", stalled,
+					"sent_total", sent,
+				)
+			}
+		}
+	}
+}
+
 // once runs one helper until it stops or ctx ends, and says why it stopped.
-func (r *Runner) once(ctx context.Context, locale string) error {
-	h, err := spawn(ctx, r.store, locale)
+func (r *Runner) once(ctx context.Context, words []WordSet) error {
+	sets, inSet := helperSets(words)
+	h, err := spawn(ctx, r.store, sets)
 	if err != nil {
 		return err
 	}
 	defer h.Close()
 	// A detection the last helper made as it stopped is not this one's: it would wake the device the
 	// moment this helper is ready.
-	r.heard.Store(false)
-	r.heardStop.Store(false)
-	r.ready.Store(true)
-	defer r.ready.Store(false)
+	for i := range r.words {
+		r.heard[i].Store(false)
+		r.heardStop[i].Store(false)
+	}
+	// Each word's index in r.words, by its place in words.
+	idx := make([]int, len(words))
+	for i, ws := range words {
+		idx[i] = r.wordIndex(ws.Word)
+	}
 	// Frames queued while no helper ran are stale.
 	for len(r.frames) > 0 {
 		<-r.frames
 	}
+	r.ready.Store(true)
+	defer r.ready.Store(false)
 	lines := h.Lines()
 	stalls := 0
 	var (
-		lastEnd   uint64 // where the last accepted word ended, in this helper's samples
-		wakeEnd   uint64 // where the accepted word that armed STOP ended, in this helper's samples
-		stopArmed bool   // whether an accepted word is open for one following STOP
+		gates  = make([]wordGate, len(words)) // one per word: each word's repeats and STOP are its own
+		fed    uint64                         // samples written to this helper: no position the engine reports can be far past it
+		warned bool                           // whether this helper's out-of-range positions were logged
 	)
 	for {
 		select {
@@ -499,38 +772,60 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 			if !ok {
 				return errors.New("the helper ended its output")
 			}
-			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the word's own
-			// keyword wakes: the ALEXA set also spots STOP right after it, which is handled as "<word>, stop"
-			// rather than a second wake, and only once within stopWindowSamples after an accepted word.
-			// And the Dot 4 and Dot 5 engine reports one word a second time about a second later, past the
-			// detector's refractory (bench Dot 5, 2026-12-14): an accept that begins before the last one
-			// ended is that word again, so it neither wakes again nor re-arms STOP.
-			if d.Type != 2 {
+			// Type 2 is an accepted detection; 0 is a candidate the engine turned down. Only the set's own
+			// word wakes: each set also spots STOP right after its word, which is handled as "<word>, stop"
+			// rather than a second wake (wordGate).
+			if d.Type != 2 || d.Set < 0 || d.Set >= len(sets) {
 				continue
 			}
-			switch d.Keyword {
-			case wordKeyword:
-				if lastEnd == 0 || d.Begin >= lastEnd {
-					r.heard.Store(true)
-					wakeEnd = d.End
-					stopArmed = true
-				}
-				lastEnd = max(lastEnd, d.End)
-			case stopKeyword:
-				if stopArmed && d.End > wakeEnd && d.End-wakeEnd <= stopWindowSamples {
-					r.heardStop.Store(true)
-					stopArmed = false
-				} else if stopArmed && d.End > wakeEnd {
-					stopArmed = false
+			// The word the report is of, among those run in its set; a STOP goes to the set's word woken
+			// last.
+			k := -1
+			for _, i := range inSet[d.Set] {
+				if d.Keyword == words[i].Word {
+					k = i
 				}
 			}
+			if d.Keyword == stopKeyword {
+				for _, i := range inSet[d.Set] {
+					if gates[i].stopArmed && (k < 0 || gates[i].wakeAt.After(gates[k].wakeAt)) {
+						k = i
+					}
+				}
+			}
+			if k < 0 {
+				continue
+			}
+			gate, wi := &gates[k], idx[k]
+			usable := usablePositions(d, fed)
+			if !usable && !warned {
+				warned = true
+				slog.Warn("vendor wake: engine positions out of range; telling a repeated report apart by time",
+					"keyword", d.Keyword, "begin", d.Begin, "end", d.End, "fed", fed)
+			}
+			now := clock()
+			if d.Keyword == stopKeyword {
+				if gate.stop(d, usable, now) {
+					r.heardStop[wi].Store(true)
+				}
+				continue
+			}
+			repeats := gate.repeats
+			if gate.word(d, usable, now) {
+				r.heard[wi].Store(true)
+				r.wakeLog.wake(d, usable, repeats, now)
+			}
 		case f := <-r.frames:
+			n := uint64(len(f))
 			err := h.Write(f)
 			r.pool.Put(&f)
 			switch {
 			case err == nil:
 				stalls = 0
+				r.sent.Add(1)
+				fed += n
 			case errors.Is(err, sandbox.ErrHelperStalled):
+				r.stalled.Add(1)
 				// A stalled frame is dropped; a helper that stays stalled is started again.
 				if stalls++; stalls >= 10 {
 					return err
@@ -540,4 +835,90 @@ func (r *Runner) once(ctx context.Context, locale string) error {
 			}
 		}
 	}
+}
+
+// usablePositions is whether an accept's begin and end can be taken as positions in the samples fed
+// to this helper (fed so far): the end past the begin (a word with no length says nothing about
+// where it was, so 0..0 or begin == end takes the time rule), see maxWordSamples.
+func usablePositions(d sandbox.Detection, fed uint64) bool {
+	return d.End > d.Begin && d.End-d.Begin <= maxWordSamples && d.End <= fed+positionSlackSamples
+}
+
+// wordGate tells, for one helper, a wake from the same word reported again, and a STOP that follows a
+// wake. The Dot 4 and Dot 5 engine reports one word a second time about a second later, past the
+// detector's refractory, beginning before the first report ended (bench Dot 5, 2026-12-14): that is
+// the word again, so it neither wakes again nor re-arms STOP. A report is judged so only shortly after
+// the wake, by position when both reports have usable ones and by time when not, so no report, however
+// odd its numbers, keeps later words out (#866).
+type wordGate struct {
+	woke       bool
+	wakeAt     time.Time // when the last wake was reported
+	wakeEnd    uint64    // where the last wake's word ended, when wakeUsable
+	wakeUsable bool      // whether the last wake's positions could be used
+	lastEnd    uint64    // the furthest end of the last wake's word and its repeats, when wakeUsable
+	stopArmed  bool      // whether the last wake is open for one following STOP
+	repeats    int       // reports taken as repeats since the last wake
+}
+
+// word judges one accepted report of the word, reporting whether it is a wake.
+func (g *wordGate) word(d sandbox.Detection, usable bool, now time.Time) bool {
+	if g.woke {
+		since := now.Sub(g.wakeAt)
+		repeat := since < repeatWithinByTime
+		if usable && g.wakeUsable {
+			repeat = since < repeatWithin && d.Begin < g.lastEnd
+		}
+		if repeat {
+			if usable && g.wakeUsable {
+				g.lastEnd = max(g.lastEnd, d.End)
+			}
+			g.repeats++
+			return false
+		}
+	}
+	*g = wordGate{woke: true, wakeAt: now, wakeEnd: d.End, wakeUsable: usable, lastEnd: d.End, stopArmed: true}
+	return true
+}
+
+// stop judges one accepted STOP, reporting whether it follows the last wake within stopWindowSamples
+// (by position) or stopWithin (by time, when either has no usable positions). It is taken once per
+// wake; one ending at or before the wake's word is ignored, and one past the window ends the wait.
+func (g *wordGate) stop(d sandbox.Detection, usable bool, now time.Time) bool {
+	if !g.stopArmed {
+		return false
+	}
+	if usable && g.wakeUsable {
+		if d.End <= g.wakeEnd {
+			return false
+		}
+		g.stopArmed = false
+		return d.End-g.wakeEnd <= stopWindowSamples
+	}
+	g.stopArmed = false
+	return now.Sub(g.wakeAt) <= stopWithin
+}
+
+// wakeLog writes one Info line per wake with what the engine reported, at most wakeLogBurst per
+// wakeLogInterval, so a chatty engine cannot fill the log (or the flash under it).
+type wakeLog struct {
+	start   time.Time
+	written int
+	skipped uint64
+}
+
+func (l *wakeLog) wake(d sandbox.Detection, usable bool, repeats int, now time.Time) {
+	if l.start.IsZero() || now.Sub(l.start) >= wakeLogInterval {
+		l.start, l.written = now, 0
+	}
+	if l.written >= wakeLogBurst {
+		l.skipped++
+		return
+	}
+	l.written++
+	args := []any{"word", d.Keyword, "begin", d.Begin, "end", d.End, "positions_usable", usable, "repeats_before", repeats}
+	if l.skipped > 0 {
+		args = append(args, "lines_left_out", l.skipped)
+		l.skipped = 0
+	}
+	slog.Info("vendor wake: word accepted", args...)
 }

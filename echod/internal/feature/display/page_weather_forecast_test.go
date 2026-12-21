@@ -702,7 +702,7 @@ func BenchmarkWeatherClassicBuild(b *testing.B) {
 }
 
 func benchWeather(b *testing.B, command bool) {
-	config.Use(filepath.Join(b.TempDir(), "state.json"))
+	useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 	img := image.NewRGBA(image.Rect(0, 0, show8Wide, show8High))
 	was, wasPreview := show8Clock, skinPreview
 	w, a, c, d, e := walnut, amber, cream, dim, ember

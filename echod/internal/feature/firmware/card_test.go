@@ -1,13 +1,17 @@
 package firmware
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/ygelfand/go-esphome-device/api"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
@@ -86,5 +90,118 @@ func TestUpdateStateWireFields(t *testing.T) {
 		if int32(f.Number()) != number {
 			t.Errorf("%s is field %d, want %d", name, f.Number(), number)
 		}
+	}
+}
+
+// An offer withdrawn (the channel's manifest expired) leaves the card with the running version as the
+// latest, not the release it offered before.
+func TestAWithdrawnOfferLeavesNoCard(t *testing.T) {
+	u := Get()
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	u.publish(update.Manifest{Version: "v99.0.0", Binaries: map[string]update.Binary{"arm": {URL: "u", SHA256: strings.Repeat("a", 64), Size: 1}}})
+	u.withdraw()
+	t.Cleanup(func() { u.publish(update.Manifest{Version: layout.Version}) })
+	if got := u.entity.Get().LatestVersion; got != layout.Version {
+		t.Errorf("LatestVersion %q after the offer was withdrawn, want the running %q", got, layout.Version)
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version != "" {
+		t.Errorf("the kept offer %q stayed", u.found.Version)
+	}
+}
+
+// An expired manifest for a channel the device no longer follows leaves the newer channel's offer alone.
+func TestAnExpiredAnswerForAChannelLeftKeepsTheOffer(t *testing.T) {
+	u := Get()
+	t.Cleanup(func() { u.publish(update.Manifest{Version: layout.Version}) })
+	following := u.Channel()
+	other := update.Dev
+	if following == update.Dev {
+		other = update.Stable
+	}
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	u.expiredOn(other)
+	u.mu.Lock()
+	kept := u.found.Version
+	u.mu.Unlock()
+	if kept != "v99.0.0" {
+		t.Errorf("an expired answer for %s cleared %s's offer", other.Label(), following.Label())
+	}
+	u.expiredOn(following)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version != "" {
+		t.Error("an expired answer for the channel followed kept the offer")
+	}
+}
+
+// Install's own fetch is guarded the same way: an expired answer that arrives after the channel was
+// changed leaves the offer the new channel has.
+func TestAnInstallsExpiredAnswerForAChannelLeftKeepsTheOffer(t *testing.T) {
+	u := Get()
+	following := u.Channel()
+	other := update.Dev
+	if following == update.Dev {
+		other = update.Stable
+	}
+	t.Cleanup(func() {
+		config.Set().Update().Channel(following.Label())
+		u.publish(update.Manifest{Version: layout.Version})
+	})
+	saved := fetchManifest
+	t.Cleanup(func() { fetchManifest = saved })
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		// The owner picks another channel while this fetch is slow; its answer is an expired manifest.
+		config.Set().Update().Channel(other.Label())
+		return update.Manifest{}, fmt.Errorf("%w: test", update.ErrExpired)
+	}
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	u.Install(context.Background())
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version != "v99.0.0" {
+		t.Errorf("an expired answer for %s cleared the offer kept for %s", following.Label(), other.Label())
+	}
+}
+
+// CheckNow says when a check got no answer, so the setup page's "Check now" reports the failure rather
+// than "Nothing newer is waiting", and the answer from before stays offered.
+func TestCheckNowReportsAFailedFetch(t *testing.T) {
+	if !update.Published() {
+		t.Skip("a build that publishes no releases never fetches")
+	}
+	u := Get()
+	saved := fetchManifest
+	t.Cleanup(func() {
+		fetchManifest = saved
+		u.publish(update.Manifest{Version: layout.Version})
+	})
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		return update.Manifest{}, errors.New("test: no route to the channel")
+	}
+	u.mu.Lock()
+	u.found = update.Manifest{Version: "v99.0.0"}
+	u.mu.Unlock()
+	if err := u.CheckNow(context.Background()); err == nil {
+		t.Error("CheckNow = nil after a fetch that failed")
+	}
+	u.mu.Lock()
+	kept := u.found.Version
+	u.mu.Unlock()
+	if kept != "v99.0.0" {
+		t.Errorf("a failed check left %q offered, want the answer from before", kept)
+	}
+	fetchManifest = func(context.Context, update.Channel) (update.Manifest, error) {
+		return update.Manifest{Version: layout.Version}, nil
+	}
+	if err := u.CheckNow(context.Background()); err != nil {
+		t.Errorf("CheckNow = %v after a fetch that worked", err)
 	}
 }

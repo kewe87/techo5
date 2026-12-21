@@ -1,4 +1,4 @@
-//go:build dot && cannoli
+//go:build dot && cannoli && !churro
 
 package ultrasound
 
@@ -208,6 +208,9 @@ func (f *Feature) watch(ctx context.Context) {
 	for on() {
 		hz := f.probe(ctx, on)
 		if hz == 0 {
+			// The last candidate is still playing: stopped for the wait, so the speaker is not held
+			// awake (speaker's wanted) for a tone nobody listens to.
+			f.use(0)
 			slog.Warn("ultrasound: no tone was heard back; trying again later", "after", reprobe)
 			if !f.pause(ctx, reprobe, on) {
 				return
@@ -289,6 +292,7 @@ func (f *Feature) detect(ctx context.Context, hz int, on func() bool) {
 	step := p.Step()
 	quietUntil := time.Now().Add(settle)
 	heardAt := time.Now()
+	var play playback
 	shown := false
 	show := func(m bool) {
 		if m != shown {
@@ -327,6 +331,20 @@ func (f *Feature) detect(ctx context.Context, hz int, on func() bool) {
 			}
 			if h.cut {
 				heardAt, quietUntil = now, now.Add(settle)
+				continue
+			}
+			// While the speaker plays anything but the tone (to the codec: a sink's audio is not
+			// heard here), the motion band is the speaker's own sound, not the room (playback).
+			// Nothing is taken, and the tone counts as heard: whether it is cannot be told either.
+			was := play.on
+			if !play.measurable(now, p.Sounding() && p.Sinking() == "") {
+				heardAt = now
+				if play.on && !was {
+					f.mu.Lock()
+					f.det.forget()
+					f.mu.Unlock()
+					slog.Info("ultrasound: the speaker is playing; motion is not measured until it stops")
+				}
 				continue
 			}
 			if h.hz != hz || now.Before(quietUntil) {

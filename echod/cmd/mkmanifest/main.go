@@ -17,8 +17,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update"
+	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
 )
 
 func main() {
@@ -43,12 +45,22 @@ func main() {
 		// The Echo Dot 4th gen (brownie), likewise ("arm-brownie", internal/update/arch_brownie.go).
 		armBrownie    = flag.String("arm-brownie", "", "the Echo Dot 4th gen build (-tags dot,cannoli,brownie), hashed and measured")
 		rootfsBrownie = flag.String("rootfs-arm-brownie", "", "the Echo Dot 4th gen rootfs tarball, hashed and measured")
+		// The Echo 4th gen (laser), likewise ("arm-laser", internal/update/arch_laser.go).
+		armLaser    = flag.String("arm-laser", "", "the Echo 4th gen build (-tags dot,cannoli,brownie,laser), hashed and measured")
+		rootfsLaser = flag.String("rootfs-arm-laser", "", "the Echo 4th gen rootfs tarball, hashed and measured")
+		// The Echo Pop 1st gen (churro) has a 64-bit userspace ("arm64-churro", internal/update/arch_churro.go).
+		arm64Churro  = flag.String("arm64-churro", "", "the Echo Pop 1st gen build (-tags dot,cannoli,churro), hashed and measured")
+		rootfsChurro = flag.String("rootfs-arm64-churro", "", "the Echo Pop 1st gen rootfs tarball, hashed and measured")
 		// The Echo Spot likewise ("arm-spot", internal/update/arch_spot.go).
 		armSpot    = flag.String("arm-spot", "", "the Echo Spot build (-tags spot), hashed and measured")
 		rootfsSpot = flag.String("rootfs-arm-spot", "", "the Echo Spot rootfs tarball, hashed and measured")
 		// The 2nd gen Echo Show 8 (athena) runs the Show's arm binary but a rootfs of its own, for
 		// Amazon's kernel and its vendor partition ("arm-athena", internal/update/arch_cronos.go).
 		rootfsAthena = flag.String("rootfs-arm-athena", "", "the Echo Show 8 2nd gen (athena) rootfs tarball, hashed and measured")
+		// The Echo Show 5 2nd gen on TECHO5's Linux 6.18 kernel likewise has a rootfs of its own, for that
+		// kernel's modules ("arm-cronos618", internal/update/cronos618.go); a release without one leaves
+		// those units where they are.
+		rootfsCronos618 = flag.String("rootfs-arm-cronos618", "", "the Echo Show 5 2nd gen on Linux 6.18 (cronos618) rootfs tarball, hashed and measured")
 		// The Skylight Calendar 15 (RK3566) runs the Show's arm binary on a rootfs of its own
 		// ("arm-skylight", internal/update/arch_cronos.go).
 		rootfsSkylight = flag.String("rootfs-arm-skylight", "", "the Skylight Calendar 15 rootfs tarball, hashed and measured")
@@ -59,12 +71,17 @@ func main() {
 		// A rootfs under a key no flag here names: a board's own, keyed "<arch>-<board>"
 		// (internal/update/arch_cronos.go, boardRootfs).
 		extraRootfs = rootfsFiles{}
-		out         = flag.String("out", "", "where to write the manifest, or stdout")
+		// A rootfs's pack and index (cmd/mkpack), so units with the delta client fetch only what changed.
+		deltas = deltaFiles{}
+		// How long devices believe the signed manifest (update.Manifest.Expires); 0 stamps no expiry.
+		expires = flag.Duration("expires", 0, "how long devices believe this manifest after it is written (e.g. 4320h); 0 for no expiry")
+		out     = flag.String("out", "", "where to write the manifest, or stdout")
 		// Devices believe a manifest only with the release key's signature beside it
 		// (internal/update/trust.go), so a release without one offers nothing.
 		signKey = flag.String("sign-key", "", "the release signing key file; writes <out>.sig next to the manifest")
 	)
 	flag.Var(extraRootfs, "rootfs", "KEY=FILE: a rootfs tarball published under KEY, hashed and measured; repeat for each")
+	flag.Var(deltas, "delta", "KEY=INDEX,PACK: the delta index and pack mkpack wrote for the rootfs published under KEY; made again from the tarball and refused if they differ; repeat for each")
 	flag.Var(&assets, "asset", "another file this release publishes, hashed and measured under its own name; repeat for each")
 	flag.StringVar(&m.Version, "version", "", "version as Home Assistant will compare it")
 	flag.StringVar(&m.Title, "title", "", "title for Home Assistant's update card")
@@ -73,29 +90,41 @@ func main() {
 	flag.Parse()
 
 	builds := map[string]string{
-		"arm64":       *arm64,
-		"arm":         *arm,
-		"arm-dot":     *armDot,
-		"arm-donut":   *armDonut,
-		"arm-cannoli": *armCannoli,
-		"arm-brownie": *armBrownie,
-		"arm-spot":    *armSpot,
+		"arm64":        *arm64,
+		"arm":          *arm,
+		"arm-dot":      *armDot,
+		"arm-donut":    *armDonut,
+		"arm-cannoli":  *armCannoli,
+		"arm-brownie":  *armBrownie,
+		"arm-laser":    *armLaser,
+		"arm64-churro": *arm64Churro,
+		"arm-spot":     *armSpot,
 	}
 	rootfses := map[string]string{
-		"arm":          *rootfs,
-		"arm-dot":      *rootfsDot,
-		"arm-donut":    *rootfsDonut,
-		"arm-cannoli":  *rootfsCannoli,
-		"arm-brownie":  *rootfsBrownie,
-		"arm-spot":     *rootfsSpot,
-		"arm-athena":   *rootfsAthena,
-		"arm-skylight": *rootfsSkylight,
+		"arm":           *rootfs,
+		"arm-dot":       *rootfsDot,
+		"arm-donut":     *rootfsDonut,
+		"arm-cannoli":   *rootfsCannoli,
+		"arm-brownie":   *rootfsBrownie,
+		"arm-laser":     *rootfsLaser,
+		"arm64-churro":  *rootfsChurro,
+		"arm-spot":      *rootfsSpot,
+		"arm-athena":    *rootfsAthena,
+		"arm-skylight":  *rootfsSkylight,
+		"arm-cronos618": *rootfsCronos618,
 	}
 	if err := withRootfs(rootfses, extraRootfs); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := run(m, *from, builds, rootfses, assets, *out); err != nil {
+	if *expires < 0 {
+		fmt.Fprintln(os.Stderr, "mkmanifest: -expires cannot be negative")
+		os.Exit(1)
+	}
+	if *expires > 0 {
+		m.Expires = now().Add(*expires).UTC().Truncate(time.Second)
+	}
+	if err := runDelta(m, *from, builds, rootfses, deltas, assets, *out); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -105,6 +134,34 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// now is the clock -expires counts from (a stand-in in tests).
+var now = time.Now
+
+// deltaFiles collects the repeated -delta KEY=INDEX,PACK flag, by key.
+type deltaFiles map[string][2]string
+
+func (d deltaFiles) String() string {
+	var kv []string
+	for k, v := range d {
+		kv = append(kv, k+"="+v[0]+","+v[1])
+	}
+	sort.Strings(kv)
+	return strings.Join(kv, " ")
+}
+
+func (d deltaFiles) Set(v string) error {
+	key, files, ok := strings.Cut(v, "=")
+	idx, pack, ok2 := strings.Cut(files, ",")
+	if !ok || !ok2 || key == "" || idx == "" || pack == "" || strings.ContainsAny(key, " \t/") {
+		return fmt.Errorf("mkmanifest: -delta needs KEY=INDEX,PACK, not %q", v)
+	}
+	if _, seen := d[key]; seen {
+		return fmt.Errorf("mkmanifest: -delta %s was given twice", key)
+	}
+	d[key] = [2]string{idx, pack}
+	return nil
 }
 
 // assetFiles collects the repeated -asset flag. A file is named in the manifest under its base name,
@@ -202,6 +259,13 @@ func checkVersion(version string) error {
 }
 
 func run(m update.Manifest, from string, builds map[string]string, rootfses map[string]string, assets []string, out string) error {
+	return runDelta(m, from, builds, rootfses, nil, assets, out)
+}
+
+// runDelta is run with the rootfs deltas. Each pair is checked against its tarball before anything is
+// written (delta.CheckRelease: the index made again from the tarball has to be the same bytes, the pack
+// the bytes the index names), so a pack or index changed after mkpack wrote it is never signed.
+func runDelta(m update.Manifest, from string, builds map[string]string, rootfses map[string]string, deltas deltaFiles, assets []string, out string) error {
 	hasBuild := false
 	for _, path := range builds {
 		if path != "" {
@@ -210,7 +274,7 @@ func run(m update.Manifest, from string, builds map[string]string, rootfses map[
 		}
 	}
 	if m.Version == "" || from == "" || !hasBuild {
-		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm-spot are required")
+		return fmt.Errorf("mkmanifest: -version, -from and at least one of -arm64/-arm/-arm-dot/-arm-donut/-arm-cannoli/-arm-brownie/-arm-laser/-arm64-churro/-arm-spot are required")
 	}
 	if err := checkVersion(m.Version); err != nil {
 		return err
@@ -240,10 +304,22 @@ func run(m update.Manifest, from string, builds map[string]string, rootfses map[
 			return err
 		}
 		b.URL = from + "/" + filepath.Base(path)
+		if pair, ok := deltas[arch]; ok {
+			d, err := measureDelta(from, path, pair, m.Version, arch, b.SHA256)
+			if err != nil {
+				return err
+			}
+			b.Delta = d
+		}
 		if m.Rootfs == nil {
 			m.Rootfs = make(map[string]update.Binary)
 		}
 		m.Rootfs[arch] = b
+	}
+	for key := range deltas {
+		if rootfses[key] == "" {
+			return fmt.Errorf("mkmanifest: -delta %s names no rootfs given under %s", key, key)
+		}
 	}
 	for _, path := range assets {
 		name := filepath.Base(path)
@@ -285,6 +361,28 @@ func run(m update.Manifest, from string, builds map[string]string, rootfses map[
 		return err
 	}
 	return os.WriteFile(out, encoded, 0o644)
+}
+
+// measureDelta checks a rootfs's index and pack against the tarball and measures them.
+func measureDelta(from, tarball string, pair [2]string, version, key, tarSHA string) (*update.Delta, error) {
+	x, err := delta.CheckRelease(tarball, pair[0], pair[1], version, key)
+	if err != nil {
+		return nil, fmt.Errorf("mkmanifest: -delta %s: %w", key, err)
+	}
+	if x.TarballSHA256 != tarSHA {
+		return nil, fmt.Errorf("mkmanifest: -delta %s: the index was made from another tarball", key)
+	}
+	idx, err := measure(pair[0])
+	if err != nil {
+		return nil, err
+	}
+	pack, err := measure(pair[1])
+	if err != nil {
+		return nil, err
+	}
+	idx.URL = from + "/" + filepath.Base(pair[0])
+	pack.URL = from + "/" + filepath.Base(pair[1])
+	return &update.Delta{Index: idx, Pack: pack}, nil
 }
 
 // measure is what a device checks its download against, taken from the file the release will upload.

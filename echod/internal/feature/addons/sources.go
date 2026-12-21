@@ -491,6 +491,19 @@ func (m *Manager) Sources() []SourceState {
 	return out
 }
 
+// listedBySource is whether the catalog of any source this device believes, one switched off included,
+// has an add-on with this id: an add-on of the owner's own may not take its place (ownAllowed).
+func (m *Manager) listedBySource(id string) bool {
+	for _, s := range m.allSources() {
+		if cat, ok := s.cat.get(); ok {
+			if _, found := cat.Find(id); found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // keptFrom is the source of what a removal kept of an add-on that is not installed, and whether it kept
 // anything. What was kept before there were sources is the original's.
 func (m *Manager) keptFrom(id string) (string, bool) {

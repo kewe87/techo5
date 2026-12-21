@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
@@ -48,7 +49,11 @@ func statusSection(w http.ResponseWriter) {
 		st := wifi.Current(ctx)
 		cancel()
 		if st.Connected {
-			statusSaid(w, "ok", trf("web_status_wifi_on_s_s", html.EscapeString(st.SSID), html.EscapeString(st.Address)))
+			at, v6 := wifiAt(st.Address)
+			statusSaid(w, "ok", trf("web_status_wifi_on_s_s", html.EscapeString(st.SSID), at))
+			if v6 != "" {
+				statusSaid(w, "ok", v6)
+			}
 		} else {
 			statusSaid(w, "bad", trf("web_status_wifi_off_s", html.EscapeString(st.State)))
 		}
@@ -77,6 +82,34 @@ func statusSection(w http.ResponseWriter) {
 	}
 	statusSaid(w, "", trf("web_status_page_closes_d_s_s", int(idle/time.Minute), longest, letInBy()))
 	sectionClose(w)
+}
+
+// ipv6Addresses is the device's stable IPv6 addresses on its Wi-Fi (wifi.IPv6); a variable for the tests.
+var ipv6Addresses = wifi.IPv6
+
+// ipv6Words is the line under the Wi-Fi one with the device's IPv6 addresses, for adding it to a Home
+// Assistant that is reached over IPv6 alone (#1063); empty when it has none. Trusted HTML, the addresses
+// escaped in it.
+func ipv6Words() string {
+	a := ipv6Addresses()
+	if len(a) == 0 {
+		return ""
+	}
+	return trf("web_wifi_ipv6_s", html.EscapeString(strings.Join(a, ", ")))
+}
+
+// wifiAt is what a joined Wi-Fi's line says it is at, escaped, and the IPv6 line to put under it
+// (ipv6Words), empty for none. With an IPv4 address, that and the IPv6 line as before; on a network that
+// gives no IPv4 address (#1063), the IPv6 addresses themselves and no second line; with neither, "no
+// address yet", never an empty "at .".
+func wifiAt(ipv4 string) (at, v6 string) {
+	if ipv4 != "" {
+		return html.EscapeString(ipv4), ipv6Words()
+	}
+	if a := ipv6Addresses(); len(a) > 0 {
+		return html.EscapeString(strings.Join(a, ", ")), ""
+	}
+	return html.EscapeString(tr("ui_wifi_no_address")), ""
 }
 
 // statusAlarms writes what goes off next: the next alarm and the timers running, or that every alarm is

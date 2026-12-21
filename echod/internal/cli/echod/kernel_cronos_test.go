@@ -1,6 +1,9 @@
 package echod
 
 import (
+	"errors"
+
+	"strings"
 	"testing"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update/kernel"
@@ -27,5 +30,43 @@ func TestKernelClearRefusedOnlyOnTheOwnKernel(t *testing.T) {
 	c := newKernelCmd()
 	if sub, _, err := c.Find([]string{"clear"}); err != nil || sub.Name() != "clear" {
 		t.Fatalf("no clear command: %v", err)
+	}
+}
+
+func TestKernelRestoreFlagsAreExclusive(t *testing.T) {
+	c := newKernelCmd()
+	sub, _, err := c.Find([]string{"restore"})
+	if err != nil || sub.Name() != "restore" {
+		t.Fatalf("no restore: %v", err)
+	}
+	for _, f := range []string{"to-4.9", "to-6.18"} {
+		if sub.Flags().Lookup(f) == nil {
+			t.Fatalf("restore has no --%s", f)
+		}
+	}
+	c.SetArgs([]string{"restore", "--to-4.9", "--to-6.18"})
+	c.SilenceUsage, c.SilenceErrors = true, true
+	if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "exclusive") {
+		t.Fatalf("both flags: %v", err)
+	}
+	// --to-6.18 on a host that is no cronos refuses before touching anything
+	c = newKernelCmd()
+	c.SetArgs([]string{"restore", "--to-6.18"})
+	c.SilenceUsage, c.SilenceErrors = true, true
+	if err := c.Execute(); err == nil || !strings.Contains(err.Error(), "boots 4.9") {
+		t.Fatalf("--to-6.18 off a cronos: %v", err)
+	}
+}
+
+// kernel status on a 2nd gen Show 5 that runs 4.9 reads the same state directory as on 6.18 (so it can
+// show the choice of 4.9), and no other board gets paths it did not have.
+func TestKernelStatusPathsOnCronosRunning49(t *testing.T) {
+	none := func() (kernel.Paths, error) { return kernel.Paths{}, errors.New("no mainline kernel") }
+	p, err := statusPaths(none, true)
+	if err != nil || p.Board != kernel.Cronos || p.Dir != kernel.CronosDefault.Dir {
+		t.Fatalf("cronos on 4.9: %v, %v", p, err)
+	}
+	if _, err := statusPaths(none, false); err == nil {
+		t.Fatal("a board with no mainline kernel got status paths")
 	}
 }

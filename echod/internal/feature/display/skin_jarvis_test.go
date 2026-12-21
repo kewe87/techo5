@@ -19,7 +19,7 @@ import (
 // every pixel of it,
 // and it is drawn the same all through a minute, so the backdrop costs no frames of its own.
 func TestJarvisBackdropKeepsTheClockReadable(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() { skinPreview = old; applyTheme(current()) })
 	skinPreview = skinJarvis
@@ -64,7 +64,7 @@ func TestJarvisBackdropKeepsTheClockReadable(t *testing.T) {
 // timer, the analog clock with the small ring, the drawn dashboard, the settings, the drawer and a
 // voice turn in the skin. With SHOW_PREVIEW set, each is written there as skin-jarvis-*.png.
 func TestJarvisSkinPreviews(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	old := skinPreview
 	t.Cleanup(func() {
 		skinPreview = old

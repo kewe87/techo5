@@ -3,12 +3,16 @@ package addonhost
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
+	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
+	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -31,6 +35,7 @@ type addonEntities struct {
 // entity.set and commands keep working without a reconnect.
 type entitySpec struct {
 	name     string
+	place    string
 	hasCmds  bool
 	hasEnts  bool
 	commands []string
@@ -41,6 +46,7 @@ func specOf(g addons.APIGrant, name string) entitySpec {
 	caps := g.Capabilities()
 	sp := entitySpec{
 		name:    name,
+		place:   g.Place,
 		hasCmds: has(caps, addonapi.CapCommands),
 		hasEnts: has(caps, addonapi.CapEntities),
 	}
@@ -62,7 +68,7 @@ func specOf(g addons.APIGrant, name string) entitySpec {
 }
 
 func (a entitySpec) equal(b entitySpec) bool {
-	if a.name != b.name || a.hasCmds != b.hasCmds || a.hasEnts != b.hasEnts || !slices.Equal(a.commands, b.commands) {
+	if a.name != b.name || a.place != b.place || a.hasCmds != b.hasCmds || a.hasEnts != b.hasEnts || !slices.Equal(a.commands, b.commands) {
 		return false
 	}
 	return slices.EqualFunc(a.entities, b.entities, sameEntity)
@@ -70,7 +76,7 @@ func (a entitySpec) equal(b entitySpec) bool {
 
 func sameEntity(a, b addonapi.Entity) bool {
 	return a.Domain == b.Domain && a.ID == b.ID && a.Name == b.Name && a.Icon == b.Icon &&
-		a.Unit == b.Unit && a.Text == b.Text && a.Min == b.Min && a.Max == b.Max && a.Step == b.Step &&
+		a.Unit == b.Unit && a.Text == b.Text && a.Category == b.Category && a.Min == b.Min && a.Max == b.Max && a.Step == b.Step &&
 		slices.Equal(a.Options, b.Options)
 }
 
@@ -96,6 +102,8 @@ func (a *addonEntities) set(id string, state any) error {
 		e.Set(state.(string))
 	case *esphome.Number:
 		e.Set(float32(state.(float64)))
+	case *esphome.Text:
+		e.Set(state.(string))
 	default:
 		return addonapi.Errorf(addonapi.CodeBadRequest, "the add-on has no entity %q with a state", id)
 	}
@@ -164,14 +172,42 @@ func (h *Host) Entities() []esphome.Entity {
 // words is a name as an entity's: "start_cooking" as "start cooking".
 func words(s string) string { return strings.ReplaceAll(s, "_", " ") }
 
+// categoryOf is the manifest's entity category as the device's API names it; the manifest check let
+// nothing else through, and none is the default.
+func categoryOf(c string) esphome.EntityCategory {
+	switch c {
+	case addonapi.CategoryConfig:
+		return esphome.CategoryConfig
+	case addonapi.CategoryDiagnostic:
+		return esphome.CategoryDiagnostic
+	}
+	return esphome.CategoryNone
+}
+
+// deviceOf is the sub-device for the page the catalog gave an add-on (APIGrant.Place): 0, the device's
+// own page, for none and for a page this device does not list (api.subDevices), where Home Assistant
+// would have no page to put the entity on.
+func deviceOf(place string) uint32 {
+	switch {
+	case place == addonapi.PagePlayback:
+		return component.DevicePlayback
+	case place == addonapi.PageMicrophone && layout.HasMicrophone():
+		return component.DeviceMicrophone
+	case place == addonapi.PageRing && led.HasRing:
+		return component.DeviceRing
+	}
+	return 0
+}
+
 // build makes an add-on's entities from its grant.
 func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEntities {
 	id, prefix := g.ID, addons.ObjectPrefix(g.ID)
 	ae := &addonEntities{spec: spec, byID: map[string]esphome.Entity{}}
+	dev := deviceOf(spec.place)
 	if spec.hasCmds {
 		for _, cmd := range spec.commands {
 			ae.list = append(ae.list, &esphome.Button{
-				Base: esphome.Base{ObjectID: prefix + cmd, Name: name + " " + words(cmd), Icon: "mdi:puzzle"},
+				Base: esphome.Base{ObjectID: prefix + cmd, Name: name + " " + words(cmd), Icon: "mdi:puzzle", DeviceID: dev},
 				// It runs on Home Assistant's connection: the command is sent and not waited for.
 				OnPress: func() {
 					if _, err := h.srv.Command(context.Background(), id, cmd, nil, "button", false); err != nil {
@@ -186,7 +222,10 @@ func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEnti
 	}
 	for _, e := range g.Man.Entities {
 		objectID, label, icon := prefix+e.ID, name+" "+e.Name, e.Icon
-		base := func() esphome.Base { return esphome.Base{ObjectID: objectID, Name: label, Icon: icon} }
+		cat := categoryOf(e.Category)
+		base := func() esphome.Base {
+			return esphome.Base{ObjectID: objectID, Name: label, Icon: icon, Category: cat, DeviceID: dev}
+		}
 		eid := e.ID
 		// A command from Home Assistant is the add-on's to carry out: it is told, and sets the state
 		// itself once it has, so the entity never says what did not happen.
@@ -210,6 +249,21 @@ func (h *Host) build(g addons.APIGrant, name string, spec entitySpec) *addonEnti
 		case addonapi.DomainNumber:
 			ent = &esphome.Number{Base: base(), Min: e.Min, Max: e.Max, Step: e.Step, Unit: e.Unit,
 				OnCommand: func(v float32) { tell(float64(v)) }}
+		case addonapi.DomainText:
+			limit := uint32(e.Max)
+			if limit == 0 {
+				limit = addonapi.MaxEntityText
+			}
+			// The add-on is told only text its entity could hold (no control characters), and sets the
+			// state once it has taken it.
+			ent = &esphome.Text{Base: base(), MaxLength: limit, Mode: esphome.TextPlain, OnCommand: func(v string) {
+				if err := e.CheckState(v); err != nil {
+					// The error names the entity and its limit, never the text.
+					slog.Debug("addonhost: text from Home Assistant not passed on", "addon", id, "err", err)
+					return
+				}
+				tell(v)
+			}}
 		case addonapi.DomainButton:
 			ent = &esphome.Button{Base: base(), OnPress: func() {
 				h.srv.EntityCommand(id, addonapi.EntityCommand{ID: eid, Press: true})

@@ -8,6 +8,7 @@ package vendorwake
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,6 +25,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/elfread"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/vendorwake/keywords"
 )
 
 const (
@@ -47,10 +54,16 @@ const (
 	requiredLocale  = "en-US"
 	keywordWord     = "ALEXA"
 
-	// Caps for walking model directories so a malformed or hostile tree cannot
-	// exhaust memory or stack depth during adoption.
-	maxModelFiles = 400
-	maxModelDepth = 8
+	// Caps for walking model directories and reading build.prop so a malformed
+	// or hostile tree cannot exhaust memory or stack depth during adoption.
+	maxModelFiles     = 400
+	maxModelDepth     = 8
+	maxBuildPropBytes = 256 << 10
+	maxBuildIDBytes   = 128
+
+	// adoptLockName is the flock file in StoreDir that serializes all Adopt
+	// callers (boot-time helper, CLI tools, and upload.Run).
+	adoptLockName = ".vendor-wake.lock"
 
 	// fullHashInterval bounds how long the size+mtime boot fast path may skip
 	// full SHA-256 verification of the adopted files.
@@ -70,31 +83,18 @@ type ELFInspector interface {
 	Inspect(path string) (ELFInfo, error)
 }
 
-// stdELFInspector reads ELF headers and DT_NEEDED entries with debug/elf.
+// stdELFInspector reads ELF headers and DT_NEEDED entries with the bounded ELF reader.
 type stdELFInspector struct{}
 
-func (stdELFInspector) Inspect(filePath string) (info ELFInfo, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			info = ELFInfo{}
-			err = fmt.Errorf("malformed ELF binary (parser panic: %v)", r)
-		}
-	}()
-
-	f, err := elf.Open(filePath)
-	if err != nil {
-		return ELFInfo{}, err
-	}
-	defer f.Close()
-
-	needed, err := f.ImportedLibraries()
+func (stdELFInspector) Inspect(filePath string) (ELFInfo, error) {
+	info, err := elfread.InspectFile(filePath, 0)
 	if err != nil {
 		return ELFInfo{}, err
 	}
 	return ELFInfo{
-		Class:   f.Class,
-		Machine: f.Machine,
-		Needed:  needed,
+		Class:   info.Class,
+		Machine: info.Machine,
+		Needed:  info.Needed,
 	}, nil
 }
 
@@ -115,13 +115,28 @@ func inspectELFSafe(inspector ELFInspector, filePath string) (info ELFInfo, err 
 type Options struct {
 	SystemDir   string           // mounted Fire OS /system directory (read-only)
 	StoreDir    string           // writable device store directory; destination is <StoreDir>/vendor-wake
-	Locales     []string         // extra locales to adopt alongside en-US when present
+	Locales     []string         // extra locales to adopt alongside en-US when present, in order of preference
+	Words       []string         // words to copy besides Alexa (folder names such as COMPUTER), each once (keywords.Pick); the words the store already holds are kept when the source has them
+	DropWords   []string         // words the store holds that this copy lets go of
 	DryRun      bool             // validate and plan without writing to StoreDir
 	MaxBytes    int64            // maximum total adopted bytes; defaults to DefaultMaxBytes when <= 0
-	Inspector   ELFInspector     // defaults to the debug/elf reader when nil
+	Inspector   ELFInspector     // defaults to the bounded ELF reader when nil
 	TECHO5Build string           // current TECHO5 build identifier (layout.VersionString()), recorded in the manifest; callers pass it
 	Now         func() time.Time // clock for periodic full-hash checks; defaults to time.Now when nil
+	Ctx         context.Context  // optional cancellation context checked right before Adopt starts writing
 }
+
+// BinaryPair identifies an adopted (libpryon.so, linker) SHA-256 digest pair.
+type BinaryPair struct {
+	PryonSHA256  string
+	LinkerSHA256 string
+}
+
+// knownPryonBuilds is an observational table of previously seen (libpryon.so,
+// linker) SHA-256 pairs. Adoption NEVER blocks on this table: an unseen pair
+// still succeeds, sets Result.UnseenBuild = true, and logs a warning with both
+// SHA-256 digests.
+var knownPryonBuilds = map[BinaryPair]bool{}
 
 // Manifest records the adopted firmware build, locales, and per-file checksums
 // so later boots can verify the store in place without rewriting flash.
@@ -150,8 +165,14 @@ type Result struct {
 	UpToDate         bool     // true when the existing store already matches and nothing was written
 	DryRun           bool     // true when Options.DryRun was set
 	BuildID          string   // ro.build.display.id from SystemDir/build.prop
+	PryonSHA256      string   // SHA-256 hex digest of adopted system/lib/libpryon.so
+	LinkerSHA256     string   // SHA-256 hex digest of adopted system/bin/linker
+	UnseenBuild      bool     // true when the (libpryon.so, linker) SHA-256 pair was not previously seen (warning only)
 	Locales          []string // sorted list of locales adopted (or planned)
 	AvailableLocales []string // sorted list of ALEXA keyword locales present in SystemDir
+	Words            []string // sorted words besides Alexa adopted (or planned)
+	FoundWords       []string // sorted words besides Alexa the source holds in en-US or a requested locale: what an owner can choose to copy
+	WordsOnly        bool     // AdoptWords: only words were taken, from a file made for another Echo model
 	Files            int      // number of adopted files (excluding manifest.json)
 	Bytes            int64    // total bytes of adopted files (excluding manifest.json)
 }
@@ -172,6 +193,11 @@ func Adopt(opts Options) (Result, error) {
 	}
 	if opts.StoreDir == "" {
 		return Result{}, errors.New("store directory is required")
+	}
+	if opts.Ctx != nil {
+		if err := opts.Ctx.Err(); err != nil {
+			return Result{}, err
+		}
 	}
 
 	maxBytes := opts.MaxBytes
@@ -208,29 +234,21 @@ func Adopt(opts Options) (Result, error) {
 	stageDir := filepath.Join(storeDir, DirName+".new")
 	backupDir := filepath.Join(storeDir, DirName+".old")
 
-	// Clean up leftovers from an interrupted prior run before doing any work.
-	// Checking with Lstat first avoids touching the store when nothing is stale.
+	// Serialize all non-dry-run Adopt callers (boot helper, CLI, upload.Run) on a
+	// shared exclusive flock in storeDir so concurrent runs never race on the
+	// .new / .old / vendor-wake rename sequence.
 	if !opts.DryRun {
-		if _, err := os.Lstat(stageDir); err == nil {
-			if err := os.RemoveAll(stageDir); err != nil {
-				return Result{}, fmt.Errorf("remove stale staging directory: %w", err)
-			}
+		unlock, err := acquireAdoptLock(storeDir)
+		if err != nil {
+			return Result{}, fmt.Errorf("lock vendor-wake store: %w", err)
 		}
-		if _, err := os.Lstat(dstDir); err == nil {
-			if _, err := os.Lstat(backupDir); err == nil {
-				if err := os.RemoveAll(backupDir); err != nil {
-					return Result{}, fmt.Errorf("remove stale backup directory: %w", err)
-				}
-			}
-		} else if errors.Is(err, os.ErrNotExist) {
-			// A run that stopped between its two renames left the last copy as the backup only: it is
-			// put back, then checked like any copy (and replaced if it is not right), rather than left on
-			// the flash for good.
-			if st, err := os.Lstat(backupDir); err == nil && st.IsDir() {
-				if err := os.Rename(backupDir, dstDir); err != nil {
-					return Result{}, fmt.Errorf("put back the last copy: %w", err)
-				}
-			}
+		defer unlock()
+	}
+
+	// Clean up leftovers from an interrupted prior run before doing any work.
+	if !opts.DryRun {
+		if err := cleanStaleStore(dstDir, stageDir, backupDir); err != nil {
+			return Result{}, err
 		}
 	}
 
@@ -267,11 +285,32 @@ func Adopt(opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	modelFiles, adoptedLocales, err := planModels(realSystem, systemDir, opts.Locales)
+	words, err := adoptWords(opts, dstDir)
 	if err != nil {
 		return Result{}, err
 	}
+	modelFiles, adoptedLocales, adoptedWords, err := planModels(realSystem, systemDir, opts.Locales, words)
+	if err != nil {
+		return Result{}, err
+	}
+	foundWords := discoverWords(realSystem, systemDir, opts.Locales)
 	planned = append(planned, modelFiles...)
+	// A word the store holds that this source does not (one copied from another model's file, or
+	// from another build) is kept as the store has it.
+	for _, w := range words {
+		if slices.Contains(adoptedWords, w) {
+			continue
+		}
+		kept, err := keptWordFiles(dstDir, w)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(kept) > 0 {
+			planned = append(planned, kept...)
+			adoptedWords = append(adoptedWords, w)
+		}
+	}
+	sort.Strings(adoptedWords)
 
 	sort.Slice(planned, func(i, j int) bool {
 		return planned[i].rel < planned[j].rel
@@ -282,76 +321,314 @@ func Adopt(opts Options) (Result, error) {
 		totalBytes += p.size
 	}
 	if totalBytes > maxBytes {
+		var dropped []string
+		planned, adoptedLocales, dropped, totalBytes = dropVariantsToFit(planned, adoptedLocales, opts.Locales, totalBytes, maxBytes)
+		if len(dropped) > 0 {
+			slog.Info("vendor wake: regional variants left out to fit the copy limit", "dropped", dropped, "kept", adoptedLocales)
+		}
+	}
+	if totalBytes > maxBytes {
 		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", totalBytes, maxBytes)
 	}
+
+	prevPryonSHA, prevLinkerSHA := readPreviousBinaryHashes(dstDir)
 
 	outcome, refreshed := verifyStore(dstDir, buildID, techo5Build, adoptedLocales, availableLocales, planned, now)
 	switch outcome {
 	case verifyUpToDate:
+		pryonSHA, linkerSHA := manifestBinaryHashes(refreshed.Files)
 		return Result{
 			Found:            true,
 			UpToDate:         true,
 			DryRun:           opts.DryRun,
 			BuildID:          buildID,
+			PryonSHA256:      pryonSHA,
+			LinkerSHA256:     linkerSHA,
+			UnseenBuild:      isUnseenBuild(pryonSHA, linkerSHA, prevPryonSHA, prevLinkerSHA),
 			Locales:          adoptedLocales,
 			AvailableLocales: availableLocales,
+			Words:            adoptedWords,
+			FoundWords:       foundWords,
 			Files:            len(planned),
 			Bytes:            totalBytes,
 		}, nil
 	case verifyUpToDateRefreshManifest:
 		if !opts.DryRun {
+			if opts.Ctx != nil {
+				if err := opts.Ctx.Err(); err != nil {
+					return Result{}, err
+				}
+			}
 			if err := writeManifestAtomic(dstDir, refreshed); err != nil {
 				return Result{}, err
 			}
 			forgetMissing(storeDir)
 		}
+		pryonSHA, linkerSHA := manifestBinaryHashes(refreshed.Files)
 		return Result{
 			Found:            true,
 			UpToDate:         true,
 			DryRun:           opts.DryRun,
 			BuildID:          buildID,
+			PryonSHA256:      pryonSHA,
+			LinkerSHA256:     linkerSHA,
+			UnseenBuild:      isUnseenBuild(pryonSHA, linkerSHA, prevPryonSHA, prevLinkerSHA),
 			Locales:          adoptedLocales,
 			AvailableLocales: availableLocales,
+			Words:            adoptedWords,
+			FoundWords:       foundWords,
 			Files:            len(planned),
 			Bytes:            totalBytes,
 		}, nil
 	}
 
 	if opts.DryRun {
+		pryonSHA, linkerSHA, err := plannedBinaryHashes(planned)
+		if err != nil {
+			return Result{}, err
+		}
 		return Result{
 			Found:            true,
 			DryRun:           true,
 			BuildID:          buildID,
+			PryonSHA256:      pryonSHA,
+			LinkerSHA256:     linkerSHA,
+			UnseenBuild:      isUnseenBuild(pryonSHA, linkerSHA, prevPryonSHA, prevLinkerSHA),
 			Locales:          adoptedLocales,
 			AvailableLocales: availableLocales,
+			Words:            adoptedWords,
+			FoundWords:       foundWords,
 			Files:            len(planned),
 			Bytes:            totalBytes,
 		}, nil
 	}
 
-	writtenBytes, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, techo5Build, adoptedLocales, availableLocales, planned, maxBytes, now)
+	// Check cancellation right before Adopt starts writing to StoreDir; once
+	// stageAndReplace begins, leave the atomic staging and rename uninterrupted.
+	if opts.Ctx != nil {
+		if err := opts.Ctx.Err(); err != nil {
+			return Result{}, err
+		}
+	}
+
+	writtenBytes, pryonSHA, linkerSHA, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, buildID, techo5Build, adoptedLocales, availableLocales, planned, maxBytes, now)
 	if err != nil {
 		return Result{}, err
 	}
 
-	return Result{
+	res := Result{
 		Found:            true,
 		BuildID:          buildID,
+		PryonSHA256:      pryonSHA,
+		LinkerSHA256:     linkerSHA,
+		UnseenBuild:      isUnseenBuild(pryonSHA, linkerSHA, prevPryonSHA, prevLinkerSHA),
 		Locales:          adoptedLocales,
 		AvailableLocales: availableLocales,
+		Words:            adoptedWords,
+		FoundWords:       foundWords,
 		Files:            len(planned),
 		Bytes:            writtenBytes,
+	}
+	logAdoptedBuild(res)
+	return res, nil
+}
+
+// cleanStaleStore clears what an interrupted copy left. Checking with Lstat first avoids touching the
+// store when nothing is stale.
+func cleanStaleStore(dstDir, stageDir, backupDir string) error {
+	if _, err := os.Lstat(stageDir); err == nil {
+		if err := os.RemoveAll(stageDir); err != nil {
+			return fmt.Errorf("remove stale staging directory: %w", err)
+		}
+	}
+	if _, err := os.Lstat(dstDir); err == nil {
+		if _, err := os.Lstat(backupDir); err == nil {
+			if err := os.RemoveAll(backupDir); err != nil {
+				return fmt.Errorf("remove stale backup directory: %w", err)
+			}
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		// A run that stopped between its two renames left the last copy as the backup only: it is
+		// put back, then checked like any copy (and replaced if it is not right), rather than left on
+		// the flash for good.
+		if st, err := os.Lstat(backupDir); err == nil && st.IsDir() {
+			if err := os.Rename(backupDir, dstDir); err != nil {
+				return fmt.Errorf("put back the last copy: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func manifestBinaryHashes(files []ManifestFile) (pryonSHA, linkerSHA string) {
+	for _, f := range files {
+		switch f.Path {
+		case "system/lib/libpryon.so":
+			pryonSHA = f.SHA256
+		case "system/bin/linker":
+			linkerSHA = f.SHA256
+		}
+	}
+	return pryonSHA, linkerSHA
+}
+
+func plannedBinaryHashes(planned []plannedFile) (pryonSHA, linkerSHA string, err error) {
+	for _, p := range planned {
+		switch p.rel {
+		case "system/lib/libpryon.so":
+			pryonSHA, err = sha256File(p.src)
+			if err != nil {
+				return "", "", fmt.Errorf("hash %s: %w", p.rel, err)
+			}
+		case "system/bin/linker":
+			linkerSHA, err = sha256File(p.src)
+			if err != nil {
+				return "", "", fmt.Errorf("hash %s: %w", p.rel, err)
+			}
+		}
+	}
+	return pryonSHA, linkerSHA, nil
+}
+
+func readPreviousBinaryHashes(dstDir string) (pryonSHA, linkerSHA string) {
+	raw, err := os.ReadFile(filepath.Join(dstDir, ManifestName))
+	if err != nil {
+		return "", ""
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", ""
+	}
+	return manifestBinaryHashes(m.Files)
+}
+
+func isUnseenBuild(pryonSHA, linkerSHA, prevPryonSHA, prevLinkerSHA string) bool {
+	if pryonSHA == "" || linkerSHA == "" {
+		return true
+	}
+	if knownPryonBuilds[BinaryPair{PryonSHA256: pryonSHA, LinkerSHA256: linkerSHA}] {
+		return false
+	}
+	if prevPryonSHA != "" && prevLinkerSHA != "" &&
+		pryonSHA == prevPryonSHA && linkerSHA == prevLinkerSHA {
+		return false
+	}
+	return true
+}
+
+func logAdoptedBuild(res Result) {
+	if !res.Found || res.DryRun {
+		return
+	}
+	if res.UnseenBuild {
+		slog.Warn("vendor-wake: adopted libpryon.so/linker build not seen before",
+			"build_id", res.BuildID,
+			"pryon_sha256", res.PryonSHA256,
+			"linker_sha256", res.LinkerSHA256)
+		return
+	}
+	slog.Info("vendor-wake: adopted libpryon.so and linker",
+		"build_id", res.BuildID,
+		"pryon_sha256", res.PryonSHA256,
+		"linker_sha256", res.LinkerSHA256)
+}
+
+// acquireAdoptLock takes an exclusive flock on <storeDir>/.vendor-wake.lock,
+// retrying on EINTR. The returned closure releases and closes the lock file.
+func acquireAdoptLock(storeDir string) (func(), error) {
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		return nil, err
+	}
+	lockPath := filepath.Join(storeDir, adoptLockName)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
 	}, nil
 }
 
-// readBuildID parses ro.build.display.id from <system>/build.prop.
+// sanitizeBuildID strips ANSI/VT100 escape sequences and control/format
+// characters from a build.prop value and bounds it to maxBuildIDBytes on a
+// valid UTF-8 boundary.
+func sanitizeBuildID(raw string) string {
+	var b strings.Builder
+	s := strings.TrimSpace(raw)
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) {
+			switch s[i+1] {
+			case '[': // CSI sequence: ESC [ ... <final 0x40..0x7e>
+				j := i + 2
+				for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+					j++
+				}
+				if j < len(s) {
+					j++
+				}
+				i = j
+				continue
+			case ']': // OSC sequence: ESC ] ... (BEL or ESC \)
+				j := i + 2
+				for j < len(s) {
+					if s[j] == 0x07 {
+						j++
+						break
+					}
+					if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+						j += 2
+						break
+					}
+					j++
+				}
+				i = j
+				continue
+			default:
+				i += 2
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			i++
+			continue
+		}
+		i += size
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if b.Len()+size > maxBuildIDBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// readBuildID parses ro.build.display.id from <system>/build.prop within a fixed size cap.
 func readBuildID(realSystem, systemDir string) (string, error) {
 	propPath, err := resolveWithin(realSystem, filepath.Join(systemDir, "build.prop"))
 	if err != nil {
 		return "", fmt.Errorf("read build.prop: %w", err)
 	}
-	if st, err := os.Lstat(propPath); err != nil || !st.Mode().IsRegular() {
+	st, err := os.Lstat(propPath)
+	if err != nil || !st.Mode().IsRegular() {
 		return "", fmt.Errorf("build.prop is not a regular file")
+	}
+	if st.Size() > maxBuildPropBytes {
+		return "", fmt.Errorf("build.prop (%d bytes) exceeds %d-byte limit", st.Size(), maxBuildPropBytes)
 	}
 	f, err := os.Open(propPath)
 	if err != nil {
@@ -359,7 +636,7 @@ func readBuildID(realSystem, systemDir string) (string, error) {
 	}
 	defer f.Close()
 
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(io.LimitReader(f, maxBuildPropBytes))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -370,7 +647,7 @@ func readBuildID(realSystem, systemDir string) (string, error) {
 			continue
 		}
 		if strings.TrimSpace(k) == "ro.build.display.id" {
-			id := strings.TrimSpace(v)
+			id := sanitizeBuildID(v)
 			if id != "" {
 				return id, nil
 			}
@@ -530,68 +807,412 @@ func discoverAvailableLocales(realSystem, systemDir string) ([]string, error) {
 	return avail, nil
 }
 
-// planModels collects ALEXA keyword model files for en-US (always) and any extra
-// requested locales that exist in <system>/local/models/keyword.
-func planModels(realSystem, systemDir string, extraLocales []string) ([]plannedFile, []string, error) {
-	reqSet := map[string]bool{requiredLocale: true}
-	for _, raw := range extraLocales {
-		loc := strings.TrimSpace(raw)
-		if loc == "" {
+// adoptWords is the words a copy takes besides Alexa: those asked for and those the store already holds
+// (so a copy for another language, or of a newer build, keeps them), less those let go of.
+func adoptWords(opts Options, dstDir string) ([]string, error) {
+	asked, ok := keywords.Words(opts.Words)
+	if !ok {
+		return nil, fmt.Errorf("invalid word in %q", opts.Words)
+	}
+	drop, ok := keywords.Words(opts.DropWords)
+	if !ok {
+		return nil, fmt.Errorf("invalid word in %q", opts.DropWords)
+	}
+	all := append(asked, storeWords(dstDir)...)
+	var out []string
+	for _, w := range all {
+		if !slices.Contains(drop, w) && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	if len(out) > keywords.MaxWords {
+		return nil, fmt.Errorf("more than %d words asked for", keywords.MaxWords)
+	}
+	return out, nil
+}
+
+// storeWords is the words besides Alexa the store's manifest lists files for.
+func storeWords(dstDir string) []string {
+	m, ok := readManifestMeta(filepath.Dir(dstDir))
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, f := range m.Files {
+		rest, ok := strings.CutPrefix(f.Path, "system/local/models/keyword/")
+		if !ok {
 			continue
 		}
-		if !isSafeBaseName(loc) {
-			return nil, nil, fmt.Errorf("invalid locale name %q", loc)
+		parts := strings.SplitN(rest, "/", 3)
+		if len(parts) < 3 || parts[1] == keywordWord || !keywords.ValidWord(parts[1]) || slices.Contains(out, parts[1]) {
+			continue
 		}
-		reqSet[loc] = true
+		out = append(out, parts[1])
+	}
+	sort.Strings(out)
+	return out
+}
+
+// keptWordFiles plans the store's own files of word's folders (any locale) as its manifest lists them,
+// to copy into a new copy unchanged. A listed file that is not a regular file inside the store is an
+// error: the copy then fails rather than dropping half a word.
+func keptWordFiles(dstDir, word string) ([]plannedFile, error) {
+	if word == keywordWord || !keywords.ValidWord(word) {
+		return nil, nil
+	}
+	m, ok := readManifestMeta(filepath.Dir(dstDir))
+	if !ok {
+		return nil, nil
+	}
+	var out []plannedFile
+	for _, f := range m.Files {
+		rest, ok := strings.CutPrefix(f.Path, "system/local/models/keyword/")
+		if !ok {
+			continue
+		}
+		parts := strings.SplitN(rest, "/", 3)
+		if len(parts) < 3 || parts[1] != word {
+			continue
+		}
+		if !isValidWantLocale(parts[0]) || path.Clean(f.Path) != f.Path || strings.Contains(f.Path, "..") {
+			return nil, fmt.Errorf("store lists an unsafe path %q", f.Path)
+		}
+		src := filepath.Join(dstDir, filepath.FromSlash(f.Path))
+		st, err := os.Lstat(src)
+		if err != nil || !st.Mode().IsRegular() {
+			return nil, fmt.Errorf("the store's %s is missing or not a file", f.Path)
+		}
+		out = append(out, plannedFile{src: src, rel: f.Path, mode: st.Mode().Perm(), size: st.Size()})
+	}
+	return out, nil
+}
+
+// WordsOptions configures a copy of words alone from a file made for another Echo model into a store
+// that already holds Amazon's engine (AdoptWords).
+type WordsOptions struct {
+	WordsDir    string   // staged /system holding the other model's keyword folders (read-only)
+	StoreDir    string   // device store directory; destination is <StoreDir>/vendor-wake
+	Locales     []string // locales in order of preference for each word (en-US is the fallback)
+	Words       []string // words to copy (keywords.Words); none: only list the words WordsDir holds
+	TECHO5Build string
+	Now         func() time.Time
+	Ctx         context.Context
+}
+
+// ErrNoEngineCopy is AdoptWords' refusal when the store holds no copy of Amazon's engine to add words to.
+var ErrNoEngineCopy = errors.New("no copy of Amazon's engine on this device to add words to")
+
+// AdoptWords adds words from another Echo model's keyword folders to the store's copy, keeping its
+// engine, Alexa, build and every word it holds (one asked for again is replaced). Words always take the
+// locale order the owner's device uses. Result.FoundWords lists the words WordsDir holds.
+func AdoptWords(opts WordsOptions) (Result, error) {
+	if opts.WordsDir == "" || opts.StoreDir == "" {
+		return Result{}, errors.New("words and store directories are required")
+	}
+	if opts.Ctx != nil {
+		if err := opts.Ctx.Err(); err != nil {
+			return Result{}, err
+		}
+	}
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	asked, ok := keywords.Words(opts.Words)
+	if !ok {
+		return Result{}, fmt.Errorf("invalid word in %q", opts.Words)
+	}
+	for _, raw := range opts.Locales {
+		if loc := strings.TrimSpace(raw); loc != "" && !isSafeBaseName(loc) {
+			return Result{}, fmt.Errorf("invalid locale name %q", loc)
+		}
+	}
+	wordsDir := filepath.Clean(opts.WordsDir)
+	realWords, err := filepath.EvalSymlinks(wordsDir)
+	if err != nil {
+		return Result{}, fmt.Errorf("words directory %s: %w", wordsDir, err)
+	}
+	storeDir := filepath.Clean(opts.StoreDir)
+	dstDir := filepath.Join(storeDir, DirName)
+	stageDir := filepath.Join(storeDir, DirName+".new")
+	backupDir := filepath.Join(storeDir, DirName+".old")
+
+	unlock, err := acquireAdoptLock(storeDir)
+	if err != nil {
+		return Result{}, fmt.Errorf("lock vendor-wake store: %w", err)
+	}
+	defer unlock()
+	if err := cleanStaleStore(dstDir, stageDir, backupDir); err != nil {
+		return Result{}, err
+	}
+	m, ok := readManifestMeta(storeDir)
+	if !ok || len(m.Files) == 0 {
+		return Result{}, ErrNoEngineCopy
+	}
+	if pryonSHA, _ := manifestBinaryHashes(m.Files); pryonSHA == "" {
+		return Result{}, ErrNoEngineCopy
+	}
+	found := discoverWords(realWords, wordsDir, opts.Locales)
+
+	has := func(loc, word string) bool {
+		if word == keywordWord || !isSafeBaseName(loc) {
+			return false
+		}
+		_, ok := keywordDirIn(realWords, wordsDir, loc, word)
+		return ok
+	}
+	var (
+		planned   []plannedFile
+		newWords  []string
+		fileCount int
+	)
+	for _, d := range keywords.Pick(asked, opts.Locales, has) {
+		if d.Word == keywordWord {
+			continue
+		}
+		real, err := resolveWithin(realWords, filepath.Join(wordsDir, filepath.FromSlash(d.Path())))
+		if err != nil {
+			return Result{}, fmt.Errorf("locale %s %s: %w", d.Locale, d.Word, err)
+		}
+		files, err := walkModelDir(realWords, real, path.Join("system", d.Path()), map[string]bool{real: true}, 0, &fileCount)
+		if err != nil {
+			return Result{}, fmt.Errorf("locale %s %s: %w", d.Locale, d.Word, err)
+		}
+		planned = append(planned, files...)
+		newWords = append(newWords, d.Word)
+	}
+	held := storeWords(dstDir)
+	res := Result{
+		Found:            true,
+		BuildID:          m.BuildID,
+		Locales:          m.Locales,
+		AvailableLocales: m.AvailableLocales,
+		FoundWords:       found,
+		WordsOnly:        true,
+	}
+	res.PryonSHA256, res.LinkerSHA256 = manifestBinaryHashes(m.Files)
+	if len(newWords) == 0 {
+		res.UpToDate = true
+		res.Words = held
+		res.Files = len(m.Files)
+		for _, f := range m.Files {
+			res.Bytes += f.Size
+		}
+		return res, nil
 	}
 
-	requested := make([]string, 0, len(reqSet))
-	for loc := range reqSet {
-		requested = append(requested, loc)
+	// Everything the store holds stays, as it is, but the old folders of a word copied anew.
+	for _, f := range m.Files {
+		if w := manifestWord(f.Path); w != "" && slices.Contains(newWords, w) {
+			continue
+		}
+		if path.Clean(f.Path) != f.Path || strings.HasPrefix(f.Path, "/") || strings.Contains(f.Path, "..") {
+			return Result{}, fmt.Errorf("store lists an unsafe path %q", f.Path)
+		}
+		src := filepath.Join(dstDir, filepath.FromSlash(f.Path))
+		st, err := os.Lstat(src)
+		if err != nil || !st.Mode().IsRegular() {
+			return Result{}, fmt.Errorf("the store's %s is missing or not a file", f.Path)
+		}
+		planned = append(planned, plannedFile{src: src, rel: f.Path, mode: st.Mode().Perm(), size: st.Size()})
 	}
-	sort.Strings(requested)
+	sort.Slice(planned, func(i, j int) bool { return planned[i].rel < planned[j].rel })
+	var total int64
+	for _, p := range planned {
+		total += p.size
+	}
+	if total > DefaultMaxBytes {
+		return Result{}, fmt.Errorf("adopted files total %d bytes, exceeding %d-byte limit", total, int64(DefaultMaxBytes))
+	}
+	if opts.Ctx != nil {
+		if err := opts.Ctx.Err(); err != nil {
+			return Result{}, err
+		}
+	}
+	written, _, _, err := stageAndReplace(storeDir, dstDir, stageDir, backupDir, m.BuildID, opts.TECHO5Build, m.Locales, m.AvailableLocales, planned, DefaultMaxBytes, nowFn().UTC())
+	if err != nil {
+		return Result{}, err
+	}
+	for _, w := range newWords {
+		if !slices.Contains(held, w) {
+			held = append(held, w)
+		}
+	}
+	sort.Strings(held)
+	res.Words = held
+	res.Files = len(planned)
+	res.Bytes = written
+	slog.Info("vendor-wake: copied words alone from a file (another model's, or a word file)", "words", newWords, "build_id", m.BuildID)
+	return res, nil
+}
+
+// manifestWord is the word (besides Alexa) whose keyword folder holds the store path p, or "".
+func manifestWord(p string) string {
+	rest, ok := strings.CutPrefix(p, "system/local/models/keyword/")
+	if !ok {
+		return ""
+	}
+	parts := strings.SplitN(rest, "/", 3)
+	if len(parts) < 3 || parts[1] == keywordWord || !keywords.ValidWord(parts[1]) {
+		return ""
+	}
+	return parts[1]
+}
+
+// keywordDirIn resolves <system>/local/models/keyword/<loc>/<word> inside realSystem, and whether it is a
+// directory holding a regular pryon.manifest.
+func keywordDirIn(realSystem, systemDir, loc, word string) (string, bool) {
+	dir := filepath.Join(systemDir, "local", "models", "keyword", loc, word)
+	real, err := resolveWithin(realSystem, dir)
+	if err != nil {
+		return "", false
+	}
+	if st, err := os.Stat(real); err != nil || !st.IsDir() {
+		return "", false
+	}
+	m, err := resolveWithin(realSystem, filepath.Join(dir, "pryon.manifest"))
+	if err != nil {
+		return "", false
+	}
+	if st, err := os.Stat(m); err != nil || !st.Mode().IsRegular() {
+		return "", false
+	}
+	return real, true
+}
+
+// discoverWords lists the words besides Alexa the source holds in en-US or one of locales: what the owner
+// may choose to copy.
+func discoverWords(realSystem, systemDir string, locales []string) []string {
+	var out []string
+	for _, loc := range append([]string{requiredLocale}, locales...) {
+		loc = strings.TrimSpace(loc)
+		if !isValidWantLocale(loc) {
+			continue
+		}
+		real, err := resolveWithin(realSystem, filepath.Join(systemDir, "local", "models", "keyword", loc))
+		if err != nil {
+			continue
+		}
+		entries, err := os.ReadDir(real)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			w := e.Name()
+			if w == keywordWord || !keywords.ValidWord(w) || slices.Contains(out, w) {
+				continue
+			}
+			if _, ok := keywordDirIn(realSystem, systemDir, loc, w); ok {
+				out = append(out, w)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// dropVariantsToFit leaves regional variants of Alexa out of planned, the least preferred first (in the
+// order of requested), until total fits limit. Alexa in en-US and in the first requested locale that was
+// planned (the one the engine runs in) stay, and so do the words. A Spanish Echo Show holds es-ES, es-US
+// and es-MX, which with en-US and the engine top 80 MiB (#866). It returns the files, the locales and
+// the dropped locales (each sorted) and the new total.
+func dropVariantsToFit(planned []plannedFile, locales, requested []string, total, limit int64) ([]plannedFile, []string, []string, int64) {
+	var order []string
+	for _, raw := range requested {
+		loc := strings.TrimSpace(raw)
+		if loc == requiredLocale || slices.Contains(order, loc) || !slices.Contains(locales, loc) {
+			continue
+		}
+		order = append(order, loc)
+	}
+	var dropped []string
+	for i := len(order) - 1; i > 0 && total > limit; i-- {
+		prefix := path.Join("system", "local", "models", "keyword", order[i], keywordWord) + "/"
+		planned = slices.DeleteFunc(planned, func(p plannedFile) bool {
+			if strings.HasPrefix(p.rel, prefix) {
+				total -= p.size
+				return true
+			}
+			return false
+		})
+		dropped = append(dropped, order[i])
+		locales = slices.DeleteFunc(slices.Clone(locales), func(l string) bool { return l == order[i] })
+	}
+	sort.Strings(dropped)
+	return planned, locales, dropped, total
+}
+
+// planModels collects the keyword model files keywords.Pick chooses: Alexa for en-US (required) and the
+// requested locales, and each word once. It returns the files, the locales Alexa was taken from, and the
+// words (besides Alexa) taken.
+func planModels(realSystem, systemDir string, extraLocales, words []string) ([]plannedFile, []string, []string, error) {
+	for _, raw := range extraLocales {
+		if loc := strings.TrimSpace(raw); loc != "" && !isSafeBaseName(loc) {
+			return nil, nil, nil, fmt.Errorf("invalid locale name %q", loc)
+		}
+	}
+	// Alexa's en-US folder must be there, as a directory.
+	alexaPath := filepath.Join(systemDir, "local", "models", "keyword", requiredLocale, keywordWord)
+	realAlexa, err := resolveWithin(realSystem, alexaPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil, fmt.Errorf("required %s %s model directory not found", requiredLocale, keywordWord)
+		}
+		return nil, nil, nil, fmt.Errorf("locale %s: %w", requiredLocale, err)
+	}
+	if st, err := os.Stat(realAlexa); err != nil {
+		return nil, nil, nil, fmt.Errorf("locale %s: %w", requiredLocale, err)
+	} else if !st.IsDir() {
+		return nil, nil, nil, fmt.Errorf("required %s %s model path is not a directory", requiredLocale, keywordWord)
+	}
+
+	has := func(loc, word string) bool {
+		if loc == requiredLocale && word == keywordWord {
+			return true
+		}
+		if !isSafeBaseName(loc) {
+			return false
+		}
+		if word == keywordWord {
+			// Alexa in another language: a folder is enough, as before.
+			real, err := resolveWithin(realSystem, filepath.Join(systemDir, "local", "models", "keyword", loc, word))
+			if err != nil {
+				return false
+			}
+			st, err := os.Stat(real)
+			return err == nil && st.IsDir()
+		}
+		_, ok := keywordDirIn(realSystem, systemDir, loc, word)
+		return ok
+	}
 
 	var (
 		planned        []plannedFile
 		adoptedLocales []string
+		adoptedWords   []string
 		fileCount      int
 	)
-
-	for _, loc := range requested {
-		alexaPath := filepath.Join(systemDir, "local", "models", "keyword", loc, keywordWord)
-		realAlexa, err := resolveWithin(realSystem, alexaPath)
+	for _, d := range keywords.Pick(words, extraLocales, has) {
+		real, err := resolveWithin(realSystem, filepath.Join(systemDir, filepath.FromSlash(d.Path())))
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				if loc == requiredLocale {
-					return nil, nil, fmt.Errorf("required %s %s model directory not found", requiredLocale, keywordWord)
-				}
-				continue
-			}
-			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
+			return nil, nil, nil, fmt.Errorf("locale %s %s: %w", d.Locale, d.Word, err)
 		}
-
-		st, err := os.Stat(realAlexa)
+		relPrefix := path.Join("system", d.Path())
+		visitedDirs := map[string]bool{real: true}
+		files, err := walkModelDir(realSystem, real, relPrefix, visitedDirs, 0, &fileCount)
 		if err != nil {
-			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
-		}
-		if !st.IsDir() {
-			if loc == requiredLocale {
-				return nil, nil, fmt.Errorf("required %s %s model path is not a directory", requiredLocale, keywordWord)
-			}
-			continue
-		}
-
-		relPrefix := path.Join("system/local/models/keyword", loc, keywordWord)
-		visitedDirs := map[string]bool{realAlexa: true}
-		files, err := walkModelDir(realSystem, realAlexa, relPrefix, visitedDirs, 0, &fileCount)
-		if err != nil {
-			return nil, nil, fmt.Errorf("locale %s: %w", loc, err)
+			return nil, nil, nil, fmt.Errorf("locale %s %s: %w", d.Locale, d.Word, err)
 		}
 		planned = append(planned, files...)
-		adoptedLocales = append(adoptedLocales, loc)
+		if d.Word == keywordWord {
+			adoptedLocales = append(adoptedLocales, d.Locale)
+		} else {
+			adoptedWords = append(adoptedWords, d.Word)
+		}
 	}
-
-	return planned, adoptedLocales, nil
+	sort.Strings(adoptedLocales)
+	sort.Strings(adoptedWords)
+	return planned, adoptedLocales, adoptedWords, nil
 }
 
 // walkModelDir walks a resolved ALEXA model directory and collects real files,
@@ -786,16 +1407,16 @@ func stageAndReplace(
 	planned []plannedFile,
 	maxBytes int64,
 	now time.Time,
-) (int64, error) {
+) (int64, string, string, error) {
 	if err := os.MkdirAll(storeDir, 0o755); err != nil {
-		return 0, fmt.Errorf("create store directory: %w", err)
+		return 0, "", "", fmt.Errorf("create store directory: %w", err)
 	}
 	if err := os.Mkdir(stageDir, 0o755); err != nil {
-		return 0, fmt.Errorf("create staging directory: %w", err)
+		return 0, "", "", fmt.Errorf("create staging directory: %w", err)
 	}
 	if err := os.Chmod(stageDir, 0o755); err != nil {
 		_ = os.RemoveAll(stageDir)
-		return 0, fmt.Errorf("chmod staging directory: %w", err)
+		return 0, "", "", fmt.Errorf("chmod staging directory: %w", err)
 	}
 
 	committed := false
@@ -813,18 +1434,18 @@ func stageAndReplace(
 		relDir := path.Dir(p.rel)
 		if relDir != "." {
 			if err := mkdirAllExact(stageDir, relDir, 0o755, createdDirs); err != nil {
-				return 0, err
+				return 0, "", "", err
 			}
 		}
 
 		dstPath := filepath.Join(stageDir, filepath.FromSlash(p.rel))
 		n, mtimeUnix, sum, err := copyFileSync(p.src, dstPath, p.mode, maxBytes-writtenBytes)
 		if err != nil {
-			return 0, fmt.Errorf("copy %s: %w", p.rel, err)
+			return 0, "", "", fmt.Errorf("copy %s: %w", p.rel, err)
 		}
 		writtenBytes += n
 		if writtenBytes > maxBytes {
-			return 0, fmt.Errorf("adopted files exceed %d-byte limit", maxBytes)
+			return 0, "", "", fmt.Errorf("adopted files exceed %d-byte limit", maxBytes)
 		}
 
 		manifestFiles = append(manifestFiles, ManifestFile{
@@ -834,6 +1455,8 @@ func stageAndReplace(
 			SHA256:      sum,
 		})
 	}
+
+	pryonSHA, linkerSHA := manifestBinaryHashes(manifestFiles)
 
 	manifest := Manifest{
 		Version:          manifestVersion,
@@ -847,12 +1470,12 @@ func stageAndReplace(
 	manifest.ManifestHash = computeManifestHash(manifest)
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		return 0, fmt.Errorf("marshal manifest: %w", err)
+		return 0, "", "", fmt.Errorf("marshal manifest: %w", err)
 	}
 	data = append(data, '\n')
 
 	if err := writeFileSync(filepath.Join(stageDir, ManifestName), data, 0o644); err != nil {
-		return 0, fmt.Errorf("write manifest: %w", err)
+		return 0, "", "", fmt.Errorf("write manifest: %w", err)
 	}
 
 	// Keep an existing want file across an atomic directory swap (such as a Fire OS OTA or
@@ -860,51 +1483,51 @@ func stageAndReplace(
 	// Deliberately do not copy the missing-locale cache: a fresh adoption reflects the current
 	// Fire OS partition, so any previous absent-locale cache must be discarded.
 	if err := preserveWantFile(dstDir, stageDir); err != nil {
-		return 0, fmt.Errorf("preserve %s: %w", WantName, err)
+		return 0, "", "", fmt.Errorf("preserve %s: %w", WantName, err)
 	}
 
 	for dir := range createdDirs {
 		if err := syncDir(dir); err != nil {
-			return 0, fmt.Errorf("sync %s: %w", dir, err)
+			return 0, "", "", fmt.Errorf("sync %s: %w", dir, err)
 		}
 	}
 
 	if _, err := os.Lstat(dstDir); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			return 0, fmt.Errorf("stat %s: %w", dstDir, err)
+			return 0, "", "", fmt.Errorf("stat %s: %w", dstDir, err)
 		}
 		if err := os.Rename(stageDir, dstDir); err != nil {
-			return 0, fmt.Errorf("rename %s into place: %w", stageDir, err)
+			return 0, "", "", fmt.Errorf("rename %s into place: %w", stageDir, err)
 		}
 		committed = true
 		if err := syncDir(storeDir); err != nil {
-			return 0, fmt.Errorf("sync store directory: %w", err)
+			return 0, "", "", fmt.Errorf("sync store directory: %w", err)
 		}
 		forgetMissing(storeDir)
-		return writtenBytes, nil
+		return writtenBytes, pryonSHA, linkerSHA, nil
 	}
 
 	// POSIX rename cannot overwrite a non-empty directory in one call, so move
 	// the old tree aside first and roll back if the second rename fails.
 	if err := os.RemoveAll(backupDir); err != nil {
-		return 0, fmt.Errorf("clear backup directory: %w", err)
+		return 0, "", "", fmt.Errorf("clear backup directory: %w", err)
 	}
 	if err := os.Rename(dstDir, backupDir); err != nil {
-		return 0, fmt.Errorf("move previous adoption aside: %w", err)
+		return 0, "", "", fmt.Errorf("move previous adoption aside: %w", err)
 	}
 	if err := os.Rename(stageDir, dstDir); err != nil {
 		_ = os.Rename(backupDir, dstDir)
-		return 0, fmt.Errorf("rename new adoption into place: %w", err)
+		return 0, "", "", fmt.Errorf("rename new adoption into place: %w", err)
 	}
 	committed = true
 	if err := syncDir(storeDir); err != nil {
-		return 0, fmt.Errorf("sync store directory: %w", err)
+		return 0, "", "", fmt.Errorf("sync store directory: %w", err)
 	}
 	_ = os.RemoveAll(backupDir)
 	_ = syncDir(storeDir)
 	forgetMissing(storeDir)
 
-	return writtenBytes, nil
+	return writtenBytes, pryonSHA, linkerSHA, nil
 }
 
 func mkdirAllExact(base, relSlash string, perm os.FileMode, created map[string]bool) error {

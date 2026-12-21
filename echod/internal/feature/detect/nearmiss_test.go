@@ -27,12 +27,11 @@ type deck struct {
 	hushes  int
 
 	replying bool
-	wakeOver bool
 	quieted  []bool
 }
 
 func newDeck() *deck {
-	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true, wakeOver: true}
+	k := &deck{clock: time.Unix(1_000_000, 0), playing: true, on: true}
 	k.d = &ducker{
 		enabled:   func() bool { return k.on },
 		playing:   func() bool { return k.playing },
@@ -40,7 +39,6 @@ func newDeck() *deck {
 		ringing:   func() bool { return k.ringing },
 		hush:      func() { k.hushes++ },
 		replying:  func() bool { return k.replying },
-		wakeOver:  func() bool { return k.wakeOver },
 		hushReply: func(on bool) { k.quieted = append(k.quieted, on) },
 		now:       func() time.Time { return k.clock },
 		after: func(_ time.Duration, f func()) interface{ Reset(time.Duration) bool } {
@@ -180,28 +178,12 @@ func TestNearMissOverAReplyTurnsItDown(t *testing.T) {
 	}
 }
 
-// With Wake word during replies off, a reply that sounds like the wake word is not turned down; the stop word
-// still turns it down.
-func TestAWakeWordKeptOutLeavesTheReplyAlone(t *testing.T) {
-	k := newDeck()
-	k.playing, k.replying, k.wakeOver = false, true, false
-	k.d.heard(0, 0.74)
-	k.d.heard(1, 0.74)
-	if len(k.quieted) != 0 {
-		t.Fatalf("the wake word turned the reply down: %v", k.quieted)
-	}
-	k.d.heard(StopSlot, 0.55)
-	if len(k.quieted) != 1 || !k.quieted[0] {
-		t.Fatalf("the stop word should still turn it down, got %v", k.quieted)
-	}
-}
-
 // A near miss while the reply is down holds it down rather than starting over, and one with no reply
 // playing, or of a command word, leaves the voice alone.
 func TestNearMissOverAReplyHoldsAndIgnoresTheRest(t *testing.T) {
 	k := newDeck()
 	k.playing, k.replying = false, true
-	k.d.heard(0, 0.6)
+	k.d.heard(StopSlot, 0.6)
 	k.tick(2 * time.Second)
 	k.d.heard(StopSlot, 0.6)
 	if len(k.quieted) != 1 || len(k.timer.resets) != 1 || k.timer.resets[0] != nearMissDuck {
@@ -261,5 +243,23 @@ func TestAStaleTimerDoesNotUndoANewHush(t *testing.T) {
 	k.timer.fire()
 	if len(k.ducked) != 2 || k.ducked[1] {
 		t.Fatalf("the duck did not end when it ran out: %v", k.ducked)
+	}
+}
+
+// A wake word's near miss over the device's own reply leaves the reply alone on every board: what the
+// canceller leaves of the reply scores as one with a voice close to the wake word (#1116). The stop word
+// still turns it down.
+func TestAWakeNearMissOverAReplyLeavesItAlone(t *testing.T) {
+	k := newDeck()
+	k.playing, k.replying = false, true
+	for _, peak := range []float64{0.5, 0.8, 0.99} {
+		k.d.heard(0, peak)
+	}
+	if len(k.quieted) != 0 {
+		t.Fatalf("a wake near miss over a reply turned it down: %v", k.quieted)
+	}
+	k.d.heard(StopSlot, 0.6)
+	if len(k.quieted) != 1 || !k.quieted[0] {
+		t.Fatalf("the stop word over a reply should still turn it down, got %v", k.quieted)
 	}
 }

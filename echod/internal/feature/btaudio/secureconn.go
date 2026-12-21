@@ -21,7 +21,7 @@ import (
 
 // Secure Connections (#183). The Shows' MediaTek controller has Secure Connections on, makes a P-256
 // link key with a phone, and encrypts with E0 all the same; btbridge passes the key on as the P-192
-// kind so the kernel keeps the phone (#105, cmd/btbridge/h4.go p192Key). Most phones then stay. Some
+// kind so the kernel keeps the phone (#105, cmd/internal/btbridge/h4.go p192Key). Most phones then stay. Some
 // newer ones (a POCO F8 Pro on Android 16) authenticate the link once more in Secure Connections
 // mode, fail with "Authentication Failed" (0x05), and are dropped a second or two after pairing.
 // With Secure Connections off they pair the older way and stay. That is not for every device: it is
@@ -98,16 +98,17 @@ func btAgainBusy() bool {
 	return err == nil
 }
 
-// secureConnHere is whether this device offers the setting: not athena on mainline, whose controller
-// has Secure Connections off for good (device.conf BT_SC=off), and not on Android, whose own stack has
+// secureConnHere is whether this device offers the setting: not athena on mainline or the Echo Pop,
+// whose MT7663 has Secure Connections off for good (device.conf BT_SC=off; techo5-bt), and not on Android, whose own stack has
 // the radio. A variable for the tests.
-var secureConnHere = func() bool { return !isAthena() && !layout.OnAndroid() }
+var secureConnHere = func() bool { return !isAthena() && !isChurro() && !layout.OnAndroid() }
 
 // secureConnFixedOff is where it stays off with no setting: athena on mainline. boot.sh turns it off
 // once, and bluetoothd turns it back on when it takes the adapter again (a bridge that restarted), so
 // the daemon puts it back off each time hci0 returns. Athena on Amazon's kernel has btbridge's
-// -p192-keys instead and is left alone. A variable for the tests.
-var secureConnFixedOff = func() bool { return layout.AthenaMainline() }
+// -p192-keys instead and is left alone. The Echo Pop (churro) too: the same MT7663 on the kernel's own
+// btmtksdio, and techo5-bt starts bluetoothd with SecureConnections off. A variable for the tests.
+var secureConnFixedOff = func() bool { return layout.AthenaMainline() || isChurro() }
 
 // up says hci0 has come up or come back: the setting goes on it once the controller has settled.
 func (s *secureConn) up() {

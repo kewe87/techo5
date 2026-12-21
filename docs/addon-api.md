@@ -95,8 +95,10 @@ Each is one line on the consent screen, word for word:
 | `events` | Sends events of its own to Home Assistant. | `event.fire` |
 | `speak` | Says words on this device. | `speak`, `speak.cancel` |
 | `sound` | Plays short sounds on this device. | `sound.play` |
+| `sound.upload` | Plays sounds you upload for it on this page. | `uploads.list`; the `uploads` event; `sound.play`'s `upload` (requires `upload1`; only beside `sound`; Shows, Spot and Dots) |
 | `sound.tone` | Changes the tone of everything this device plays, with up to 5 filters, within 6 dB. | `tone.set`, `tone.clear` (requires `sound1`; Shows, Spot and Dots) |
 | `volume.set` | Changes the volume of this device and mutes or unmutes its speaker. | `volume.set` (requires `volume1`) |
+| `weather.read` | Reads this device's weather and forecast: now, today's high and low, and the next few hours. | `weather.get`; the `weather` event (requires `weather1`) |
 | `timers` | Sets timers that ring on this device (silent in quiet hours). | `timer.start`, `timer.cancel`, `timer.list` |
 | `keepawake` | Keeps the screen on while you use it. | `awake.hold`, `awake.renew`, `awake.release` |
 | `settings` | Has settings of its own on this page. | `settings.get`, `settings.reply` |
@@ -155,11 +157,43 @@ At most 16 fields. With `"test": true` the card has a Test button.
 ### Entities
 
 `sensor` (a number, with `unit`; or words, with `"text": true`), `binary_sensor`, `switch`, `select`
-(with `options`), `button` and `number` (with `min`, `max`, `step`, `unit`), at most 16, each with an
+(with `options`), `button`, `number` (with `min`, `max`, `step`, `unit`) and `text` (with `max`), at most 16, each with an
 `id`, a `name` and an `icon` (`mdi:…`) if it likes. Each is named in Home Assistant as the add-on's
 name followed by the entity's, and Home Assistant builds the entity ID from that name, so the Meals
 add-on's *Step* sensor is `sensor.<device>_meals_step`. (Their object ids on the device's side are
 `addon_<id>_<entity id>`, the add-on id's dashes as underscores.)
+
+An entity may set `"category"` to `"config"` or `"diagnostic"` (leave the key out for neither), and Home Assistant lists it under
+"Configuration" or "Diagnostic" on the device page instead of with the controls. A `sensor` or `binary_sensor` can only be
+`"diagnostic"`: Home Assistant does not add one as `"config"`. For an entity Home Assistant
+already knows, a new or changed category shows after the integration is reloaded or Home Assistant
+restarts. A catalog version
+whose entities have one must require `category1`: older firmware would refuse the field, so it skips
+the version. `techo5-addon-fake` prints each entity that has a category when it starts.
+
+A `text` is a field the owner types into in Home Assistant. `"max"` is its longest length in characters,
+a whole number up to 255 (left out or 0: 255); it takes no `unit`, `min` or `step`, and there is no password
+kind, so it is not the place for a secret. Text with a control character (a newline, a tab) or past `max` is
+not passed to the add-on, and `entity.set` of it is refused. It reads "unknown" until the add-on sets it.
+It is separate from a `settings` value of the same name: the add-on decides which of the two wins. A catalog
+version with one lists `"text.<id>"` and must require `text1`, so older firmware skips the version.
+
+An add-on's entities and command buttons are on the device's own page. A catalog version may give them
+one of the device's other pages instead, with `"place"`: `"playback"`, `"microphone"` or `"ring"`, one
+page for the whole add-on. It is set in both `addon.json` and the catalog entry, the two saying the
+same, and the entry requires `place1`; older firmware skips the version. A device that goes back to
+older firmware with such a version installed does not run it until it is updated again. Which add-ons are on those
+pages is so decided where they are listed: an add-on installed by hand has no catalog entry and stays
+on the device's page. A device without the page (no ring on a screen, no microphone page where it
+cannot hear) keeps them on its own page.
+
+Home Assistant builds a new entity's ID with the page's name
+(`number.<device>_playback_squeezelite_delay`). The device keeps an entity's unique ID when an update
+changes only the page, and asks Home Assistant to reconnect; whether Home Assistant then shows an entity
+it already knows on the new page, keeping its ID and history, is up to Home Assistant and has not been
+checked on a live one yet. An update that also changes an entity's declared ID (its `id` in `addon.json`)
+makes a new one; changing only its display name keeps it. Home Assistant older than 2025.7 has no sub-pages and lists everything on the
+device's page. `techo5-addon-fake` prints the page its `addon.json` asks for when it starts.
 
 ### Home Assistant reads and calls
 
@@ -225,7 +259,7 @@ at all is answered with id 0.
 | `rate_limited` | past a rate limit |
 | `busy` | a queue is full, a count is reached, or it is quiet hours; for `screen.open`, nobody asked for the page, or another add-on holds the screen; for `screen.hold`, Home Assistant has not just called one of the add-on's commands or switches; for `tone.set`, another add-on already holds `sound.tone` |
 | `unavailable` | Home Assistant is not connected, or what it needs isn't there; for `ha.call`, also that Home Assistant does not let the device perform actions; for library ops, no folder chosen or share unreachable |
-| `not_found` | a library path does not exist (`library1`), or `radio.play` names a station not on the device's radio list (`radio1`) |
+| `not_found` | a library path does not exist (`library1`), `radio.play` names a station not on the device's radio list (`radio1`), or `sound.play`'s `upload` names a sound not uploaded for it (`upload1`) |
 | `internal` | the device could not do it (the reason stays in the device's log) |
 
 ## Limits
@@ -293,7 +327,9 @@ Drops the add-on's words not yet said: `{"dropped": 2}`.
 
 `{"name": "chime"}` plays one of `chime`, `done`, `error` and `tick` over whatever is playing;
 `{"file": "ding.wav"}` plays a WAV among the add-on's extra files, pinned by the catalog: mono, 16-bit
-PCM, 8 to 48 kHz, at most 5 seconds and 512 KB. At most one a second; `busy` in quiet hours.
+PCM, 8 to 48 kHz, at most 5 seconds and 512 KB. With `sound.upload`, `{"upload": "rain.wav"}` plays a
+sound the owner uploaded for it (see [Sounds you upload](#sounds-you-upload-upload1)). Exactly one of
+the three. At most one a second; `busy` in quiet hours.
 
 ### timer.start, timer.cancel, timer.list
 
@@ -324,7 +360,8 @@ the card shows.
 
 `{"id": "step", "state": "Chop the onions"}` sets one of the add-on's entities: a number for a
 sensor (words, at most 255 characters, for a text one), `true` or `false` for a binary sensor or a
-switch, one of a select's options, a number within a number's bounds. A button has no state. At most 5
+switch, one of a select's options, a number within a number's bounds, or a text's words, at most its `max`
+characters with no control character. A button has no state. At most 5
 a second for each entity, and 5 a second for all of them together; setting the state an entity has
 already costs nothing and is not sent on. States are not saved: set them again after `hello`.
 
@@ -426,7 +463,7 @@ connects later asks `media.status`.
 ### entity.command
 
 `{"id": "cooking", "state": true}`, or `{"id": "next", "press": true}` for a button: Home Assistant set
-one of the add-on's entities. The add-on carries it out and sets the state itself with `entity.set`,
+one of the add-on's entities (for a text, `state` is the words written). The add-on carries it out and sets the state itself with `entity.set`,
 so the entity never says what didn't happen.
 
 ## Stage 2: the screen
@@ -828,7 +865,7 @@ and handles every way out:
   Before answering, the daemon stops painting, releases DRM master (`techo5-gpu`) or leaves `/dev/fb0`
   idle, keeps the backlight lit and a keep-awake hold active, and hands `/dev/dri/card*`,
   `/dev/dri/renderD*` and `/dev/fb0` (`0600`) to the add-on's user.
-- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2, "seat_socket": "/run/techo5-addons/<id>/seat.sock", "inputs": [{"path": "/dev/input/event7", "name": "8BitDo Pro 2", "kind": "gamepad"}]}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8, `90` on Lenovo ThinkSmart View, `0` on landscape panels) and `seat_socket` is a `0600` Unix stream socket (`SO_PEERCRED`-checked) speaking the `seatd` wire protocol for one seat (`seat0`), so a Wayland compositor such as `cage` can run with `LIBSEAT_BACKEND=seatd SEATD_SOCK=<seat_socket>` and participate in disable/enable seat handshakes while `echod` retains and manages DRM master on the leased card node (all other device paths are refused). If the seat socket cannot be made, the panel is still leased and `seat_socket` is omitted (`video.stream.open` then answers `busy`). On `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot) and `seat_socket` is omitted.
+- It answers `{"kind": "drm" | "fbdev", "device": "/dev/dri/card0", "render_node": "/dev/dri/renderD128", "connector": "DSI-1", "width": 800, "height": 1280, "rotation": 270, "audio_socket": "/run/techo5-addons/<id>/audio.sock", "audio_rate": 48000, "audio_channels": 2, "seat_socket": "/run/techo5-addons/<id>/seat.sock", "inputs": [{"path": "/dev/input/event7", "name": "8BitDo Pro 2", "kind": "gamepad"}]}` and sends `panel.state` `{"active": true}`. On `"drm"`, `rotation` is the Wayland `wl_output` transform (`270` on portrait Echo Show 5 and 8 and Lenovo ThinkSmart View, `0` on landscape panels) and `seat_socket` is a `0600` Unix stream socket (`SO_PEERCRED`-checked) speaking the `seatd` wire protocol for one seat (`seat0`), so a Wayland compositor such as `cage` can run with `LIBSEAT_BACKEND=seatd SEATD_SOCK=<seat_socket>` and participate in disable/enable seat handshakes while `echod` retains and manages DRM master on the leased card node (all other device paths are refused). If the seat socket cannot be made, the panel is still leased and `seat_socket` is omitted (`video.stream.open` then answers `busy`). On `"fbdev"`, `rotation` is the clockwise rotation in degrees (`90` for Xorg `Rotate "CW"` on portrait Echo Show 5 and 8, `0` on Echo Spot) and `seat_socket` is omitted.
 - Built-in touchscreen and button `/dev/input/event*` nodes stay `0600 root:root` in the daemon; calibrated contacts in the upright visible frame (`0..VisibleW-1`, `0..VisibleH-1`) arrive as `panel.touch` `{"id": 0, "phase": "down" | "move" | "up" | "cancel", "x": 120, "y": 80}` (`id` `0..9` identifies each simultaneous finger from `"down"` through `"up"` or `"cancel"`, `0` for a single finger), and a short tap of the Action button arrives as `panel.key` `{"key": "back"}`. Any Bluetooth game controllers or keyboards explicitly paired on the device have their `/dev/input/event*` nodes lent (`0600`) to the add-on's user while `active` is true (`inputs` on `panel.take`, and `panel.input` `{"inputs": […]}` whenever one connects or disconnects mid-session) and reclaimed on release.
 - Connecting to `audio_socket` (`AF_UNIX`, `SOCK_STREAM`, checked by `SO_PEERCRED`) streams raw interleaved `S16_LE`, 48000 Hz, 2-channel PCM (`4` bytes per stereo frame) at unity gain through TECHO5's speaker player, following its volume steps, ducking, quiet hours, Bluetooth sink and wake-word echo reference at exact 48 kHz codec pace.
 - `panel.release` (`{}`) after closing the display nodes restores `0600 root:root`, resets the framebuffer and `techo5-gpu`, repaints TECHO5 and sends `panel.state` `{"active": false, "reason": "addon"}`.
@@ -2697,6 +2734,129 @@ A request for the volume and mute the device already has changes nothing: nothin
 shown. A request with both mutes before it sets the level, and sets the level before it unmutes. At most 4
 times a second after a burst of 10 (`rate_limited` past that, counting as a strike toward the ban).
 
+## Weather (`weather1`)
+
+With `weather.read` an add-on reads the weather and forecast the device already has, so a home face or
+any other add-on can show what the device's own clock shows, with or without Home Assistant. It is read
+only: nothing is fetched for the add-on, and the device's location, the weather entity's name, the
+provider's address and any key are never given. A version that uses `weather.read` requires `weather1`
+beside `api1`, so a device built before `weather1` skips the version rather than refusing the catalog.
+It works on every device family (Shows, Spot and Dots), screen or not. Its consent line is an ordinary
+one: *Reads this device's weather and forecast: now, today's high and low, and the next few hours.*
+
+```json
+{"id": "daytimer", "api": 1, "capabilities": ["weather.read", "screen.face"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "screen1", "face1", "weather1"], "api": 1, "capabilities": ["weather.read", "screen.face"], "...": "..."}
+```
+
+### weather.get and the weather event
+
+`weather.get` takes `{}` and answers the weather now. The `weather` event sends the same again, all of it,
+when the device's forecast changes.
+
+```json
+{
+  "available": true,
+  "units": "F",
+  "updated": "2026-12-20T14:05:12-06:00",
+  "source": "device",
+  "current": {"condition": "partlycloudy", "temperature": 41.2, "humidity": 63},
+  "today": {"high": 46, "low": 33, "rain_chance": 20},
+  "hours": [
+    {"time": "2026-12-20T15:00:00-06:00", "temperature": 42, "condition": "partlycloudy", "rain_chance": 10},
+    {"time": "2026-12-20T16:00:00-06:00", "temperature": 41, "condition": "rainy", "rain_chance": 60,
+     "precipitation": {"amount": 0.02, "unit": "in"}},
+    {"time": "2026-12-20T17:00:00-06:00", "temperature": 39, "condition": "rainy", "rain_chance": 70,
+     "precipitation": {"amount": 0.04, "unit": "in"}}
+  ]
+}
+```
+
+| Field | Means |
+| --- | --- |
+| `available` | `false`, with nothing else in the answer, when the device has no forecast (weather is off, nothing fetched yet) or the one it has was fetched more than 3 hours ago |
+| `units` | `"F"` or `"C"`: the unit of every temperature in the answer (the unit the forecast came in, which is the device's Units setting for the device's own forecast) |
+| `updated` | when the forecast was fetched (RFC 3339, the device's time zone) |
+| `source` | `"home_assistant"` or `"device"`: which provider it came from (Home Assistant's weather entity, or the device's own forecast for a device with no Home Assistant). Nothing more about it |
+| `current.condition` | Home Assistant's condition names: `sunny`, `clear-night`, `partlycloudy`, `cloudy`, `rainy`, `pouring`, `snowy`, `snowy-rainy`, `fog`, `lightning-rainy`, `hail`, `exceptional`, ... (the night form is given at night, as the clock draws it) |
+| `current.temperature` | the temperature now, a number |
+| `current.humidity` | relative humidity in percent |
+| `today.high`, `today.low` | today's high and low |
+| `today.rain_chance` | today's chance of rain in percent |
+| `hours` | the next 3 hourly entries after now (fewer when the source gives fewer, left out when it gives none) |
+| `hours[].time` | the start of the hour (RFC 3339) |
+| `hours[].temperature`, `condition`, `rain_chance` | as for now and today |
+| `hours[].precipitation` | the liquid-equivalent amount expected in the hour, `{"amount": 0.04, "unit": "in"}`; the unit is `"mm"` or `"in"` as the source gives it |
+
+A field that is not known is left out, never filled with a zero, so `0` always means zero. Which fields
+are there depends on the source: the device's own forecast gives all of them; a Home Assistant weather
+entity gives what its integration does (humidity, hourly rain chance and amounts vary, and an hourly
+forecast is optional).
+
+The `weather` event goes to every add-on granted `weather.read` when the device fetches a new forecast, at
+most once a minute (a change inside that minute is held, and the latest one sent when it has passed), and
+never the same weather twice in a row. The device fetches the forecast about as often as its own clock
+does; an add-on does not make it fetch more. When the forecast goes stale the add-on is not told, so it
+should treat a `weather.get` that says `available: false`, or an `updated` older than it likes, as no
+weather. Add-ons also run on Dots, which have no screen: nothing here needs one.
+
+## Sounds you upload (`upload1`)
+
+With `sound.upload` the owner can give an add-on sounds of their own: the add-on's card on the setup page
+gets *Its sounds*, a list with a Delete for each and an Upload for a WAV file, behind the page's let-in
+and its token like every form there. A thinking-sound or chime add-on can then play the owner's sounds
+rather than only the ones its release pinned. A version that uses `sound.upload` requires `upload1`
+beside `api1`, and lists `sound` too (playing them is `sound.play`), so a device built before `upload1`
+skips the version rather than refusing the catalog. It works on every device family (Shows, Spot and
+Dots). Its consent line is an ordinary one: *Plays sounds you upload for it on this page.*
+
+```json
+{"id": "thinking-sounds", "api": 1, "capabilities": ["sound", "sound.upload", "voice.events"], "...": "the rest as for any add-on"}
+{"version": "0.1.0", "requires": ["api1", "voice1", "upload1"], "api": 1, "capabilities": ["sound", "sound.upload", "voice.events"], "...": "..."}
+```
+
+Each sound is checked when it is uploaded exactly as a pinned sound is before it plays: a WAVE file of
+mono, 16-bit PCM, 8 to 48 kHz, at most 5 seconds and 512 KB (`addonapi.ParseWAV`). Nothing is converted;
+the card says what it takes. Its name is the file's, made a sound's name: lowercase letters, digits,
+`-` and `_`, ending in `.wav`, at most 48 characters (`Thinking Sound #2.WAV` is kept as
+`thinking-sound--2.wav`); a file of the same name replaces it. An add-on may have at most 32 sounds,
+4 MB in all (`addonapi.MaxUploads`, `addonapi.UploadQuota`); an upload past either is refused whole.
+
+They are kept in the add-on's own folder, `/data/techo5-addons/<id>/uploads/`, beside its state folder
+rather than in it: the folder and each sound are root's, mode `0700` and `0600`, written only by the
+device, so the add-on can neither change them nor point one at another file, and the device reads each
+one again, through no link, before it plays it. The add-on never reads them itself; it lists them and
+plays them by name. They stay through the add-on's updates, are deleted by an update that no longer has
+`sound.upload`, and go when the add-on is removed; removing it with *Also delete what it keeps* unticked
+keeps them, with its settings, for installing it again.
+
+Storage is written only when the owner uploads or deletes a sound (a temporary file synced and renamed
+over the name, so a power cut leaves the old sound or the new): at most 4 MB for each add-on, once,
+and nothing on a timer or from the add-on.
+
+### uploads.list and the uploads event
+
+`uploads.list` takes `{}` and answers every sound uploaded for the add-on, by name, with how much of its
+quota they use. The `uploads` event sends the same again, all of it, each time the owner uploads or
+deletes one.
+
+```json
+{"uploads": [{"name": "hmm.wav", "bytes": 96044}, {"name": "rain.wav", "bytes": 480044}],
+ "used": 576088, "quota": 4194304, "max": 32}
+```
+
+`sound.play` `{"upload": "rain.wav"}` plays one; a name not uploaded is `not_found`, a name that is not a
+sound's name is `bad_request`, and without `sound.upload` it is `denied`. An add-on served over a stream
+with no folder for them answers `unavailable`. In Go: `Client.Uploads` and `Client.PlayUpload`;
+`addonapi.ValidUploadName` and `addonapi.UploadName` check and make names as the device does.
+
+### Testing uploads with the fake daemon
+
+`techo5-addon-fake` stands in for the card from the keyboard: `upload FILE` keeps a WAV as the page would,
+under the name the page would give it, checked the same way and held to the same quota, and sends the
+`uploads` event; `unupload NAME` deletes one; `uploads` lists them. They are kept in `-uploads DIR`, or
+in a temporary folder emptied when the fake ends.
+
 ## Room audio (`mic1`)
 
 With `mic.listen` an add-on receives the same 16 kHz mono room audio stream TECHO5 sends to wake
@@ -3022,6 +3182,26 @@ add-on is removed or drops `wake.detect` while selected); and `seat.sock`/`video
 video streaming writes nothing to eMMC. A fetch that fails
 is said in the log at most once a minute for each add-on.
 
+## Trying your add-on on your own unit
+
+The fake daemon (below) runs your add-on against the device's own server code on your computer. To run
+it on a device of your own before it is in the catalog, write its entry as the catalog would list it
+and install it from the setup page with **Install your own add-on**
+([setup.md, Your own add-ons](setup.md#your-own-add-ons)). It gets the socket and the capabilities its
+entry lists, as a catalog add-on would; it never runs as root, and is updated only from the setup page.
+
+`mkcatalog -entry` checks the entry as a device reads one, and with `-manifest` your `addon.json` against
+it:
+
+```
+cd echod
+go run ./cmd/mkcatalog -entry ../path/to/entry.json -manifest ../path/to/addon.json
+go run ./cmd/mkcatalog -pin https://example.com/my-addon-arm=../path/to/my-addon-arm
+```
+
+`-pin` prints the `url`, `sha256` and `size` for the entry. While you work on it you can serve the entry
+and the files over plain http from your own network, from the folder they are in.
+
 ## The fake daemon
 
 ```
@@ -3034,8 +3214,8 @@ not as root), grants every capability the manifest lists, logs every request and
 done, and takes from the keyboard what a device would send: `command NAME [JSON]`, `press NAME`,
 `entity ID JSON`, `push ID`, `settings JSON`, `test [JSON]`, `stop` and `quit`; for stage 4, `nearmiss WORD PEAK
 [CUTOFF]`, `button NAME [PRESS]`, `state FIELD VALUE`, `alarm HH:MM [DAYS]`, `locale FIELD VALUE` and
-`shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`, and
-`help` lists them all. `-settings values.json`
+`shutdown [WHY]` send `near_miss`, `button`, `device.state`, `alarms`, `locale` and `shutdown`; `weather [TEMP|off]`
+changes the fake's forecast and sends `weather`; `help` lists them all. `-settings values.json`
 gives it settings to start with, and `-family spot` or `dot` changes the device hello describes (a dot
 refuses the screen, as a Dot does).
 

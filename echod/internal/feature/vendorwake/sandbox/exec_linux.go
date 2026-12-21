@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -34,6 +35,8 @@ type childOps interface {
 	makeCharDevice(devPath string, major, minor uint32) error
 	symlink(target, path string) error
 	writeCPUInfo(rootDir string) error
+	// ensureICUDir makes an empty usr/icu in the store's system tree when it has none (ensureICUDir).
+	ensureICUDir(storeSystem string) error
 	writeOOMScoreAdj(val []byte) error
 	setpriority(which, who, prio int) error
 	chroot(path string) error
@@ -82,8 +85,9 @@ func (realChildOps) makeCharDevice(devPath string, major, minor uint32) error {
 	return makeCharDevice(devPath, major, minor)
 }
 
-func (realChildOps) symlink(target, path string) error { return os.Symlink(target, path) }
-func (realChildOps) writeCPUInfo(rootDir string) error { return writeCPUInfoFiles(rootDir) }
+func (realChildOps) symlink(target, path string) error     { return os.Symlink(target, path) }
+func (realChildOps) writeCPUInfo(rootDir string) error     { return writeCPUInfoFiles(rootDir) }
+func (realChildOps) ensureICUDir(storeSystem string) error { return ensureICUDir(storeSystem) }
 func (realChildOps) writeOOMScoreAdj(val []byte) error {
 	return os.WriteFile("/proc/self/oom_score_adj", val, 0)
 }
@@ -95,9 +99,12 @@ func (realChildOps) chdir(path string) error  { return unix.Chdir(path) }
 func (realChildOps) setrlimit(resource int, rlim *unix.Rlimit) error {
 	return unix.Setrlimit(resource, rlim)
 }
-func (realChildOps) setgroups(gids []int) error { return unix.Setgroups(gids) }
-func (realChildOps) setgid(gid int) error       { return unix.Setgid(gid) }
-func (realChildOps) setuid(uid int) error       { return unix.Setuid(uid) }
+
+// Use Go's stdlib syscall credential helpers so Linux applies setgroups,
+// setgid, and setuid across all runtime OS threads rather than only one thread.
+func (realChildOps) setgroups(gids []int) error { return syscall.Setgroups(gids) }
+func (realChildOps) setgid(gid int) error       { return syscall.Setgid(gid) }
+func (realChildOps) setuid(uid int) error       { return syscall.Setuid(uid) }
 func (realChildOps) getuid() int                { return unix.Getuid() }
 func (realChildOps) geteuid() int               { return unix.Geteuid() }
 func (realChildOps) getgid() int                { return unix.Getgid() }
@@ -177,12 +184,15 @@ func execChild(cfg ChildConfig, ops childOps) error {
 	// the adopted vendor linker and libc run before pryon_stream's main sets it
 	// and could skip or undo it, so without a memory cgroup the cap holds for
 	// libpryon only, not against the vendor linker or libc.
-	args := make([]string, 0, 5+2*len(cfg.Properties)+1)
+	args := make([]string, 0, 5+2*len(cfg.ExtraManifests)+2*len(cfg.Properties)+1)
 	args = append(args, "/pryon_stream")
 	if !cfg.NoMemoryLimit && cfg.MemoryLimitBytes > 0 {
 		args = append(args, "-A", strconv.FormatUint(cfg.MemoryLimitBytes, 10))
 	}
 	args = append(args, "-m", cfg.Manifest)
+	for _, m := range cfg.ExtraManifests {
+		args = append(args, "-m", m)
+	}
 	for _, prop := range cfg.Properties {
 		args = append(args, "-p", prop)
 	}
@@ -254,6 +264,14 @@ func execChild(cfg ChildConfig, ops childOps) error {
 	}
 	if err := ops.chmod(dstSystem, 0o755); err != nil {
 		return fmt.Errorf("chmod %s: %w", dstSystem, err)
+	}
+	// The Echo Show 8 2nd gen's Fire OS libc (Android 9) looks for ICU's data in /system/usr/icu when
+	// the engine's libraries load, and with no such directory it reads entry -2 of a list it never
+	// made and the helper dies before main (SIGSEGV at 0xfffffff8, #866). An empty directory is enough:
+	// libc then finds no ICU and goes on without it. It goes in the store, made here as root before the
+	// store is bound read-only.
+	if err := ops.ensureICUDir(cfg.StoreSystem); err != nil {
+		return err
 	}
 	if err := ops.bindMountNoFollow(cfg.StoreSystem, dstSystem, true); err != nil {
 		return err
@@ -640,8 +658,9 @@ func filterCPUInfo(in []byte) []byte {
 	return out
 }
 
-// writeCPUInfoFiles creates root/proc/cpuinfo and root/sys/devices/system/cpu/{possible,present} from the
-// host's files, before the root is remounted read-only.
+// writeCPUInfoFiles creates root/proc/cpuinfo and root/sys/devices/system/cpu/{possible,present,online}
+// from the host's files, before the root is remounted read-only. The Echo Show 8 2nd gen's engine reads
+// online and will not load its model without it ("Unable to initialize CPUInfo", #866).
 func writeCPUInfoFiles(rootDir string) error {
 	info, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
@@ -654,7 +673,7 @@ func writeCPUInfoFiles(rootDir string) error {
 	if err := os.MkdirAll(cpuDir, 0o555); err != nil {
 		return fmt.Errorf("mkdir %s: %w", cpuDir, err)
 	}
-	for _, name := range []string{"possible", "present"} {
+	for _, name := range []string{"possible", "present", "online"} {
 		data, err := os.ReadFile("/sys/devices/system/cpu/" + name)
 		if err != nil {
 			return fmt.Errorf("read cpu %s: %w", name, err)
@@ -664,6 +683,45 @@ func writeCPUInfoFiles(rootDir string) error {
 		}
 		if err := os.WriteFile(filepath.Join(cpuDir, name), data, 0o444); err != nil {
 			return fmt.Errorf("write cpu %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// ensureICUDir makes storeSystem/usr/icu, empty, when it is not there, refusing a symlink at usr or
+// usr/icu so nothing outside the store is touched. See the bind of the store's system tree.
+func ensureICUDir(storeSystem string) error {
+	dir := storeSystem
+	for _, name := range []string{"usr", "icu"} {
+		dir = filepath.Join(dir, name)
+		st, err := os.Lstat(dir)
+		switch {
+		case err == nil && st.IsDir():
+			if st.Mode().Perm()&0o005 != 0o005 { // the helper's user must read and search it
+				if err := os.Chmod(dir, st.Mode().Perm()|0o055); err != nil {
+					return fmt.Errorf("chmod %s: %w", dir, err)
+				}
+			}
+			continue
+		case err == nil:
+			return fmt.Errorf("%s is not a directory", dir)
+		case !errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("stat %s: %w", dir, err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("mkdir %s: %w", dir, err)
+		}
+		// Made, or made by another start in between: it must be a directory (not a symlink) the helper's
+		// own user can read and search whatever umask echod runs under, or libc fails its scan of usr/icu
+		// and the helper dies as before.
+		st, err = os.Lstat(dir)
+		if err != nil || !st.IsDir() {
+			return fmt.Errorf("%s is not a directory after mkdir: %v", dir, err)
+		}
+		if st.Mode().Perm() != 0o755 {
+			if err := os.Chmod(dir, 0o755); err != nil {
+				return fmt.Errorf("chmod %s: %w", dir, err)
+			}
 		}
 	}
 	return nil

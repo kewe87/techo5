@@ -291,6 +291,7 @@ type Display struct {
 	dashColor     *dashboard.LightColor // the color sheet, while it is up
 	dashMedia     *mediaSheet           // the media sheet, while it is up
 	dashClimate   *climateSheet         // the thermostat sheet, while it is up
+	climateTaps   map[string]climateTap // the preset last tapped on each thermostat's sheet (follow)
 	dashFan       *fanSheet             // the fan sheet, while it is up
 	dashAlarm     *alarmSheet           // the alarm sheet, while it is up
 	dashVacuum    *vacuumSheet          // the vacuum sheet (the Tessera page's), while it is up
@@ -366,11 +367,12 @@ type Display struct {
 	nightStart, nightEnd *esphome.Select
 	// weekendStart and weekendEnd are the weekend's nights, when they differ (#305).
 	weekendStart, weekendEnd *esphome.Select
-	// nightStyle is the red night clock's look.
-	nightStyle *esphome.Select
-	glowLevel  *esphome.Number
-	glowUntil  time.Time
-	glowTimer  *time.Timer
+	// nightStyle is the red night clock's look, nightBrightness its pixel brightness (1..5).
+	nightStyle      *esphome.Select
+	nightBrightness *esphome.Select
+	glowLevel       *esphome.Number
+	glowUntil       time.Time
+	glowTimer       *time.Timer
 	// warmthSw is Night warmth (night_warmth.go).
 	warmthSw *esphome.Switch
 	// micOffSw is Show Microphone off (mic_off_pill.go), offered only where a mute light says it.
@@ -711,6 +713,7 @@ func build() *Display {
 	d.nightStart, d.nightEnd = nightEndSelect(d, true), nightEndSelect(d, false)
 	d.weekendStart, d.weekendEnd = weekendEndSelect(d, true), weekendEndSelect(d, false)
 	d.nightStyle = nightStyleSelect(d)
+	d.nightBrightness = nightBrightnessSelect(d)
 	d.warmthSw = nightWarmthSwitch(d)
 	d.liftSw = adaptiveBacklightSwitch(d)
 	d.buildPopupEntities()
@@ -750,11 +753,11 @@ func build() *Display {
 	// An add-on starting or stopping room audio (mic1) updates the header pill at once.
 	addonhost.MicListeningChanged.Listen(func(struct{}) { d.wake() })
 	// A device with no address a while after boot gets the Wi-Fi page without being asked: a
-	// fresh unit, or one carried to another house. The page ends the splash (frame), which would
+	// fresh unit, or one carried to another house (noAddress: an IPv6-only network is an address). The page ends the splash (frame), which would
 	// otherwise wait for Home Assistant forever on a device that cannot reach it.
 	go func() {
 		time.Sleep(noAddressWait)
-		if wifi.Available() && wifi.Current(context.Background()).Address == "" {
+		if wifi.Available() && noAddress(wifi.Current(context.Background())) {
 			d.mu.Lock()
 			open := d.wifiOpen
 			d.mu.Unlock()
@@ -871,7 +874,7 @@ func (d *Display) skinSel() *esphome.Select { return d.skinSl }
 func (d *Display) clockTapSel() *esphome.Select { return d.clockTap }
 
 func (d *Display) Entities() []esphome.Entity {
-	ents := append([]esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.dateCol, d.weatherPos, d.glanceSz, d.glanceMus, d.camTime, cameraFitSel, cameraBandsSel, cameraShadeSel, d.answerTime, d.turnStyle, d.timerStyle, d.skinSl, d.callBtn, d.saverBtn, d.saverHideBtn, d.callScreenSel, d.weatherFx, d.warmthSw, d.lang, d.strip, d.themeSel, d.lightThemeSel, d.themeModeSel, d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.glowLevel, d.dimmestNum, d.idleDimSel, d.dimBtn, d.dimSensor,
+	ents := append([]esphome.Entity{d.light, d.power, d.roomSw, d.auto, d.clock, d.clockStyleSel, d.clockPos, d.dateCol, d.weatherPos, d.glanceSz, d.glanceMus, d.camTime, cameraFitSel, cameraBandsSel, cameraShadeSel, d.answerTime, d.turnStyle, d.timerStyle, d.skinSl, d.callBtn, d.saverBtn, d.saverHideBtn, d.callScreenSel, d.weatherFx, d.warmthSw, d.lang, d.strip, d.themeSel, d.lightThemeSel, d.themeModeSel, d.nightHours, d.nightStart, d.nightEnd, d.weekendStart, d.weekendEnd, d.nightMode, d.atNight, d.nightStyle, d.nightBrightness, d.glowLevel, d.dimmestNum, d.idleDimSel, d.dimBtn, d.dimSensor,
 		d.pop.on, d.pop.lead, d.pop.chime, d.pop.allDay, d.pop.shown, d.pop.popping, d.clockTap, d.styleSwipeSw, d.volumeSwipeSw, d.nightTapSw, d.nightInfoSw, d.fontSel, d.textSizeSel}, d.lookEnts...)
 	if !screen.CanTint {
 		// Night warmth tints the frame on its way to the panel, which a tablet's screen does not take.
@@ -939,6 +942,7 @@ func (d *Display) Restore(c config.Config) {
 	d.nightHoursChanged()
 	d.atNight.Set(atNightOptions[atNightIndex()])
 	d.nightStyle.Set(nightStyleOptions[nightStyleIndex()])
+	d.nightBrightness.Set(nightBrightnessOptions[nightBrightnessLevel(c.Screen.NightClockBrightness)-1])
 	d.warmthSw.Set(c.Screen.NightWarm)
 	d.liftSw.Set(c.Screen.AdaptiveBacklight)
 	d.popupSettingsChanged()
@@ -2365,8 +2369,16 @@ func (d *Display) styleSwipe() bool {
 	return styleSwipeOn() && idle && up && !sheet && !camera && d.onClock() && !d.answerUp(time.Now())
 }
 
-// favorite saves what is playing to favorites, and marks the star once it is saved.
+// favorite saves what is playing to favorites, and marks the star once it is saved. A track Music
+// Assistant has said about is added to its favorites or, with the star filled, taken out (star_ma.go).
 func (d *Display) favorite() {
+	if handled, _, err := maStarPress(favKey(home.Get().Radio())); handled {
+		if err != nil {
+			slog.Warn("changing the favorite failed", "err", err)
+		}
+		d.wake()
+		return
+	}
 	if err := home.Get().FavoriteNow(); err != nil {
 		slog.Warn("saving to favorites failed", "err", err)
 		return
@@ -3646,6 +3658,9 @@ func (d *Display) frame() (next time.Duration) {
 		d.mu.Unlock()
 		if demo {
 			s.sheet.name, s.sheet.wifi, s.sheet.address = "Kitchen", "HomeWiFi  ·  192.168.1.50", "192.168.1.50"
+			if s.sheet.ipv6 != "" {
+				s.sheet.ipv6 = "fd00::50"
+			}
 			s.sheet.wifiName, s.sheet.weather, s.sheet.demo = "HomeWiFi", "Home", true
 			for i := range s.security.Keys {
 				s.security.Keys[i] = "laptop"
@@ -3688,6 +3703,7 @@ func (d *Display) frame() (next time.Duration) {
 	askedNight := !holdingNow && d.askedUp(now)
 	s.redClock = d.nightGlow && config.Get().Screen.NightRed && !askedNight
 	s.redStyle = config.Get().Screen.NightClockStyle
+	s.redBrightness = nightBrightnessSet()
 	s.nightInfo = s.redClock && config.Get().Screen.NightInfo
 	s.nightAlarm = s.redClock && nightAlarmHere() && !config.Get().Screen.NoNightAlarm
 	s.nightDim = d.nightGlow
@@ -3739,6 +3755,10 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.faved = d.favedKey != "" && d.favedKey == favKey(s.radio)
 	if s.nowPlaying || s.strip {
+		// Music Assistant's own word on the track, when it has one (star_ma.go).
+		if known, fav := d.maStarNow(s.radio, favKey(s.radio)); known {
+			s.faved = fav
+		}
 		// The Library button, on the page and in the strip both.
 		s.libraryWord = nowPlayingLibraryWord()
 		s.queue = queueShown(s.libraryWord, s.radio)

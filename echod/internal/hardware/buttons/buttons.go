@@ -39,6 +39,21 @@ const (
 	Power Name = "power"
 )
 
+// Gestures are events of a made-up name, for a board with no action button (the Echo Pop's): the holds
+// the action button has elsewhere, made of the buttons it does have (gestures_churro.go). Nothing else
+// listens for them but the one thing each stands for.
+const (
+	// SetupHold: the setup page's hold, both volume keys held together. Reported once, as a Hold.
+	SetupHold Name = "setup_hold"
+)
+
+// resetKey is the button held with volume down to reset the device for someone else: the action button
+// everywhere but where a board has none (gestures_churro.go).
+var resetKey = Action
+
+// ResetKey is the button that goes with volume down in the reset combination.
+func ResetKey() Name { return resetKey }
+
 // LongPress is how long a button must be held to count as held rather than pressed, and
 // RepeatInterval how fast a repeating button ramps while it is down.
 const (
@@ -149,6 +164,13 @@ func Claimed(e Event) bool {
 	return false
 }
 
+// Edge is a button going down or coming up.
+type Edge struct {
+	Name Name
+	Down bool
+	At   time.Time
+}
+
 // Event is one thing a button did.
 type Event struct {
 	Name Name
@@ -168,6 +190,11 @@ func repeats(n Name) bool { return n == VolumeUp || n == VolumeDown }
 type Controller struct {
 	Events hook.Hook[Event]
 
+	// Edges say each button going down or coming up as it happens, ahead of the events that press
+	// reports, one per change of the button (a second finger on it is not one). A board's gestures are
+	// made of them (gestures_churro.go), and what must know the state before a press acts on it.
+	Edges hook.Hook[Edge]
+
 	mu      sync.Mutex
 	devices []*input.Device
 
@@ -180,6 +207,10 @@ type Controller struct {
 	// Pressed.
 	down map[Name]int
 	went map[Name]time.Time
+
+	// spent are the buttons whose press has been taken whole by a gesture (Spend): what they would go
+	// on to report while they are still down is dropped.
+	spent map[Name]bool
 }
 
 var (
@@ -255,12 +286,17 @@ func (c *Controller) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	failed := make(chan error, len(devices)+1)
+	failed := make(chan error, len(devices)+2)
 	for _, d := range devices {
 		go func(d *input.Device) { failed <- c.watch(ctx, d) }(d)
 	}
 	if boardPoll != nil {
 		go func() { failed <- boardPoll(ctx, c) }()
+	}
+	// The gestures are made of the buttons' own edges and are no input device's, so they are not
+	// boardPoll: a device with no input nodes still fails to start (Start).
+	if boardGestures != nil {
+		go func() { failed <- boardGestures(ctx, c) }()
 	}
 
 	// Returning on cancellation without waiting is deliberate: the readers are blocked in a read that
@@ -303,7 +339,31 @@ func (h *held) stop() {
 	}
 }
 
+// Spend takes what is left of the button's current press: its repeats and hold are not reported while
+// it stays down, and the press is spent when it comes up. A gesture that has acted on a hold of a
+// volume key calls it, so the key's ramp does not go on behind the gesture.
+func (c *Controller) Spend(name Name) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.down[name] == 0 {
+		return
+	}
+	if c.spent == nil {
+		c.spent = map[Name]bool{}
+	}
+	c.spent[name] = true
+}
+
+func (c *Controller) isSpent(name Name) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.spent[name]
+}
+
 func (c *Controller) emit(name Name, kind Kind) {
+	if (kind == Repeat || kind == Hold || kind == LongHold) && c.isSpent(name) {
+		return
+	}
 	c.Events.Emit(Event{Name: name, Kind: kind})
 
 	// A second and a third tap are gestures of their own, reported after the tap that completed them.
@@ -352,18 +412,27 @@ func (c *Controller) Pressed(name Name) (down bool, at time.Time) {
 
 // mark records a button going down or coming up, for Pressed.
 func (c *Controller) mark(name Name, down bool) {
+	var edge *Edge
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.down == nil {
 		c.down, c.went = map[Name]int{}, map[Name]time.Time{}
 	}
 	if down {
 		c.down[name]++
 		c.went[name] = time.Now()
-		return
-	}
-	if c.down[name] > 0 {
+		if c.down[name] == 1 {
+			edge = &Edge{Name: name, Down: true, At: c.went[name]}
+		}
+	} else if c.down[name] > 0 {
 		c.down[name]--
+		if c.down[name] == 0 {
+			delete(c.spent, name)
+			edge = &Edge{Name: name, At: time.Now()}
+		}
+	}
+	c.mu.Unlock()
+	if edge != nil {
+		c.Edges.Emit(*edge)
 	}
 }
 
@@ -416,6 +485,11 @@ func (c *Controller) watch(ctx context.Context, d *input.Device) error {
 // Smart Clock's, read off its pins) alongside the input nodes, until ctx ends. An error restarts the
 // buttons as a failed node does.
 var boardPoll func(ctx context.Context, c *Controller) error
+
+// boardGestures, where a board sets it, reports the holds a board with fewer buttons makes of those it
+// has (gestures_churro.go), until ctx ends. It is not boardPoll: that one stands in for input devices,
+// and Start takes its being set to mean a board may have none.
+var boardGestures func(ctx context.Context, c *Controller) error
 
 // switchTaps, where a board sets it, are switches (EV_SW codes) reported as a tap of a button each
 // time they move: a slide switch where another device has a button. Nil on every Echo.

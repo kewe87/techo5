@@ -67,7 +67,10 @@ func TestUICatalogs(t *testing.T) {
 				t.Errorf("%s: unknown key %s", lang, key)
 			}
 			if value == "" {
-				t.Errorf("%s: empty translation %s", lang, key)
+				if !waitsForASpeaker(lang, key) {
+					t.Errorf("%s: empty translation %s", lang, key)
+				}
+				continue
 			}
 			if !reflect.DeepEqual(formats.FindAllString(english, -1), formats.FindAllString(value, -1)) {
 				t.Errorf("%s/%s: format arguments differ", lang, key)
@@ -181,7 +184,7 @@ func TestJapaneseDatesAndWeather(t *testing.T) {
 }
 
 // completeCatalogs are the screen languages translated in full. A key added to uiEnglish has to be
-// added to each of them too, or that line shows in English on their screens.
+// added to each of them too, translated, or that line shows in English on their screens.
 var completeCatalogs = []string{"ca", "ca-valencia", "de", "es", "fr", "gl", "it", "ja", "pl", "ro", "tr"}
 
 func TestCompleteCatalogsHaveEveryKey(t *testing.T) {
@@ -193,13 +196,44 @@ func TestCompleteCatalogsHaveEveryKey(t *testing.T) {
 		}
 		var missing []string
 		for key := range uiEnglish {
-			if catalog[key] == "" {
+			if v, ok := catalog[key]; !ok || v == "" && !waitsForASpeaker(lang, key) {
 				missing = append(missing, key)
 			}
 		}
 		if len(missing) > 0 {
 			slices.Sort(missing)
 			t.Errorf("%s: %d keys not translated: %s", lang, len(missing), strings.Join(missing, " "))
+		}
+	}
+}
+
+// waitingForASpeaker are the keys a catalog may leave empty, by language, as a prefix: words added
+// before anybody who speaks the language could check them (#1008's tile words). They show in English
+// until then and count as untranslated in docs/translating.md. Every other key is translated, so a
+// translation lost later fails here. A language comes off once its keys are filled.
+var waitingForASpeaker = map[string]string{
+	"ca": "tessera_", "ca-valencia": "tessera_", "es": "tessera_", "fr": "tessera_", "gl": "tessera_",
+	"it": "tessera_", "ja": "tessera_", "pl": "tessera_", "ro": "tessera_", "tr": "tessera_",
+}
+
+func waitsForASpeaker(lang, key string) bool {
+	prefix, ok := waitingForASpeaker[lang]
+	return ok && strings.HasPrefix(key, prefix)
+}
+
+// A language waits only while it has an empty key under its prefix: one filled in full comes off the
+// list, so that a key lost there later is caught.
+func TestWaitingForASpeakerIsStillWaiting(t *testing.T) {
+	for lang, prefix := range waitingForASpeaker {
+		waiting := false
+		for key, v := range uiTranslations[lang] {
+			if v == "" && strings.HasPrefix(key, prefix) {
+				waiting = true
+				break
+			}
+		}
+		if !waiting {
+			t.Errorf("%s: every %s key is translated; take %s off waitingForASpeaker", lang, prefix, lang)
 		}
 	}
 }
@@ -371,12 +405,15 @@ func TestAMutedCallSaysTheMicrophone(t *testing.T) {
 
 // The setup page's words (the web_ keys, #818): every key the page names is in uiEnglish, none is read
 // as the package starts (a change of the screen's language has to show on the next page), and every
-// catalog, the partial ones too, has them all, so a setup page in another language is all in it.
+// catalog, the partial ones too, has them all, so a setup page in another language is all in it. The
+// wake word upload's problems are named where the setup page and the remote API share its reading
+// (feature/wakeword/upload.go), and count as the page's.
 func TestSetupPageKeys(t *testing.T) {
 	paths, err := filepath.Glob("../../feature/setup/*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	paths = append(paths, "../../feature/wakeword/upload.go")
 	named := map[string]bool{}
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {

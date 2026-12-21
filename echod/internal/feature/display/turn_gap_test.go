@@ -14,7 +14,7 @@ import (
 // useTurnStyle sets the turn screen for a test and puts it back.
 func useTurnStyle(t *testing.T, style string) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	if err := config.Set().Screen().TurnStyle(style); err != nil {
 		t.Fatal(err)

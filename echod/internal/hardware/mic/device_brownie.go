@@ -1,22 +1,20 @@
-//go:build dot && cannoli && brownie
+//go:build dot && cannoli && brownie && !laser
 
 package mic
 
-import (
-	"github.com/HuskerMinion/techo5/echod/internal/lib/alsa"
-)
-
 // The Echo Dot 4th gen (brownie) capture path, the Echo Dot 5th gen's (device_cannoli.go) on brownie's
 // MT8512: four microphones into a TI TLV320ADC5140 (i2c 2-004c, on the bus the HiFi DSP provides; the
-// slot-B boot starts the DSP for it), which the AFE reads on eTDM1, four slots at 96 kHz, 32 bits, DSP-B
-// (the device tree's etdm1-in-force-*). ETDM1 lands on I42..I45 and the interconnect takes them to
-// O26..O29, the first four channels of UL9, mt-snd-card's capture device 9; DL2's playback goes to
-// O30/O31 as the reference. Read on one unit (2026-12-04, slot-B Linux with the routes below set by hand):
-// UL9 opened six wide at 96 kHz gives ch0..ch3 live (a quiet room near -96 dBFS at the converter's boot
-// gain) and ch4/ch5 the playback. Fire OS hands eTDM1 to the DSP instead and reads the microphones
-// through its own card (snd-voice-dsp-card); opening UL9 there while that runs overruns the DMA and
-// panics the kernel, so this path is only for TECHO5's boot, where nothing else holds it.
-// Which channel is which microphone on the top is not known yet, and no AK5704 board is known.
+// slot-B boot starts the DSP for it), or an AKM AK5704 (i2c 2-0010, cannoliAKMKernel) on some hardware
+// revisions, which the AFE reads on eTDM1, four slots at 96 kHz, 32 bits, DSP-B (the device tree's
+// etdm1-in-force-*). ETDM1 lands on I42..I45 and the interconnect takes them to O26..O29, the first
+// four channels of UL9, mt-snd-card's capture device 9; DL2's playback goes to O30/O31 as the
+// reference. Read on one unit (2026-12-04, slot-B Linux with the routes below set by hand): UL9 opened
+// six wide at 96 kHz gives ch0..ch3 live (a quiet room near -96 dBFS at the converter's boot gain) and
+// ch4/ch5 the playback. Fire OS hands eTDM1 to the DSP instead and reads the microphones through its
+// own card (snd-voice-dsp-card); opening UL9 there while that runs overruns the DMA and panics the
+// kernel, so this path is only for TECHO5's boot, where nothing else holds it.
+// Which channel is which microphone on the top is not known yet. Other revisions have an Everest ES7210
+// at i2c 2-0040 instead (brownieES7210Kernel, es7210_brownie.go), on the same eTDM1 slots.
 const (
 	Channels      = 6
 	CaptureDevice = cannoliMicDevice
@@ -46,7 +44,8 @@ const (
 // cannoliStreamRef are UL9's channels 4 and 5 (O30, O31), where cannoliRefControls put DL2's two
 // channels (I40, I41): the stream the speaker plays, as the AFE hands it to eTDM2, recorded with the
 // microphones on the same memory interface and clock, as on the Echo Dot 5th gen (device_cannoli.go). It
-// is the digital stream before the TAS5805M, so it does not grow with the amplifier's gain.
+// is the digital stream before the amplifier (TAS5805M or MAX98396), so it does not grow with the
+// amplifier's gain.
 //
 // Measured on one unit (2026-12-05, `echod tools echo`, one run of the sweep and one of white noise,
 // alike): ch0 and ch1 hear the speaker 8 samples at 16 kHz (0.5 ms) after this reference, ch2 and ch3 9
@@ -101,8 +100,31 @@ var cannoliKernel = athenaKernel{
 	refPeriods: 8,
 }
 
-// boardKernel is the one capture path: no other converter is known on this board.
-var boardKernel = &cannoliKernel
+// AK5704 boards (i2c 2-0010, techo5-dot#121): four microphones on eTDM1, routed in ascending order
+// O26..O29 from I42..I45 on MT8512's AFE (unlike Dot 5's reversed three-mic mapping).
+var cannoliAKMControls = ak5704Controls(
+	athenaControl{"O26 I42 Switch", 1},
+	athenaControl{"O27 I43 Switch", 1},
+	athenaControl{"O28 I44 Switch", 1},
+	athenaControl{"O29 I45 Switch", 1},
+)
+
+// cannoliAKMKernel is cannoliKernel with the AK5704's controls; akmGain sets its gain.
+var cannoliAKMKernel = ak5704Kernel(cannoliKernel, cannoliAKMControls)
+
+// brownieBoard is the capture for the converter fitted.
+func brownieBoard() *athenaKernel {
+	if cannoliAKM() {
+		return &cannoliAKMKernel
+	}
+	if brownieES7210() {
+		return &brownieES7210Kernel
+	}
+	return &cannoliKernel
+}
+
+// boardKernel is the Dot 4's capture, which athenaRunning hands the paired capture.
+var boardKernel = brownieBoard()
 
 // MediaService is the init service that holds the capture on Fire OS: Amazon's mixer daemon.
 const MediaService = "mixer"
@@ -118,10 +140,3 @@ func resetsOnMute() bool { return false }
 
 // openDevice is the paired capture on the speaker's card.
 func openDevice() (capture, error) { return openAthena() }
-
-// setBoardGain sets the converter's gain per microphone (athenaGain on the TLV320ADC5140), on the card
-// the converter is linked to, the speaker's (captureDevice gives Card).
-func setBoardGain(m *alsa.Mixer, db int) bool {
-	athenaGain(m, db)
-	return true
-}

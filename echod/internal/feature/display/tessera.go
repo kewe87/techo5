@@ -93,6 +93,7 @@ type sheetSource interface {
 	Tap(a dashboard.Action)
 	SetClimate(entity string, low, high float64)
 	SetHVACMode(entity, mode string)
+	SetPresetMode(entity, preset string)
 	AlarmNow(entity string) (dashboard.AlarmNow, bool)
 	Alarm(entity, service, code string)
 }
@@ -185,6 +186,10 @@ func (tessSheets) SetHVACMode(entity, mode string) {
 	tessera.Call(entity, "climate.set_hvac_mode", map[string]any{"hvac_mode": mode})
 }
 
+func (tessSheets) SetPresetMode(entity, preset string) {
+	tessera.Call(entity, "climate.set_preset_mode", map[string]any{"preset_mode": preset})
+}
+
 // tessSheet opens the sheet of entity, where it has one: a light's colors, a thermostat's controls, a
 // player's music, a fan's controls, a vacuum's start and dock keys. It says whether one opened.
 func (d *Display) tessSheet(entity string) bool {
@@ -192,7 +197,7 @@ func (d *Display) tessSheet(entity string) bool {
 	case "media_player":
 		return d.openMedia(entity)
 	case "climate":
-		return d.openClimate(entity)
+		return d.openClimate(entity, "")
 	case "fan":
 		return d.openFan(entity)
 	case "alarm_control_panel":
@@ -529,13 +534,14 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 	}
 	r.mdiIconIn(t.Icon, ring, sc(30), ic)
 
-	// A switch at the top right, for something a tap turns on and off; a lock asking to be sure says
-	// what the second tap does there.
+	// A switch at the top right, for something a tap turns on and off; a lock or a cover asking to be
+	// sure says what the second tap does there: Unlock, or Open.
 	// The button where it fits beside the badge: the tint and the words say it on a narrow tile.
-	pill := t.Confirm && b.Max.X-pad-r.width(r.faces().button, tr("ui_unlock"))-r.s(44) > ring.Max.X+r.s(8)
+	again := confirmLabel(t.Entity)
+	pill := t.Confirm && b.Max.X-pad-r.width(r.faces().button, again)-r.s(44) > ring.Max.X+r.s(8)
 	switch {
 	case pill:
-		r.pillButton(b.Max.X-pad, ring.Min.Y+badge/2, tr("ui_unlock"), btnDanger)
+		r.pillButton(b.Max.X-pad, ring.Min.Y+badge/2, again, btnDanger)
 	case t.Confirm:
 	case t.Taps && toggles(t.Entity) && !t.Gone:
 		sw := image.Rect(b.Max.X-pad-r.s(sc(46)), ring.Min.Y+(badge-r.s(sc(26)))/2, b.Max.X-pad, ring.Min.Y+(badge+r.s(sc(26)))/2)
@@ -631,7 +637,7 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		right := b.Min.X + pad + room
 		switch {
 		case pill:
-			right = min(right, b.Max.X-pad-r.width(r.faces().button, tr("ui_unlock"))-r.s(52))
+			right = min(right, b.Max.X-pad-r.width(r.faces().button, again)-r.s(52))
 		case t.Taps && toggles(t.Entity) && !t.Gone:
 			right = min(right, b.Max.X-pad-r.s(sc(46))-r.s(8))
 		}
@@ -641,6 +647,11 @@ func (r *paint) tessTile(b image.Rectangle, t tessera.Placed, pal dashPal, adj d
 		}
 		gap := r.s(sc(9))
 		ha, hb := top.Metrics().Ascent.Ceil(), low.Metrics().Ascent.Ceil()
+		if second == "" {
+			// A second line set to Nothing (#1048): the name alone, centered on the badge.
+			r.text(top, r.fit(top, first, right-x), x, ring.Min.Y+(badge-ha)/2+ha, firstC)
+			return zones
+		}
 		y := ring.Min.Y + (badge-(ha+gap+hb))/2 + ha
 		r.text(top, r.fit(top, first, right-x), x, y, firstC)
 		r.text(low, r.fit(low, second, right-x), x, y+gap+hb, pal.sub)
@@ -1065,4 +1076,13 @@ func (r *paint) setpointText(v float64, size, room int) (font.Face, string) {
 		}
 	}
 	return face, s
+}
+
+// confirmLabel is what the button on a tile asking to be sure says the second tap does: a cover
+// opens, a lock unlocks.
+func confirmLabel(entity string) string {
+	if tesseraDomain(entity) == "cover" {
+		return tr("ui_open")
+	}
+	return tr("ui_unlock")
 }

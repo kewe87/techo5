@@ -121,6 +121,8 @@ func categoryRows(sv sheetView) (rows []settingRow, note string) {
 			if nightClockOn() {
 				rows = append(rows, settingRow{id: "nightstyle", label: tr("night_clock"), sub: tr("how_the_night_clock_looks"),
 					kind: ctlChoice, value: nightStyleLabel()})
+				rows = append(rows, settingRow{id: "nightbright", label: tr("night_clock_digits"), sub: tr("night_clock_digits_sub"),
+					kind: ctlChoice, value: nightBrightnessLabel()})
 			}
 			if config.Get().Screen.NightLight {
 				label := tr("night_light_brightness")
@@ -509,10 +511,18 @@ func connectionRows(sv sheetView) []settingRow {
 	if st.wifiOK {
 		wifiRow.id, wifiRow.kind, wifiRow.button = "wifi", ctlButton, tr("ui_change")
 	}
+	v6row := st.ipv6 != ""
 	if st.address == "-" {
 		wifiRow.sub = tr("ui_no_address_yet")
+		// No IPv4 address but an IPv6 one (#1063): that is the address, in the Wi-Fi row itself.
+		if v6row {
+			wifiRow.sub, v6row = st.ipv6, false
+		}
 	}
 	rows := []settingRow{wifiRow}
+	if v6row {
+		rows = append(rows, settingRow{label: tr("ipv6_address"), sub: st.ipv6, kind: ctlValue})
+	}
 	if st.addressSet != "" {
 		rows = append(rows, settingRow{id: "address", label: tr("network_address"), sub: st.addressSet, kind: ctlButton, button: tr("ui_change")})
 	}
@@ -736,6 +746,8 @@ func pickerForRaw(id string, sv sheetView) (pickerView, bool) {
 		return pickerView{title: tr("at_night"), opts: atNightOptions, cur: atNightIndex()}, true
 	case "nightstyle":
 		return nightStylePicker()
+	case "nightbright":
+		return nightBrightnessPicker()
 	case "night":
 		p := pickerView{title: tr("night_hours"), cur: -1}
 		cur := sv.st.night
@@ -934,6 +946,8 @@ func (d *Display) choose(id string, i int) {
 		d.setAtNight(i)
 	case "nightstyle":
 		d.setNightStyle(i)
+	case "nightbright":
+		d.setNightBrightness(i + 1)
 	case "night":
 		if i < len(nightPresets) {
 			if err := config.Set().Screen().Night(nightPresets[i]); err != nil {
@@ -1572,6 +1586,12 @@ func (d *Display) rowTap(id string, p part, opt int) {
 		"timezone", "wakeword", "waketone", "ttsvoice", "quiet", "output", "clocktap", "callscreen", "musiclayout":
 		d.openPicker(id)
 	default:
+		// Any other row with a list of choices opens it: a row added without its id in the list above
+		// used to do nothing when tapped (Night clock digits, #1037).
+		if _, ok := pickerFor(id, sheetView{}); ok {
+			d.openPicker(id)
+			return
+		}
 		if addr, ok := strings.CutPrefix(id, "btinforget:"); ok && addr != "" {
 			d.mu.Lock()
 			armed := strings.EqualFold(d.forgetInAddr, addr) && !d.forgetInArm.IsZero() && time.Since(d.forgetInArm) < restartWindow

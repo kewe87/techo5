@@ -306,6 +306,8 @@ var tabFor = map[string]string{
 	"addons": "system", "addon-install": "system", "addon-update": "system", "addon-start": "system",
 	"addon-stop": "system", "addon-release": "system", "addon-remove": "system", "addon-check": "system", "addon-settings": "system", "addon-library": "system",
 	"addon-source-look": "system", "addon-source-trust": "system", "addon-source-drop": "system", "addon-source-remove": "system", "addon-source-switch": "system",
+	"addon-sound": "system", "addon-sound-delete": "system",
+	"addon-own-look": "system", "addon-own-install": "system", "addon-own-forget": "system", "addon-own-check": "system",
 	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system", "library-limit": "system",
 	"ringwait": "system", "settingsfile": "system", "share": "system", "devices": "system", "giftreset": "system",
 }

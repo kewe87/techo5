@@ -297,6 +297,14 @@ func Run(ctx context.Context, env Env) Report {
 	return rep
 }
 
+// Strict reports whether the check holds this device to its rules: a mainline (6.x) kernel, or a
+// board that ships a hardening baseline. On the vendor kernels the rules were not written for (the
+// Shows' 4.9, the Dots' 4.x and 5.4), a writable root, UBIFS userdata or an add-on's listener is how
+// the device is built, not a regression, so a verdict there would read as a failure nobody can fix.
+func Strict(env Env) bool {
+	return isMainlineKernel(readTrim(env.path("proc/sys/kernel/osrelease"))) || HasBaseline(env)
+}
+
 func isMainlineKernel(rel string) bool {
 	majorStr, _, _ := strings.Cut(strings.TrimSpace(rel), ".")
 	major, err := strconv.Atoi(majorStr)
@@ -842,8 +850,18 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 
 	otaActive := false
 	rootMnt, ok := top["/"]
+	// The Echo Pop (churro) boots a slot that is a directory of the store on UBIFS (the Dots' slot layout):
+	// its root and the store are read-write by design, written only by root (boot.sh, slotctl). So there the
+	// root must be on UBIFS, and neither / nor /store has to be read-only (otaActive below); the tmpfs,
+	// debugfs and world-writable checks after this still apply as on every board.
+	ubiSlots := env.board() == "churro"
 	if !ok {
 		fails = append(fails, "/ missing from /proc/mounts")
+	} else if ubiSlots {
+		if rootMnt.fstype != "ubifs" {
+			fails = append(fails, fmt.Sprintf("/ is %s (want the slot on ubifs)", rootMnt.fstype))
+		}
+		otaActive = true // the store is read-write too: the same slot layout
 	} else if !rootMnt.hasOpt("ro") {
 		otaActive = slotctlRunning(env)
 		if !otaActive {
@@ -878,6 +896,10 @@ func checkRootAndTmpfsMounts(env Env, add func(string, string, Status, string)) 
 
 	if len(fails) > 0 {
 		add("mounts_root_and_tmpfs", "emmc", Fail, strings.Join(fails, "; "))
+		return
+	}
+	if ubiSlots {
+		add("mounts_root_and_tmpfs", "emmc", Pass, "/ a slot on ubifs; /run, /tmp, /var/log, /var/tmp, /dev/shm on tmpfs; no debugfs")
 		return
 	}
 	add("mounts_root_and_tmpfs", "emmc", Pass, "/ ro; /run, /tmp, /var/log, /var/tmp, /dev/shm on tmpfs; no debugfs")
@@ -923,8 +945,17 @@ func checkUserdataEmmcMounts(env Env, strictMainline bool, add func(string, stri
 
 	var fails []string
 	dataMnt, hasData := top["/data"]
+	// The Echo Pop (churro): /data is UBIFS on raw NAND (UBI wear-levels it; no commit= or discard options).
+	ubiData := env.board() == "churro"
 	if !hasData {
 		fails = append(fails, "/data is not mounted")
+	} else if ubiData {
+		if dataMnt.fstype != "ubifs" {
+			fails = append(fails, fmt.Sprintf("/data is %s (want ubifs)", dataMnt.fstype))
+		}
+		if !dataMnt.hasOpt("noatime") {
+			fails = append(fails, "/data missing noatime")
+		}
 	} else {
 		if dataMnt.fstype != "ext4" {
 			fails = append(fails, fmt.Sprintf("/data is %s (want ext4)", dataMnt.fstype))
@@ -984,6 +1015,10 @@ func checkUserdataEmmcMounts(env Env, strictMainline bool, add func(string, stri
 
 	if len(fails) > 0 {
 		add("mounts_userdata_emmc", "emmc", Fail, strings.Join(fails, "; "))
+		return
+	}
+	if ubiData {
+		add("mounts_userdata_emmc", "emmc", Pass, "/data ubifs with noatime, BT cache in RAM")
 		return
 	}
 	add("mounts_userdata_emmc", "emmc", Pass, "/data ext4 with noatime and commit=60, no discard, BT cache in RAM")
@@ -1590,6 +1625,13 @@ func checkWifiSecurity(ctx context.Context, env Env, add func(string, string, St
 		} else {
 			add("wifi_security", "security", Skip, fmt.Sprintf("Wi-Fi state=%q", state))
 		}
+		return
+	}
+
+	// An open network is the owner's choice, not the device's: it is said, and not passed, but it does
+	// not fail the check either, which on a kernel trial would roll the kernel back for it.
+	if keyMgmt == "NONE" && (pairwise == "" || pairwise == "NONE") && !env.RequireWPA3 {
+		add("wifi_security", "security", Skip, "open Wi-Fi network (no encryption)")
 		return
 	}
 

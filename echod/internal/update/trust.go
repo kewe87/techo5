@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
@@ -8,12 +9,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/lib/ownca"
 )
 
 // releaseKey is the public half of the key releases are signed with (tools/release.ps1 signs
@@ -33,26 +37,31 @@ var catalogKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
 // release key, so the diagnostics switch that skips certificate checks never reaches here. Nor does a
 // certificate authority of the owner's own (lib/ownca), which the rest of the device trusts:
 // certificates are checked against the image's own roots only (publicRoots), so what can vouch for a
-// release, an image or the add-on catalog is what the image came with.
+// release, an image or the add-on catalog is what the image came with. The one exception is the entry
+// of an add-on of the owner's own and the files it names (ownClient), an address the owner typed,
+// which is read on those roots and the owner's authority both.
 var client = &http.Client{
 	Transport: &publicTransport{},
 	// A release asset on GitHub answers with a redirect to its CDN, and a resumed download has to
 	// arrive there still asking for the rest rather than the whole. Go carries the header over on its
 	// own; this makes it so whatever the default becomes.
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 {
-			return errors.New("update: stopped after 10 redirects")
-		}
-		// The hash would still catch a changed file, but what is being fetched is nobody else's
-		// business: an https asset does not go on over plain http.
-		if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
-			return fmt.Errorf("update: refusing a redirect from https to %s", req.URL.Scheme)
-		}
-		if r := via[0].Header.Get("Range"); r != "" {
-			req.Header.Set("Range", r)
-		}
-		return nil
-	},
+	CheckRedirect: checkRedirect,
+}
+
+// checkRedirect is client's rule for redirects, and the start of ownClient's.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("update: stopped after 10 redirects")
+	}
+	// The hash would still catch a changed file, but what is being fetched is nobody else's
+	// business: an https asset does not go on over plain http.
+	if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("update: refusing a redirect from https to %s", req.URL.Scheme)
+	}
+	if r := via[0].Header.Get("Range"); r != "" {
+		req.Header.Set("Range", r)
+	}
+	return nil
 }
 
 // publicTransport is the updater's transport, checking certificates against publicRoots. It is made the
@@ -66,13 +75,27 @@ type publicTransport struct {
 	t *http.Transport
 	// loaded is whether t is on the image's roots.
 	loaded bool
-	// guarded is a transport that reaches only the internet (PublicOnly).
-	guarded bool
+	// own adds the owner's own certificate authority (lib/ownca) to the roots. Only ownClient's https
+	// transport sets it: the default one, for GitHub, is on the image's roots alone.
+	own bool
+	// ownPEM is the owner's authority t was made with, so a certificate saved or removed later is
+	// taken up by the next request rather than after a restart.
+	ownPEM []byte
+	// dial, when set, makes the transport's connections, and no proxy is asked: the one who sets it
+	// checks the address each connection is made to (ownClient, publicClient), which a proxy would hide
+	// from it.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var rootsErr error
 	p.mu.Lock()
+	if p.own {
+		pem, _ := ownca.PEM()
+		if !bytes.Equal(pem, p.ownPEM) {
+			p.ownPEM, p.loaded = pem, false
+		}
+	}
 	if !p.loaded {
 		roots, err := publicRoots()
 		if err != nil {
@@ -80,6 +103,9 @@ func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			// An empty pool, never nil: nil is the system pool, which holds the owner's authority, so
 			// anything that got past the check below is refused rather than trusted.
 			roots = x509.NewCertPool()
+		}
+		if p.own && len(p.ownPEM) > 0 {
+			roots.AppendCertsFromPEM(p.ownPEM)
 		}
 		// Made again only to put it on the roots read, or the first time: the one on an empty pool is
 		// kept while there are still none, rather than a new one (and its connections) each request.
@@ -93,8 +119,8 @@ func (p *publicTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 				TLSHandshakeTimeout: 15 * time.Second,
 			}
-			if p.guarded {
-				p.t.Proxy, p.t.DialContext = nil, guardedDialer().DialContext
+			if p.dial != nil {
+				p.t.Proxy, p.t.DialContext = nil, p.dial
 			}
 			p.loaded = err == nil
 		}

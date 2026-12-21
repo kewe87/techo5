@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,13 +63,17 @@ func adoptedStore(t *testing.T) string {
 }
 
 type fakeHelper struct {
-	mu     sync.Mutex
-	frames int
-	lines  chan sandbox.Detection
-	closed bool
+	mu      sync.Mutex
+	frames  int
+	lines   chan sandbox.Detection
+	closed  bool
+	writeFn func([]int16) error
 }
 
 func (f *fakeHelper) Write(pcm []int16) error {
+	if f.writeFn != nil {
+		return f.writeFn(pcm)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.frames++
@@ -88,6 +93,20 @@ func swap[T any](t *testing.T, p *T, v T) {
 	t.Cleanup(func() { *p = old })
 }
 
+func withAdoptScript(t *testing.T) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "techo5-vendor-wake-adopt")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	swap(t, &adoptScript, p)
+}
+
+func withoutAdoptScript(t *testing.T) {
+	t.Helper()
+	swap(t, &adoptScript, filepath.Join(t.TempDir(), "missing-adopt"))
+}
+
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
@@ -100,12 +119,13 @@ func eventually(t *testing.T, what string, ok func() bool) {
 
 // A unit whose Fire OS has no engine gives up with a reason for the owner, and never spawns.
 func TestRunnerAdoptFailureIsReported(t *testing.T) {
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "no engine\n", 6, nil })
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	withAdoptScript(t)
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { return "no engine\n", 6, nil })
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		t.Error("spawned without an adopted engine")
 		return nil, errors.New("no")
 	})
-	r := Start(t.TempDir(), Locale, nil)
+	r := Start(t.TempDir(), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
 	if msg, _ := r.Failed(); !strings.Contains(msg, "no Amazon wake engine") {
@@ -115,13 +135,14 @@ func TestRunnerAdoptFailureIsReported(t *testing.T) {
 
 // Adopting succeeds when the script leaves the manifest; a script that says 0 but leaves none fails.
 func TestEnsureAdopted(t *testing.T) {
+	withAdoptScript(t)
 	store := t.TempDir()
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { return "", 0, nil })
 	if _, err := EnsureAdopted(context.Background(), store, Locale); err == nil {
 		t.Fatal("no manifest after adopting: want an error")
 	}
 	calls := 0
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) { calls++; return "", 0, nil })
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { calls++; return "", 0, nil })
 	if got, err := EnsureAdopted(context.Background(), adoptedStore(t), Locale); err != nil || got != Locale || calls != 0 {
 		t.Fatalf("already adopted: locale=%q err=%v calls=%d", got, err, calls)
 	}
@@ -131,11 +152,12 @@ func TestEnsureAdopted(t *testing.T) {
 // is already in the store, falls back to en-US when Fire OS only has en-US, and fails when neither
 // is present.
 func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("requested locale present", func(t *testing.T) {
 		store := t.TempDir()
 		var gotLocales string
 		calls := 0
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			calls++
 			gotLocales = locales
 			writeManifest(t, store, Locale)
@@ -159,7 +181,7 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 	t.Run("requested locale absent falls back to en-US", func(t *testing.T) {
 		store := t.TempDir()
 		var gotLocales string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotLocales = locales
 			writeManifest(t, store, Locale)
 			return "", 0, nil
@@ -172,7 +194,7 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 
 	t.Run("neither requested nor en-US present fails", func(t *testing.T) {
 		store := t.TempDir()
-		swap(t, &adoptRun, func(context.Context, string) (string, int, error) { return "", 0, nil })
+		swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) { return "", 0, nil })
 		if active, err := EnsureAdopted(context.Background(), store, "fr-FR"); err == nil {
 			t.Fatalf("expected error, got active=%q", active)
 		}
@@ -183,10 +205,11 @@ func TestEnsureAdoptedLocaleAndFallback(t *testing.T) {
 // adoption preserves it: writes once, skips rewriting when unchanged, and removes want when
 // plain en-US is chosen or fallen back to.
 func TestEnsureAdoptedUpdatesWantFile(t *testing.T) {
+	withAdoptScript(t)
 	store := t.TempDir()
 	wantPath := filepath.Join(store, DirName, WantName)
 	calls := 0
-	swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+	swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 		calls++
 		writeManifest(t, store, Locale)
 		for _, loc := range strings.Split(locales, ",") {
@@ -249,10 +272,11 @@ func TestEnsureAdoptedUpdatesWantFile(t *testing.T) {
 // for the same language (such as Echo 2nd gen's es-MX and es-US when es-ES is absent) before
 // falling back to en-US.
 func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("Echo 2 Spanish without manifest adopts and selects es-US", func(t *testing.T) {
 		store := t.TempDir()
 		var gotArgs []string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotArgs = append(gotArgs, locales)
 			writeManifest(t, store, Locale)
 			for _, loc := range strings.Split(locales, ",") {
@@ -292,7 +316,7 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS6575/8349", []string{"en-US"}, []string{"en-US", "es-MX", "es-US"})
 		var gotArgs []string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotArgs = append(gotArgs, locales)
 			for _, loc := range strings.Split(locales, ",") {
 				if loc == "es-MX" || loc == "es-US" {
@@ -314,7 +338,7 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 	t.Run("unlisted region discovered in manifest is adopted on follow-up", func(t *testing.T) {
 		store := t.TempDir()
 		var gotArgs []string
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			gotArgs = append(gotArgs, locales)
 			writeManifest(t, store, Locale)
 			adopted := []string{Locale}
@@ -342,11 +366,12 @@ func TestEnsureAdoptedSameLanguageRegionalFallback(t *testing.T) {
 // result in memory and on disk without rewriting flash on steady-state starts, and re-checks when
 // the wanted locale or Fire OS build changes.
 func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("remembers absent locale across starts and restarts until locale or build changes", func(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS1000/1", []string{Locale}, nil)
 		calls := 0
-		swap(t, &adoptRun, func(_ context.Context, _ string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, _, _ string) (string, int, error) {
 			calls++
 			writeManifest(t, store, Locale)
 			return "", 0, nil
@@ -409,7 +434,7 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 		store := adoptedStore(t)
 		writeStoreManifest(t, store, "NS6575/8349", []string{Locale}, []string{Locale})
 		calls := 0
-		swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+		swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) {
 			calls++
 			return "", 0, nil
 		})
@@ -426,7 +451,7 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 	t.Run("transient adopt error is not cached as missing", func(t *testing.T) {
 		store := adoptedStore(t)
 		calls := 0
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			calls++
 			if calls == 1 {
 				return "busy", 4, nil
@@ -452,9 +477,10 @@ func TestEnsureAdoptedCachesMissingLocales(t *testing.T) {
 // Runner spawns the helper with the requested locale when Fire OS has it, and with en-US when Fire
 // OS only has en-US.
 func TestRunnerSpawnsActiveLocale(t *testing.T) {
+	withAdoptScript(t)
 	t.Run("uses requested locale", func(t *testing.T) {
 		store := t.TempDir()
-		swap(t, &adoptRun, func(_ context.Context, locales string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, locales, _ string) (string, int, error) {
 			writeManifest(t, store, Locale)
 			for _, loc := range strings.Split(locales, ",") {
 				if loc == "fr-FR" {
@@ -464,14 +490,14 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 			return "", 0, nil
 		})
 		spawnedLocale := make(chan string, 1)
-		swap(t, &spawn, func(_ context.Context, _ string, locale string) (helper, error) {
+		swap(t, &spawn, func(_ context.Context, _ string, sets []WordSet) (helper, error) {
 			select {
-			case spawnedLocale <- locale:
+			case spawnedLocale <- sets[0].Locale:
 			default:
 			}
 			return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
 		})
-		r := Start(store, "fr-FR", nil)
+		r := Start(store, "fr-FR", nil, nil)
 		defer r.Stop()
 		select {
 		case got := <-spawnedLocale:
@@ -488,19 +514,19 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 
 	t.Run("falls back to en-US", func(t *testing.T) {
 		store := t.TempDir()
-		swap(t, &adoptRun, func(_ context.Context, _ string) (string, int, error) {
+		swap(t, &adoptRun, func(_ context.Context, _, _ string) (string, int, error) {
 			writeManifest(t, store, Locale)
 			return "", 0, nil
 		})
 		spawnedLocale := make(chan string, 1)
-		swap(t, &spawn, func(_ context.Context, _ string, locale string) (helper, error) {
+		swap(t, &spawn, func(_ context.Context, _ string, sets []WordSet) (helper, error) {
 			select {
-			case spawnedLocale <- locale:
+			case spawnedLocale <- sets[0].Locale:
 			default:
 			}
 			return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
 		})
-		r := Start(store, "de-DE", nil)
+		r := Start(store, "de-DE", nil, nil)
 		defer r.Stop()
 		select {
 		case got := <-spawnedLocale:
@@ -522,8 +548,8 @@ func TestRunnerSpawnsActiveLocale(t *testing.T) {
 // Frames reach the helper; an accepted detection is heard once, a turned-down candidate never.
 func TestRunnerFeedsAndHears(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "frames never reached the helper", func() bool {
 		r.Feed(make([]int16, 320))
@@ -533,12 +559,12 @@ func TestRunnerFeedsAndHears(t *testing.T) {
 	})
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 0}
 	time.Sleep(50 * time.Millisecond)
-	if r.Heard() {
+	if r.Heard(wordKeyword) {
 		t.Fatal("a turned-down candidate was heard")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2}
-	eventually(t, "accepted detection not heard", r.Heard)
-	if r.Heard() {
+	eventually(t, "accepted detection not heard", r.heardAlexa)
+	if r.Heard(wordKeyword) {
 		t.Error("heard twice for one detection")
 	}
 }
@@ -548,23 +574,24 @@ func TestRunnerFeedsAndHears(t *testing.T) {
 // word wakes again (bench Dot 5).
 func TestRunnerHearsEachWordOnce(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 4)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
+	feedTo(t, r, fh, 160000)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 111040, End: 120000}
-	eventually(t, "first report not heard", r.Heard)
+	eventually(t, "first report not heard", r.heardAlexa)
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 118880, End: 136320}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 137000, End: 142000}
-	eventually(t, "STOP after ALEXA not reported", r.HeardStop)
-	if r.Heard() {
+	eventually(t, "STOP after ALEXA not reported", r.heardStopAlexa)
+	if r.Heard(wordKeyword) {
 		t.Fatal("the same word, or its STOP, was heard as a wake again")
 	}
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("STOP reported twice for one detection")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 150560, End: 158400}
-	eventually(t, "the next word not heard", r.Heard)
+	eventually(t, "the next word not heard", r.heardAlexa)
 }
 
 // STOP is reported only once within stopWindowSamples (2 s) after an accepted ALEXA wake; STOP alone,
@@ -572,15 +599,16 @@ func TestRunnerHearsEachWordOnce(t *testing.T) {
 // report is ignored.
 func TestRunnerStopWindow(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection, 16)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
-	r := Start(adoptedStore(t), Locale, nil)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never ready", r.Ready)
+	feedTo(t, r, fh, 160000)
 
 	// STOP without a preceding ALEXA is ignored.
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: 1000, End: 8000}
 	time.Sleep(50 * time.Millisecond)
-	if r.Heard() || r.HeardStop() {
+	if r.Heard(wordKeyword) || r.HeardStop(wordKeyword) {
 		t.Fatal("STOP alone woke or stopped without a preceding ALEXA")
 	}
 
@@ -588,31 +616,31 @@ func TestRunnerStopWindow(t *testing.T) {
 	// an accepted STOP right at the 2 s window edge: only the accepted STOP fires, once.
 	const wake1End = 32000
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 20000, End: wake1End}
-	eventually(t, "wake 1 not heard", r.Heard)
+	eventually(t, "wake 1 not heard", r.heardAlexa)
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 0, Begin: wake1End + 1000, End: wake1End + 6000}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End - 4000, End: wake1End}
 	time.Sleep(50 * time.Millisecond)
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("candidate STOP or STOP at wakeEnd fired")
 	}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 24000, End: wake1End + stopWindowSamples}
-	eventually(t, "STOP at window edge not reported", r.HeardStop)
+	eventually(t, "STOP at window edge not reported", r.heardStopAlexa)
 	// A second STOP for the same wake and a duplicate overlapping ALEXA after it do not fire or re-arm.
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 26000, End: wake1End + stopWindowSamples}
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: wake1End - 1000, End: wake1End + 8000}
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake1End + 9000, End: wake1End + 14000}
 	time.Sleep(50 * time.Millisecond)
-	if r.Heard() || r.HeardStop() {
+	if r.Heard(wordKeyword) || r.HeardStop(wordKeyword) {
 		t.Fatal("second STOP or duplicate ALEXA woke or re-armed STOP")
 	}
 
 	// ALEXA followed by STOP just past the 2 s window (wakeEnd + stopWindowSamples + 1) is ignored.
 	const wake2End = 120000
 	fh.lines <- sandbox.Detection{Keyword: "ALEXA", Type: 2, Begin: 110000, End: wake2End}
-	eventually(t, "wake 2 not heard", r.Heard)
+	eventually(t, "wake 2 not heard", r.heardAlexa)
 	fh.lines <- sandbox.Detection{Keyword: "STOP", Type: 2, Begin: wake2End + 25000, End: wake2End + stopWindowSamples + 1}
 	time.Sleep(50 * time.Millisecond)
-	if r.HeardStop() {
+	if r.HeardStop(wordKeyword) {
 		t.Fatal("STOP outside the 2 s window was reported")
 	}
 }
@@ -623,7 +651,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 	swap(t, &backoffMax, 4*time.Millisecond)
 	var mu sync.Mutex
 	spawns := 0
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		mu.Lock()
 		spawns++
 		mu.Unlock()
@@ -631,7 +659,7 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 		close(lines) // ends at once, as a crashed helper's output does
 		return &fakeHelper{lines: lines}, nil
 	})
-	r := Start(adoptedStore(t), Locale, nil)
+	r := Start(adoptedStore(t), Locale, nil, nil)
 	defer r.Stop()
 	eventually(t, "never gave up", func() bool { _, ok := r.Failed(); return ok })
 	mu.Lock()
@@ -643,8 +671,9 @@ func TestRunnerGivesUpAfterCrashes(t *testing.T) {
 
 // Feed never blocks, however far behind the engine is.
 func TestRunnerFeedNeverBlocks(t *testing.T) {
-	swap(t, &adoptRun, func(ctx context.Context, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
-	r := Start(t.TempDir(), Locale, nil)
+	withAdoptScript(t)
+	swap(t, &adoptRun, func(ctx context.Context, _, _ string) (string, int, error) { <-ctx.Done(); return "", 1, nil })
+	r := Start(t.TempDir(), Locale, nil, nil)
 	defer r.Stop()
 	start := time.Now()
 	for i := 0; i < 10*frameQueue; i++ {
@@ -657,11 +686,12 @@ func TestRunnerFeedNeverBlocks(t *testing.T) {
 
 // A copy still held by the word's previous run (let go a moment ago) is waited out, not reported.
 func TestRunnerWaitsOutABusyCopy(t *testing.T) {
+	withAdoptScript(t)
 	swap(t, &busyRetry, time.Millisecond)
 	store := t.TempDir()
 	var mu sync.Mutex
 	tries := 0
-	swap(t, &adoptRun, func(context.Context, string) (string, int, error) {
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if tries++; tries < 3 {
@@ -676,14 +706,14 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 	})
 	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
 	spawned := make(chan struct{}, 1)
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		select {
 		case spawned <- struct{}{}:
 		default:
 		}
 		return fh, nil
 	})
-	r := Start(store, Locale, nil)
+	r := Start(store, Locale, nil, nil)
 	defer r.Stop()
 	select {
 	case <-spawned:
@@ -698,9 +728,9 @@ func TestRunnerWaitsOutABusyCopy(t *testing.T) {
 // A Runner waits for the one before it to end, and is not ready until its helper is up.
 func TestRunnerWaitsForThePreviousAndReportsReady(t *testing.T) {
 	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) { return fh, nil })
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
 	prev := make(chan struct{})
-	r := Start(adoptedStore(t), Locale, prev)
+	r := Start(adoptedStore(t), Locale, nil, prev)
 	defer r.Stop()
 	time.Sleep(50 * time.Millisecond)
 	if r.Ready() {
@@ -713,12 +743,12 @@ func TestRunnerWaitsForThePreviousAndReportsReady(t *testing.T) {
 // Stopped while it waits for the previous one, a Runner ends without starting anything, and is done only
 // once the previous one is: a word chosen again after it must still wait for that helper (release review).
 func TestRunnerStoppedWhileWaiting(t *testing.T) {
-	swap(t, &spawn, func(context.Context, string, string) (helper, error) {
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
 		t.Error("spawned")
 		return nil, errors.New("no")
 	})
 	prev := make(chan struct{})
-	r := Start(adoptedStore(t), Locale, prev)
+	r := Start(adoptedStore(t), Locale, nil, prev)
 	if r.StopWithin(100 * time.Millisecond) {
 		t.Fatal("done while the previous one still runs")
 	}
@@ -742,7 +772,7 @@ func TestAdoptRunStopsTheScriptsGroupGently(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, _, err := adoptRun(ctx, Locale)
+	_, _, err := adoptRun(ctx, Locale, "")
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the deadline", err)
 	}
@@ -753,3 +783,451 @@ func TestAdoptRunStopsTheScriptsGroupGently(t *testing.T) {
 		t.Error("the script's TERM trap did not run")
 	}
 }
+
+type capturedRecord struct {
+	level slog.Level
+	msg   string
+	attrs map[string]any
+}
+
+type logCapture struct {
+	mu      sync.Mutex
+	records []capturedRecord
+}
+
+func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *logCapture) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]any, r.NumAttrs())
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.Any()
+		return true
+	})
+	c.mu.Lock()
+	c.records = append(c.records, capturedRecord{
+		level: r.Level,
+		msg:   r.Message,
+		attrs: attrs,
+	})
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *logCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *logCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *logCapture) matching(level slog.Level, msg string) []capturedRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []capturedRecord
+	for _, r := range c.records {
+		if r.level == level && r.msg == msg {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func captureLogs(t *testing.T) *logCapture {
+	t.Helper()
+	prev := slog.Default()
+	c := &logCapture{}
+	slog.SetDefault(slog.New(c))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return c
+}
+
+func wantUint64Attr(t *testing.T, rec capturedRecord, key string, want uint64) {
+	t.Helper()
+	got, ok := rec.attrs[key]
+	if !ok {
+		t.Errorf("log %q missing attr %q (attrs=%v)", rec.msg, key, rec.attrs)
+		return
+	}
+	v, ok := got.(uint64)
+	if !ok {
+		t.Errorf("log %q attr %q has type %T (%v), want uint64(%d)", rec.msg, key, got, got, want)
+		return
+	}
+	if v != want {
+		t.Errorf("log %q attr %q = %d, want %d", rec.msg, key, v, want)
+	}
+}
+
+// No drop warning is logged when frames flow without queue drops or helper stalls.
+func TestRunnerNoDropLogWhenHealthy(t *testing.T) {
+	logs := captureLogs(t)
+	ticks := make(chan time.Time)
+	gotInterval := make(chan time.Duration, 1)
+	swap(t, &newDropTicker, func(d time.Duration) (<-chan time.Time, func()) {
+		select {
+		case gotInterval <- d:
+		default:
+		}
+		return ticks, func() {}
+	})
+	fh := &fakeHelper{lines: make(chan sandbox.Detection)}
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+
+	r := Start(adoptedStore(t), Locale, nil, nil)
+	defer r.Stop()
+	eventually(t, "never ready", r.Ready)
+	if got := <-gotInterval; got != time.Minute {
+		t.Fatalf("drop ticker interval = %v, want %v", got, time.Minute)
+	}
+
+	const nFrames = 10
+	for range nFrames {
+		r.Feed(make([]int16, 320))
+	}
+	eventually(t, "frames not sent", func() bool { return r.sent.Load() == nFrames })
+
+	ticks <- time.Now()
+	ticks <- time.Now()
+	r.Stop()
+
+	if warns := logs.matching(slog.LevelWarn, "vendor wake: frames dropped"); len(warns) != 0 {
+		t.Fatalf("logged %d drop warnings when healthy: %+v", len(warns), warns)
+	}
+}
+
+// When frames are dropped from the queue or stalled by the helper, Runner logs one warning per
+// minute with that minute's counts and cumulative totals, and stays silent in a following quiet
+// minute.
+func TestRunnerDropLogPerMinute(t *testing.T) {
+	logs := captureLogs(t)
+	ticks := make(chan time.Time)
+	swap(t, &newDropTicker, func(time.Duration) (<-chan time.Time, func()) {
+		return ticks, func() {}
+	})
+
+	inWrite := make(chan struct{}, 1)
+	releaseWrite := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseWrite) }) }
+
+	var (
+		mu         sync.Mutex
+		stallNext  int
+		blockFirst = true
+	)
+	fh := &fakeHelper{
+		lines: make(chan sandbox.Detection),
+		writeFn: func([]int16) error {
+			mu.Lock()
+			block := blockFirst
+			blockFirst = false
+			mu.Unlock()
+			if block {
+				inWrite <- struct{}{}
+				<-releaseWrite
+			}
+			mu.Lock()
+			stall := stallNext > 0
+			if stall {
+				stallNext--
+			}
+			mu.Unlock()
+			if stall {
+				return sandbox.ErrHelperStalled
+			}
+			return nil
+		},
+	}
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) { return fh, nil })
+
+	r := Start(adoptedStore(t), Locale, nil, nil)
+	defer r.Stop()
+	defer release()
+	eventually(t, "never ready", r.Ready)
+
+	// Minute 1: block the helper in Write, fill the queue, drop 5 frames, then stall 3 and send the rest.
+	const (
+		wantDrop1  = 5
+		wantStall1 = 3
+		wantSent1  = 1 + frameQueue - wantStall1
+	)
+	mu.Lock()
+	stallNext = wantStall1
+	mu.Unlock()
+	r.Feed(make([]int16, 320))
+	select {
+	case <-inWrite:
+	case <-time.After(3 * time.Second):
+		t.Fatal("helper Write did not start")
+	}
+	for range frameQueue + wantDrop1 {
+		r.Feed(make([]int16, 320))
+	}
+	if got := r.dropped.Load(); got != wantDrop1 {
+		t.Fatalf("dropped = %d, want %d", got, wantDrop1)
+	}
+	release()
+
+	eventually(t, "minute 1 frames not processed", func() bool {
+		return r.stalled.Load() == wantStall1 && r.sent.Load() == wantSent1
+	})
+
+	if warns := logs.matching(slog.LevelWarn, "vendor wake: frames dropped"); len(warns) != 0 {
+		t.Fatalf("logged %d drop warnings before tick", len(warns))
+	}
+
+	ticks <- time.Now()
+	eventually(t, "minute 1 drop warning not logged", func() bool {
+		return len(logs.matching(slog.LevelWarn, "vendor wake: frames dropped")) == 1
+	})
+	w1 := logs.matching(slog.LevelWarn, "vendor wake: frames dropped")[0]
+	wantUint64Attr(t, w1, "dropped", wantDrop1)
+	wantUint64Attr(t, w1, "stalled", wantStall1)
+	wantUint64Attr(t, w1, "sent", wantSent1)
+	wantUint64Attr(t, w1, "dropped_total", wantDrop1)
+	wantUint64Attr(t, w1, "stalled_total", wantStall1)
+	wantUint64Attr(t, w1, "sent_total", wantSent1)
+
+	// Minute 2: 2 more stalls and 4 normal frames, no queue drops.
+	const (
+		wantStall2 = 2
+		wantSent2  = 4
+	)
+	mu.Lock()
+	stallNext = wantStall2
+	mu.Unlock()
+	for range wantStall2 + wantSent2 {
+		r.Feed(make([]int16, 320))
+	}
+	eventually(t, "minute 2 frames not processed", func() bool {
+		return r.stalled.Load() == wantStall1+wantStall2 && r.sent.Load() == wantSent1+wantSent2
+	})
+
+	ticks <- time.Now()
+	eventually(t, "minute 2 drop warning not logged", func() bool {
+		return len(logs.matching(slog.LevelWarn, "vendor wake: frames dropped")) == 2
+	})
+	w2 := logs.matching(slog.LevelWarn, "vendor wake: frames dropped")[1]
+	wantUint64Attr(t, w2, "dropped", 0)
+	wantUint64Attr(t, w2, "stalled", wantStall2)
+	wantUint64Attr(t, w2, "sent", wantSent2)
+	wantUint64Attr(t, w2, "dropped_total", wantDrop1)
+	wantUint64Attr(t, w2, "stalled_total", wantStall1+wantStall2)
+	wantUint64Attr(t, w2, "sent_total", wantSent1+wantSent2)
+
+	// Minute 3: healthy frames only; the next tick must stay silent.
+	const wantSent3 = 6
+	for range wantSent3 {
+		r.Feed(make([]int16, 320))
+	}
+	eventually(t, "minute 3 frames not processed", func() bool {
+		return r.sent.Load() == wantSent1+wantSent2+wantSent3
+	})
+	ticks <- time.Now()
+	r.Stop()
+
+	if warns := logs.matching(slog.LevelWarn, "vendor wake: frames dropped"); len(warns) != 2 {
+		t.Fatalf("got %d drop warnings after quiet minute, want 2: %+v", len(warns), warns)
+	}
+}
+
+// The restart warning includes cumulative dropped and stalled frame totals.
+func TestRunnerRestartWarningIncludesDropCounts(t *testing.T) {
+	logs := captureLogs(t)
+	swap(t, &backoffMin, time.Millisecond)
+	swap(t, &backoffMax, 4*time.Millisecond)
+	swap(t, &newDropTicker, func(time.Duration) (<-chan time.Time, func()) {
+		return make(chan time.Time), func() {}
+	})
+
+	inWrite := make(chan struct{}, 1)
+	releaseWrite := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseWrite) }) }
+
+	var (
+		mu         sync.Mutex
+		spawns     int
+		blockFirst = true
+	)
+	swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
+		mu.Lock()
+		spawns++
+		n := spawns
+		mu.Unlock()
+		if n == 1 {
+			return &fakeHelper{
+				lines: make(chan sandbox.Detection),
+				writeFn: func([]int16) error {
+					mu.Lock()
+					block := blockFirst
+					blockFirst = false
+					mu.Unlock()
+					if block {
+						inWrite <- struct{}{}
+						<-releaseWrite
+					}
+					return sandbox.ErrHelperStalled
+				},
+			}, nil
+		}
+		return &fakeHelper{lines: make(chan sandbox.Detection)}, nil
+	})
+
+	r := Start(adoptedStore(t), Locale, nil, nil)
+	defer r.Stop()
+	defer release()
+	eventually(t, "never ready", r.Ready)
+
+	const wantDropped = 4
+	r.Feed(make([]int16, 320))
+	select {
+	case <-inWrite:
+	case <-time.After(3 * time.Second):
+		t.Fatal("helper Write did not start")
+	}
+	for range frameQueue + wantDropped {
+		r.Feed(make([]int16, 320))
+	}
+	release()
+
+	const restartMsg = "vendor wake: the engine stopped; starting it again"
+	eventually(t, "restart warning not logged", func() bool {
+		return len(logs.matching(slog.LevelWarn, restartMsg)) >= 1
+	})
+	rec := logs.matching(slog.LevelWarn, restartMsg)[0]
+	wantUint64Attr(t, rec, "dropped", wantDropped)
+	wantUint64Attr(t, rec, "stalled", 10)
+	r.Stop()
+}
+
+// Offerable requires both helper binaries. With the Dot adopt script present it offers the word on
+// an empty store; without an adopt script (Shows and Spot) it offers the word only once an adopted
+// copy is in StoreDir. On the Panel it is always false.
+func TestOfferable(t *testing.T) {
+	binDir := t.TempDir()
+	hPath := filepath.Join(binDir, "pryon_stream")
+	ePath := filepath.Join(binDir, "vendorwake-exec")
+	store := t.TempDir()
+
+	swap(t, &helperPath, hPath)
+	swap(t, &execPath, ePath)
+	swap(t, &StoreDir, store)
+	withoutAdoptScript(t)
+
+	if Offerable() {
+		t.Fatal("Offerable() = true without helper binaries, want false")
+	}
+
+	if err := os.WriteFile(hPath, []byte("helper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Fatal("Offerable() = true with only pryon_stream, want false")
+	}
+
+	if err := os.WriteFile(ePath, []byte("exec"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Offerable() {
+		t.Fatal("Offerable() = true without adopt script or adopted copy, want false")
+	}
+
+	// On Panel builds, Offerable stays false even with helpers, adopt script, and an adopted copy.
+	if isPanel {
+		writeManifest(t, store, Locale)
+		withAdoptScript(t)
+		if Offerable() {
+			t.Fatal("Offerable() = true on panel build, want false")
+		}
+		return
+	}
+
+	// Without an adopt script, an adopted copy in StoreDir makes the word offerable.
+	writeManifest(t, store, Locale)
+	if !Offerable() {
+		t.Fatal("Offerable() = false with helpers and adopted copy in StoreDir, want true")
+	}
+
+	// An empty StoreDir is never offerable without an adopt script.
+	swap(t, &StoreDir, "")
+	if Offerable() {
+		t.Fatal("Offerable() = true with empty StoreDir and no adopt script, want false")
+	}
+
+	// With the Dot adopt script present, the word is offered even when the store is still empty.
+	swap(t, &StoreDir, t.TempDir())
+	withAdoptScript(t)
+	if !Offerable() {
+		t.Fatal("Offerable() = false with helpers and adopt script, want true")
+	}
+}
+
+// On a board with no adopt script (Shows and Spot), EnsureAdopted never invokes adoptRun: with an
+// adopted copy present it returns the best available locale without touching want or missing;
+// without a copy it tells the owner to bring their own Fire OS backup or update file on the setup
+// page.
+func TestEnsureAdoptedWithoutAdoptScript(t *testing.T) {
+	withoutAdoptScript(t)
+	adoptCalls := 0
+	swap(t, &adoptRun, func(context.Context, string, string) (string, int, error) {
+		adoptCalls++
+		return "", 0, nil
+	})
+
+	t.Run("copy absent returns setup page guidance and never calls adoptRun", func(t *testing.T) {
+		store := t.TempDir()
+		active, err := EnsureAdopted(context.Background(), store, Locale)
+		if err == nil {
+			t.Fatalf("EnsureAdopted on empty store = %q, nil; want error", active)
+		}
+		if !strings.Contains(err.Error(), "setup page") || !strings.Contains(err.Error(), "Fire OS") {
+			t.Errorf("error %q does not guide owner to the setup page", err.Error())
+		}
+		if adoptCalls != 0 {
+			t.Fatalf("adoptRun called %d times without adopt script, want 0", adoptCalls)
+		}
+	})
+
+	t.Run("copy present uses matching adopted locale and falls back to en-US", func(t *testing.T) {
+		store := adoptedStore(t)
+		writeManifest(t, store, "es-US")
+
+		active, err := EnsureAdopted(context.Background(), store, Locale)
+		if err != nil || active != Locale {
+			t.Fatalf("EnsureAdopted(en-US) = %q, %v; want %q, nil", active, err, Locale)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "es-ES")
+		if err != nil || active != "es-US" {
+			t.Fatalf("EnsureAdopted(es-ES) = %q, %v; want es-US, nil", active, err)
+		}
+		active, err = EnsureAdopted(context.Background(), store, "fr-FR")
+		if err != nil || active != Locale {
+			t.Fatalf("EnsureAdopted(fr-FR) = %q, %v; want %q, nil", active, err, Locale)
+		}
+		if adoptCalls != 0 {
+			t.Fatalf("adoptRun called %d times without adopt script, want 0", adoptCalls)
+		}
+		for _, name := range []string{WantName, MissingName} {
+			if _, err := os.Lstat(filepath.Join(store, DirName, name)); !os.IsNotExist(err) {
+				t.Errorf("unexpected %s file written without adopt script (err=%v)", name, err)
+			}
+		}
+	})
+
+	t.Run("runner reports guidance without spawning when copy absent", func(t *testing.T) {
+		swap(t, &spawn, func(context.Context, string, []WordSet) (helper, error) {
+			t.Error("spawned without an adopted copy")
+			return nil, errors.New("no")
+		})
+		r := Start(t.TempDir(), Locale, nil, nil)
+		defer r.Stop()
+		eventually(t, "no failure reported", func() bool { _, ok := r.Failed(); return ok })
+		if msg, _ := r.Failed(); !strings.Contains(msg, "setup page") {
+			t.Errorf("failure reason = %q, want setup page guidance", msg)
+		}
+		if adoptCalls != 0 {
+			t.Fatalf("adoptRun called %d times without adopt script, want 0", adoptCalls)
+		}
+	})
+}
+
+// heardAlexa and heardStopAlexa are Heard and HeardStop for the Alexa set, for eventually.
+func (r *Runner) heardAlexa() bool     { return r.Heard(wordKeyword) }
+func (r *Runner) heardStopAlexa() bool { return r.HeardStop(wordKeyword) }

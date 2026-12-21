@@ -779,7 +779,7 @@ func TestRadarClassicStillDrawsItsOwnPage(t *testing.T) {
 func BenchmarkRadarPage(b *testing.B) {
 	for _, mode := range []string{"old", "new"} {
 		b.Run(mode, func(b *testing.B) {
-			config.Use(filepath.Join(b.TempDir(), "state.json"))
+			useConfig(b, filepath.Join(b.TempDir(), "state.json"))
 			was, wasPreview := show8Clock, skinPreview
 			show8Clock = func() bool { return mode == "new" }
 			skinPreview = skinJarvis

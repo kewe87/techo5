@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,9 +19,15 @@ const (
 
 // mkCronosImage is a header version 0 boot image (kernel, ramdisk, no second stage) with its id as
 // mkbootimg makes it, or, with goodID false, as the 4.9 cronos image has it: not matching.
+// testRelease and testBuild are the banner every test image carries (see kernelBanner).
+const (
+	testRelease = "6.18.56-techo5"
+	testBuild   = "7"
+)
+
 func mkCronosImage(t *testing.T, tag, cmdline string, goodID bool) []byte {
 	t.Helper()
-	k := append([]byte("arm kernel "+tag+" "), bytes.Repeat([]byte{0x5a}, 5000)...)
+	k := append([]byte("arm kernel "+tag+" Linux version "+testRelease+" (b@h) #"+testBuild+" SMP "), bytes.Repeat([]byte{0x5a}, 5000)...)
 	r := []byte("ramdisk " + tag)
 	img := make([]byte, page+pad(len(k), page)+pad(len(r), page))
 	copy(img, "ANDROID!")
@@ -463,6 +470,7 @@ func TestSettlingEndsTheSlotLink(t *testing.T) {
 	next := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
 	r := newCronosRig(t, old, nil)
 	calls := slotsRig(t, "618b")
+	storeRig(t, "618", next)
 	Prepare(r.p, slotWith(t, next), "618")
 	if err := Settled(r.p); err != nil {
 		t.Fatal(err)
@@ -474,7 +482,64 @@ func TestSettlingEndsTheSlotLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if *calls != 0 {
-		t.Fatal("a restore after the trial reverted the slot; the init's fall-back does that")
+		t.Fatal("a restore after the trial reverted the slot to one that does not ship the kernel put back")
+	}
+}
+
+// storeRig is a slot store where slot name ships img (nil: no kernel in it).
+func storeRig(t *testing.T, name string, img []byte) {
+	t.Helper()
+	d := t.TempDir()
+	old := SlotStore
+	SlotStore = d
+	t.Cleanup(func() { SlotStore = old })
+	os.Rename(slotWith(t, img), filepath.Join(d, name))
+}
+
+// A kernel that settled, then is put back by hand, where both slots carry the same release and build id
+// (a change only in the DTB): the init would keep the newer slot, so the restore makes the other slot
+// active when it ships exactly the image put back, and only then.
+func TestARestoreAfterSettlingPutsBackTheSlotThatShipsTheKernel(t *testing.T) {
+	old := mkCronosImage(t, "6.18.a", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
+	other := mkCronosImage(t, "6.18.c", cronos618Cmdline, true)
+	for _, c := range []struct {
+		name    string
+		booted  string
+		slot    string
+		ships   []byte
+		reverts int
+	}{
+		{"other slot ships the restored image", "618b", "618", old, 1},
+		{"from 618 to 618b", "618", "618b", old, 1},
+		{"other slot ships another image", "618b", "618", other, 0},
+		{"other slot ships the newer image", "618b", "618", next, 0},
+		{"other slot has no kernel", "618b", "618", nil, 0},
+		{"not on the 6.18 pair", "a", "618", old, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newCronosRig(t, old, nil)
+			calls := slotsRig(t, c.booted)
+			storeRig(t, c.slot, c.ships)
+			if ok, err := Prepare(r.p, slotWith(t, next), c.slot); err != nil || !ok {
+				t.Fatalf("%v, %v", ok, err)
+			}
+			if err := Settled(r.p); err != nil {
+				t.Fatal(err)
+			}
+			if err := Restore(r.p); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.HasPrefix(r.boot(), old) {
+				t.Fatal("the old kernel is not back")
+			}
+			if *calls != c.reverts {
+				t.Fatalf("slot reverted %d times, want %d", *calls, c.reverts)
+			}
+			if StateKind(r.p) != "" {
+				t.Fatalf("state %q after the restore", StateKind(r.p))
+			}
+		})
 	}
 }
 
@@ -525,8 +590,9 @@ func TestRestoreTo49WritesThePinnedImageAndNothingElse(t *testing.T) {
 	if !bytes.HasPrefix(part, old49) || len(part) != len(cur)+16384 {
 		t.Fatal("the 4.9 image is not in place, or the partition changed size")
 	}
-	if r.state() != "" || !r.p.bad()[sha(cur)] {
-		t.Fatalf("state %q, bad %v", r.state(), r.p.bad())
+	// A kernel that had settled is not bad: only the owner's choice is recorded.
+	if r.state() != "" || r.p.bad()[sha(cur)] || !r.p.Chose49() {
+		t.Fatalf("state %q, bad %v, chose %v", r.state(), r.p.bad(), r.p.Chose49())
 	}
 }
 
@@ -691,5 +757,86 @@ func TestCronosWritingMarkThatStaysIsSaid(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(said, "\n"), "THE WRITING MARK COULD NOT BE REMOVED") {
 		t.Fatalf("the mark left behind was not said: %q", said)
+	}
+}
+
+// ShippedNow says which shipped image the state has in the partition, good or on trial; nothing else.
+func TestShippedNow(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	other := strings.Repeat("cd", 32)
+	for _, c := range []struct{ state, want string }{
+		{"good " + other + " 100 " + sum + "\n", sum},
+		{"trial 2 " + other + " 100 " + sum + "\n", sum},
+		{"failed " + sum + "\n", ""},
+		{"", ""},
+		{"nonsense\n", ""},
+	} {
+		dir := t.TempDir()
+		if c.state != "" {
+			os.WriteFile(filepath.Join(dir, "state"), []byte(c.state), 0o644)
+		}
+		if got := ShippedNow(Paths{Board: Cronos, Dir: dir}); got != c.want {
+			t.Errorf("state %q: %q, want %q", c.state, got, c.want)
+		}
+	}
+}
+
+// A restore by hand whose slot switch fails (slotctl refuses a slot that is not good) puts the kernel
+// back and clears the trial, then returns the error naming the slot, so the CLI does not reboot into the
+// newer slot with the older kernel image. Both ways: settled (by the shipped sum) and on trial (prev-slot).
+func TestARestoreWhoseSlotSwitchFailsStopsBeforeTheReboot(t *testing.T) {
+	old := mkCronosImage(t, "6.18.a", cronos618Cmdline, true)
+	next := mkCronosImage(t, "6.18.b", cronos618Cmdline, true)
+	for _, settled := range []bool{true, false} {
+		r := newCronosRig(t, old, nil)
+		calls := slotsRig(t, "618b")
+		RevertSlot = func() error { *calls++; return errors.New("slotctl: slot 618 is bad") }
+		storeRig(t, "618", old)
+		if ok, err := Prepare(r.p, slotWith(t, next), "618"); err != nil || !ok {
+			t.Fatalf("%v, %v", ok, err)
+		}
+		if settled {
+			if err := Settled(r.p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := Restore(r.p)
+		if err == nil || !strings.Contains(err.Error(), "slotctl switch 618") {
+			t.Fatalf("settled %v: Restore = %v; want the slot error", settled, err)
+		}
+		if *calls != 1 {
+			t.Fatalf("settled %v: %d slot switches", settled, *calls)
+		}
+		if !bytes.HasPrefix(r.boot(), old) {
+			t.Fatalf("settled %v: the old kernel is not back", settled)
+		}
+		if StateKind(r.p) != "" || !r.p.bad()[sha(next)] {
+			t.Fatalf("settled %v: state %q, newer kernel bad %v", settled, StateKind(r.p), r.p.bad()[sha(next)])
+		}
+	}
+}
+
+// A way back to 6.18 cut off before its kernel was written (prev-slot a 4.9 slot) says so, and clearing it
+// keeps 4.9 chosen, so updates stay off 6.18; a 6.18 trial (prev-slot 618) is neither.
+func TestClearOfAnUnfinishedWayBackTo618KeepsFourNineChosen(t *testing.T) {
+	r := newCronosRig(t, mkCronosImage(t, "4.9", cronos49Cmdline, false), []byte("prev"))
+	s := sha([]byte("x"))
+	r.p.writeState(state{kind: "trial", tries: 3, written: s, length: 5, shipped: s})
+	writeFile(r.p.file("prev-slot"), []byte("618\n"))
+	if BackTo618Unfinished(r.p) {
+		t.Fatal("a 6.18 slot's trial read as a way back from 4.9")
+	}
+	writeFile(r.p.file("prev-slot"), []byte("b\n"))
+	if !BackTo618Unfinished(r.p) {
+		t.Fatal("the unfinished way back is not told")
+	}
+	if err := Clear(r.p); err != nil {
+		t.Fatal(err)
+	}
+	if !r.p.exists(chose49) {
+		t.Fatal("clear dropped the owner's choice of 4.9")
+	}
+	if BackTo618Unfinished(r.p) || OnTrial(r.p) {
+		t.Fatal("the trial is still there")
 	}
 }

@@ -20,18 +20,7 @@ import (
 
 // The night clock: the time alone on black, in one of three looks - the ordinary clock face in dim
 // red, an LED clock's seven red segments, or a flip clock's charcoal cards and off-white digits. The
-// colors are the Spot's too (night_light.go).
-
-// clockInk is what the LED and flip clocks are drawn in: the night's colors, or a day clock style's
-// taken from the theme (render_styles.go).
-type clockInk struct {
-	lit, ghost           color.RGBA // an LED segment on and off
-	cardTop, cardLower   color.RGBA // a flip card above and below its split
-	hinge, figure, split color.RGBA
-}
-
-// nightInk is the night clock's.
-var nightInk = clockInk{nightRed, nightGhost, flipTop, flipLower, flipHinge, flipInk, flipSplit}
+// colors and brightness table are the Spot's too (night_light.go).
 
 // redClockFace is whether the frame is the red night clock (redClockPage): the night's glow with
 // nothing over it that has to be seen. Its red is the point, so a skin's filter is off for it
@@ -44,12 +33,13 @@ func (s scene) redClockFace() bool {
 
 // redClockPage is the night as a clock alone.
 func (r *renderer) redClockPage(s scene) {
+	ink := nightClockInk(s.redBrightness)
 	r.oneTint = true
 	defer func() {
 		// While an add-on is receiving room audio on the red night clock, draw a small listening
 		// mark in the night clock's own dim red so it stays visible without lighting a dark room.
 		if s.addonMicShown() {
-			r.drawAddonListeningMark(r.w/2, r.s(18), r.s(14), nightRed)
+			r.drawAddonListeningMark(r.w/2, r.s(18), r.s(14), ink.lit)
 		}
 		r.oneTint = false
 	}()
@@ -58,7 +48,7 @@ func (r *renderer) redClockPage(s scene) {
 		r.nightRingingPage(s)
 		return
 	}
-	r.ink = nightInk
+	r.ink = ink
 	// With Night clock shows Next up and notifications, the clock keeps clear of the foot when there is
 	// something along it (render_night_info.go); with nothing, or the setting off, it is as it was.
 	area := r.dst.Rect
@@ -74,21 +64,24 @@ func (r *renderer) redClockPage(s scene) {
 		area.Max.Y = alarmBand.Min.Y
 	}
 	shrunk := area != r.dst.Rect
+	// The night clock wanders a few pixels as the day clocks do (clock_drift.go), against the panel
+	// keeping a shadow of digits that would otherwise stand in one place all night (#1065).
+	drift := r.clockDrift(s.now)
 	switch s.redStyle {
 	case nightStyleLED:
 		box := r.dst.Rect
 		if shrunk {
 			box = nightInfoBox(area, r.w, min(r.h*52/100, area.Dy()*92/100))
 		}
-		r.ledClock(s.now, box, r.ampm)
+		r.ledClock(s.now, box.Add(drift), r.ampm)
 	case nightStyleFlip:
 		box := r.dst.Rect
 		if shrunk {
 			box = nightInfoBox(area, r.w, min(r.h*90/100, area.Dy()*95/100))
 		}
-		r.flipClock(s.now, box)
+		r.flipClock(s.now, box.Add(drift))
 	default:
-		r.plainRedClock(s.now, (area.Min.Y+area.Max.Y)/2)
+		r.plainRedClock(s.now, (area.Min.Y+area.Max.Y)/2, drift)
 	}
 	r.nightAlarmOver(s, alarmLine, alarmBand)
 	r.nightInfoOver(s)
@@ -104,18 +97,18 @@ func (r *renderer) nightRingingPage(s scene) {
 	nightToneOnto(r.dst, r.dst, r.dst.Rect)
 }
 
-// plainRedClock is the time in dim red, centered top to bottom on cy.
-func (r *renderer) plainRedClock(now time.Time, cy int) {
+// plainRedClock is the time in dim red, centered top to bottom on cy, moved by drift.
+func (r *renderer) plainRedClock(now time.Time, cy int, drift image.Point) {
 	hour, ampm := clockHM(now), clockSuffix(now)
 	hw, aw := r.width(r.clock, hour), r.width(r.ampm, ampm)
 	gap := r.s(18)
 	if ampm == "" {
 		gap = 0
 	}
-	x := (r.w - hw - gap - aw) / 2
-	base := cy + r.digitHeight()/2 // the digits centered top to bottom
-	r.text(r.clock, hour, x, base, nightRed)
-	r.text(r.ampm, ampm, x+hw+gap, base, nightRed)
+	x := (r.w-hw-gap-aw)/2 + drift.X
+	base := cy + r.digitHeight()/2 + drift.Y // the digits centered top to bottom
+	r.text(r.clock, hour, x, base, r.ink.lit)
+	r.text(r.ampm, ampm, x+hw+gap, base, r.ink.lit)
 }
 
 // clockDigits is the time as four digit places, hours then minutes; a 12-hour clock leaves the first
@@ -142,7 +135,7 @@ var segments = [10]string{"abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "ac
 func (r *renderer) ledClock(now time.Time, box image.Rectangle, ampmFace font.Face) image.Rectangle {
 	ampm := clockSuffix(now)
 	h := box.Dy() * 52 / 100
-	if box != r.dst.Rect {
+	if box.Size() != r.dst.Rect.Size() { // the night clock's box is the screen, moved only by its drift (#1065)
 		h = box.Dy() // a day style's box is the digits' own height
 	}
 	w := h * 54 / 100
@@ -270,7 +263,7 @@ func (r *renderer) flipClock(now time.Time, box image.Rectangle) {
 	// As tall as the screen allows, up to about twice as tall as wide: taller than that, the figures
 	// stop looking like a flip clock's and start looking stretched.
 	h := min(w*21/10, box.Dy()*90/100)
-	if box != r.dst.Rect {
+	if box.Size() != r.dst.Rect.Size() { // the night clock's box is the screen, moved only by its drift (#1065)
 		h = min(w*21/10, box.Dy()) // a day style's box is the cards' own height
 	}
 	x := box.Min.X + (box.Dx()-(int(units*float64(w))+gaps))/2

@@ -139,6 +139,8 @@ type roundScene struct {
 	radioSel   int
 	radar      home.RadarView
 	radarOn    bool
+	// faved is whether the music face's star is filled (display_spot_strip.go).
+	faved bool
 
 	camera     home.CameraView
 	showCamera bool
@@ -261,10 +263,11 @@ type roundScene struct {
 	sunrise     float64
 	sunriseFace bool
 
-	// redClock is the night as the red clock alone, in redStyle (render_night_spot.go), where nothing
-	// else has to be shown.
-	redClock bool
-	redStyle string
+	// redClock is the night as the red clock alone, in redStyle at redBrightness (render_night_spot.go),
+	// where nothing else has to be shown.
+	redClock      bool
+	redStyle      string
+	redBrightness int
 	// nightInfo has a notification shown on the night clock, in the night's tone (render_night_spot.go).
 	nightInfo bool
 

@@ -18,7 +18,7 @@ import (
 // and keeps its taps; a page that was already open before the turn began waits behind the turn as
 // before.
 func TestAddonPageOpenedMidTurnClassicShow(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	firstrun.Finish()
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 
@@ -194,7 +194,7 @@ func TestAddonPageOpenedMidTurnClassicShow(t *testing.T) {
 // A built-in picture turn screen (Face) draws over a page opened mid-turn and keeps its animation
 // pace on the Show.
 func TestAddonPageOpenedMidTurnFaceShow(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	firstrun.Finish()
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	if err := config.Set().Screen().TurnStyle("face"); err != nil {
@@ -234,7 +234,7 @@ func TestAddonPageOpenedMidTurnFaceShow(t *testing.T) {
 // The Jarvis turn screen is a picture one: over an add-on page opened during the turn it draws its ring,
 // as the others draw theirs (turnOverCue), and is drawn as often as the ring turns.
 func TestAddonPageOpenedMidTurnJarvisShow(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	firstrun.Finish()
 	t.Cleanup(func() { _ = config.Set().Screen().TurnStyle("") })
 	if err := config.Set().Screen().TurnStyle("jarvis"); err != nil {

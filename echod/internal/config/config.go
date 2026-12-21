@@ -63,6 +63,7 @@ type Config struct {
 	WifiQuiet      WifiQuiet      `json:"wifi_quiet,omitempty"`
 	WifiBand       WifiBand       `json:"wifi_band,omitempty"`
 	WallClock      WallClock      `json:"wall_clock,omitempty"`
+	ClockDisplay   ClockDisplay   `json:"clock_display,omitzero"`
 	FirstRun       FirstRun       `json:"first_run,omitempty"`
 	Maintenance    Maintenance    `json:"maintenance,omitzero"`
 	Edition        Edition        `json:"edition,omitzero"` // this fork's preset, once (edition.go)
@@ -144,6 +145,7 @@ func (w Writer) Tessera() TesseraWriter               { return TesseraWriter(w) 
 func (w Writer) WifiQuiet() WifiQuietWriter           { return WifiQuietWriter(w) }
 func (w Writer) WifiBand() WifiBandWriter             { return WifiBandWriter(w) }
 func (w Writer) WallClock() WallClockWriter           { return WallClockWriter(w) }
+func (w Writer) ClockDisplay() ClockDisplayWriter     { return ClockDisplayWriter(w) }
 func (w Writer) Maintenance() MaintenanceWriter       { return MaintenanceWriter(w) }
 
 // Wake names one slot, since every wake word setting belongs to one.

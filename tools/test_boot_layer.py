@@ -51,6 +51,8 @@ def setUpModule():
     for name in ('bootctl', 'slotctl', 'techo5-lib.sh'):
         with open(os.path.join(LINUX, name), 'rb') as f:
             put('/src/' + name, f.read().replace(b'\r\n', b'\n'))
+    with open(os.path.join(LINUX, 'mt8163', 'kernel', 'sysinit', 'sysinit-lib.sh'), 'rb') as f:
+        put('/src/sysinit-lib.sh', f.read().replace(b'\r\n', b'\n'))
     with open(os.path.join(LINUX, 'rootfs', 'etc', 'techo5', 'boot.sh'), 'rb') as f:
         put('/src/boot.sh', f.read().replace(b'\r\n', b'\n'))
 
@@ -493,6 +495,33 @@ class Slotctl(unittest.TestCase):
     def a618(self):
         return get(self.d + '/store/active618').decode().strip()
 
+    def test_use618_from_4_9_names_a_good_618_slot_and_writes_only_active618(self):
+        """restore --to-6.18 (4.9 side): slotctl use618 sets active618, never a, b or active."""
+        self.pair(s618='good', s618b='trial 2', active='618')
+        before = (self.state('a'), self.state('b'), self.active())
+        rc, out = self.slotctl('a', 'use618 618', cmdline='console=ttyS0')
+        self.assertEqual(self.a618(), '618')
+        for bad in ('618b', 'a', 'x'):
+            rc, out = self.slotctl('a', 'use618 %s' % bad, cmdline='console=ttyS0', ok=False)
+            self.assertNotEqual(rc, 0, bad)
+        self.assertIn('not good', self.slotctl('a', 'use618 618b', cmdline='console=ttyS0', ok=False)[1])
+        self.assertEqual(self.a618(), '618')
+        self.assertEqual((self.state('a'), self.state('b'), self.active()), before)
+        # from the 6.18 pair itself it is refused
+        rc, out = self.pc('618', 'use618 618', ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('not from the 6.18 pair', out)
+
+    def test_use618_fails_and_leaves_the_old_selector_when_the_write_cannot_land(self):
+        """a directory where active618.tmp goes: put fails, use618 must exit non-zero, old slot kept."""
+        self.pair(s618='good', s618b='good', active='618')
+        self.slotctl('a', 'use618 618', cmdline='console=ttyS0')
+        sh('mkdir -p %s/store/active618.tmp' % self.d)
+        rc, out = self.slotctl('a', 'use618 618b', cmdline='console=ttyS0', ok=False)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn('could not make slot 618b', out)
+        self.assertEqual(self.a618(), '618')
+
     def test_the_pair_install_goes_to_the_other_slot_and_never_touches_a_b(self):
         self.pair()
         tgz = self.tarball618('r618.tar.gz')
@@ -588,6 +617,29 @@ class Slotctl(unittest.TestCase):
         rc, out = self.pc('618', 'next')
         self.assertIn('skipped slot 618b', out)
         self.assertEqual((self.state('618b'), self.state('618'), self.a618()), ('bad', 'good', '618'))
+        self.ab_untouched()
+
+    def choose(self):
+        """The init's slot chooser (sysinit-lib.sh) over this store, every slot passing the kernel check."""
+        rc, out = sh('sed "s|/store/|{d}/store/|g" /src/sysinit-lib.sh > {d}/sysinit-lib.sh && '
+                     '. {d}/sysinit-lib.sh && sl_slot_check() {{ return 0; }} && sl_choose_slot && echo "$SL_SLOT_NAME"'
+                     .format(d=self.d))
+        self.assertEqual(rc, 0, out)
+        return out.strip().splitlines()[-1]
+
+    def test_the_pair_switch_by_hand_rearms_a_slot_without_tries(self):
+        """kernel restore's advice: 'slotctl switch 618' boots 618 next even when its tries ran out and
+        618b, of the same build, is good; a slot with tries left keeps them, a good one stays good."""
+        self.pair(s618='trial 0', s618b='good', active='618b')
+        self.assertEqual(self.choose(), '618b')
+        self.pc('618b', 'switch 618')
+        self.assertEqual((self.state('618'), self.a618()), ('trial 3', '618'))
+        self.assertEqual(self.choose(), '618')
+        for before, after in (('trial 2', 'trial 2'), ('good', 'good'), ('bad', 'trial 3')):
+            self.pair(s618=before, s618b='good', active='618b')
+            self.pc('618b', 'switch 618')
+            self.assertEqual((self.state('618'), self.a618()), (after, '618'), before)
+            self.assertEqual(self.choose(), '618', before)
         self.ab_untouched()
 
     def test_the_pair_rollback_and_commit(self):

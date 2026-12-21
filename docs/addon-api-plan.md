@@ -1081,3 +1081,23 @@ Where it differs from the plan above:
 - **Device check (2026-12-03):** on a Dot 3 (dot-v1.0.89 + this branch), Home Assistant
   listed "Pulse (add-on)" after the add-on connected; chosen as the wake effect it played blue
   listening, violet thinking and green replying over three turns ("ring looked good").
+
+## Weather for add-ons (`weather1`)
+
+Issue #973: a home face such as Daytimer should not need Home Assistant, or a weather account of its own,
+to show the forecast the device already has. `weather1` adds the read-only capability `weather.read`
+(an ordinary consent line), the op `weather.get` and the `weather` event: the weather now, today's high and
+low, and the next 3 hours, with units and when it was fetched. It reads what home already keeps, from Home
+Assistant's weather entity or, with no Home Assistant, the device's own forecast, and fetches nothing
+more. The device's location and the provider's details are never given. Shipped in the next release; see
+`addon-api.md`, "Weather (`weather1`)".
+
+## Sounds you upload (`upload1`)
+
+Issue #962: a Thinking Sounds add-on should play the owner's own sounds, not only the ones its release
+pinned. `upload1` adds the capability `sound.upload` (an ordinary consent line, only beside `sound`): the
+add-on's card on the setup page gets Upload and Delete for WAV files, checked as pinned sounds are, at
+most 32 and 4 MB for each add-on, kept in a root-owned folder beside its state (`<id>/uploads`), through
+its updates, and removed with it. The add-on lists them with `uploads.list` and the `uploads` event and
+plays one with `sound.play`'s `upload`. Storage is written only at upload and delete. Custom animations
+are not part of this stage. See `addon-api.md`, "Sounds you upload (`upload1`)".

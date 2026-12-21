@@ -62,6 +62,7 @@ This edition stands on the work of the TECHO5 project. A big thank you to Husker
   <a href="#stock-vs-techo5">Stock vs TECHO5</a> ·
   <a href="#install">Install</a> ·
   <a href="#under-the-hood">Under the hood</a> ·
+  <a href="#community-projects">Community</a> ·
   <a href="#made-possible-by">Credits</a> ·
   <a href="https://github.com/HuskerMinion/techo5-athena">TECHO5 ATHENA</a> ·
   <a href="https://github.com/HuskerMinion/techo5-dot">TECHO5 Dot</a> ·
@@ -71,14 +72,16 @@ This edition stands on the work of the TECHO5 project. A big thank you to Husker
 
 ---
 
-> **New in v1.6.78: the alarm keypad comes first, and replies on Music Assistant players play once.** A
-> Home Assistant alarm going off takes the screen from an add-on so its keypad is seen; the Echo Wall Clock
-> shows its last sync and syncs on demand; and the Echo 2nd gen runs Amazon's wake engine. [What's new](#whats-new).
+> **New in v1.6.85: the Echo Show 5 2nd gen on TECHO5's own Linux 6.18 kernel.**
+> One command moves a 2nd gen Show 5 to 6.18, with the GPU drawing the screen and hardware video, and one
+> command takes it back to 4.9. Add-ons can read the weather, the clock asks your router's time servers first, and
+> Dot 4 and Dot 5 updates download only the files that changed.
+> [What's new](#whats-new).
 
 **TECHO5** (Tech Echo 5) is open firmware that turns smart displays and speakers into fast, private Home
 Assistant devices, voice satellites where they have microphones: **Amazon's Echo Show 5 and Show 8**
 (both generations of each), the **Echo Spot**, the **Echo Dot** 2nd, 3rd, 4th and 5th gen, the **Echo
-2nd gen** and the **Echo Input**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
+2nd gen**, the **Echo Input** and the **Echo Pop**, Lenovo's **ThinkSmart View** desk display and the **Skylight Calendar
 15** wall calendar. It replaces Fire OS and Alexa (or the device's own Android) with a small Alpine
 Linux image and one Go daemon: a touch screen of its own on the Shows, the Spot, the ThinkSmart View and
 the Skylight, and its light ring on the Dots. It started on the Show 5, which is where the name comes
@@ -93,8 +96,8 @@ and keeps itself up to date from its releases. Install the APK and add it in Hom
 **Almost every Echo with a public unlock runs it.** [amonet](https://github.com/R0rt1z2/amonet) and
 kamakiri open the 2016–2021 MediaTek Echos, saiyaku-athena opens the Show 8 2nd gen, and
 [firebreak](https://github.com/Gamer92000/firebreak) opens the 2022 Echo Dot 5th gen and, through its
-Echo 4th gen route adapted, the 2020 Echo Dot 4th gen. The Echo 4th gen itself (`laser`) has an unlock
-but no port yet. All of them run the same daemon:
+Echo 4th gen route, the 2020 Echo 4th gen and, with that route adapted, the 2020 Echo Dot 4th gen. All
+of them run the same daemon:
 
 <a id="techo5-devices"></a>
 
@@ -103,7 +106,7 @@ but no port yet. All of them run the same daemon:
 
 | Device | Model | Repository | Status |
 |---|---|---|---|
-| <img src="docs/images/badges/cronos.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 2nd gen** (2021, `cronos`) | C76N8S | this one | In daily use |
+| <img src="docs/images/badges/cronos.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 2nd gen** (2021, `cronos`) | C76N8S | this one; an optional move to TECHO5's own Linux 6.18 kernel ([docs/install.md](docs/install.md#the-2nd-gen-show-5-on-linux-618)) | In daily use |
 | <img src="docs/images/badges/checkers.png" alt="" width="36" align="absmiddle"> **Echo Show 5, 1st gen** (2019, `checkers`) | H23K37 | this one, same binary; hardware notes in [techo5-checkers](https://github.com/HuskerMinion/techo5-checkers) | In daily use |
 | <img src="docs/images/badges/crown.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 1st gen** (2019, `crown`) | C7H6N3 | this one, same binary | In daily use |
 | <img src="docs/images/badges/athena.png" alt="" width="36" align="absmiddle"> **Echo Show 8, 2nd gen** (2021, `athena`) | A8H3N2 | this one, same daemon on its own 64-bit mainline kernel; the story in [TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena) | In daily use on two units |
@@ -113,7 +116,9 @@ but no port yet. All of them run the same daemon:
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen), same release, its own daemon build | Working on two units |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input), the Echo Dot 3rd gen's release and daemon build | Working on one unit |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen), its own daemon build; the installer builds its image from Amazon's update | Working on one unit |
+| **Echo, 4th gen** (2020, `laser`) | L4S3RE | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-4th-gen), its own daemon build; the installer builds its image from Amazon's update, as the Dot 4th gen's does | Working on one unit |
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen), its own daemon build, built per unit from its backup | In daily use on several units |
+| <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-pop), the Echo Dot 5th gen's daemon build for its own 64-bit Linux 6.18 kernel; no rooting first | Working on one unit |
 | **Lenovo ThinkSmart View** | CD-18781Y | this one, its own image, ported by [@tfitts](https://github.com/tfitts) and installed over EDL from stock Android ([docs/install-thinksmart.md](docs/install-thinksmart.md)) | Working on two units (community reports, [#655](https://github.com/HuskerMinion/techo5/issues/655)); its images come with every release since v1.6.72 |
 | **Skylight Calendar 15**, no unlock | 150-CAL | this one, the same daemon on its own 64-bit mainline kernel, installed over adb ([docs/install-skylight.md](docs/install-skylight.md)) | Working on one unit; a screen and a speaker, no microphone |
 | **Meta Portal**, no unlock | Portal (2nd gen), Android 10 | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel), an app with the same daemon inside ([docs/panel.md](docs/panel.md)) | Tested on one |
@@ -142,6 +147,70 @@ How it compares with EchoLocal, EchoMuse, echo-dot-assist, Kiosk Satellite and V
 
 The bigger changes of September to December 2026. Every release lists the rest.
 
+- 🐧 **The Echo Show 5 2nd gen on Linux 6.18, weather for add-ons, your network's time servers, smaller Dot
+  updates** (v1.6.85, spot-v1.4.85, dot-v1.0.112). `tools/install-cronos618.py` moves a 2nd gen Show 5 already
+  running TECHO5 to TECHO5's own Linux 6.18 kernel, with the GPU drawing the screen and hardware video; the 4.9
+  system stays beside it, `techo5 tools kernel restore --to-4.9` (and `--to-6.18`) goes either way, and a 6.18
+  kernel that doesn't settle within three starts goes back to 4.9 by itself
+  ([install guide](docs/install.md#the-2nd-gen-show-5-on-linux-618)); an add-on allowed to read the weather
+  gets the forecast the device shows ([#973](https://github.com/HuskerMinion/techo5/issues/973), thanks
+  caboosesw); with no time server set, the clock asks the NTP servers your router offers over DHCP first and the
+  Time server card says when it last synced ([#1098](https://github.com/HuskerMinion/techo5/issues/1098),
+  [#1099](https://github.com/HuskerMinion/techo5/issues/1099), thanks kquinsland01); Echo Dot 4th and 5th gen
+  updates download only the files that changed and build the new version beside the running one; the Spot's
+  camera runs at about 29 frames a second, where it was about 16
+  ([#1088](https://github.com/HuskerMinion/techo5/pull/1088), thanks samphonic); nearest device shares a wake
+  word with up to 64 other devices ([#1090](https://github.com/HuskerMinion/techo5/issues/1090), thanks
+  robertregina59); and [docs/network.md](docs/network.md) lists every internet host a device contacts
+  ([#1102](https://github.com/HuskerMinion/techo5/issues/1102)).
+- 🧩 **Install your own add-on, your music library on the screen, names on your router** (v1.6.84,
+  spot-v1.4.84, dot-v1.0.111). The setup page's Add-ons card installs an add-on you made or were given from its
+  address, after showing what it asks for; it never runs as root
+  ([#966](https://github.com/HuskerMinion/techo5/issues/966)); Home Assistant can put the Music Assistant
+  library up on a Show (`library_show`, [D1078](https://github.com/HuskerMinion/techo5/discussions/1078));
+  the Echo Show 5 2nd gen gets a software mute beside the button's hardware latch
+  ([#1083](https://github.com/HuskerMinion/techo5/issues/1083)); devices send their name as their DHCP
+  hostname ([#1010](https://github.com/HuskerMinion/techo5/pull/1010), thanks meerkatzenwildschein);
+  dashboard tiles say what their entities are doing in the screen's language
+  ([#1093](https://github.com/HuskerMinion/techo5/issues/1093), thanks matzZz); the night clock wanders a few
+  pixels against image retention ([#1065](https://github.com/HuskerMinion/techo5/issues/1065), thanks
+  gurrier); the Spot draws its ring and rounded shapes anti-aliased
+  ([#1085](https://github.com/HuskerMinion/techo5/pull/1085), thanks samphonic); and the Dots' system image
+  is smaller, leaving more room for Dot 4 and Dot 5 updates
+  ([#1073](https://github.com/HuskerMinion/techo5/issues/1073)).
+- 🍿 **The Echo Pop, Amazon's other wake words, IPv6-only Wi-Fi** (v1.6.81 to v1.6.83, spot-v1.4.81 to
+  spot-v1.4.83, dot-v1.0.108 to dot-v1.0.110). The Echo Pop 1st gen is supported on TECHO5's own Linux 6.18
+  kernel, installed from stock with a backup first
+  ([docs/install-churro.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md));
+  "Alexa (Amazon's engine)" works on the Echo Show 8 2nd gen
+  ([#866](https://github.com/HuskerMinion/techo5/issues/866), thanks mactron254, stoney66 and doctorwho68)
+  and can take Amazon's other wake words too (Computer, Echo, Amazon and the rest a Fire OS holds), ticked
+  from a list your browser reads from the file in about 40 seconds, or from another Echo's file; a device on
+  a Wi-Fi with no IPv4 stays connected over its own IPv6 address
+  ([#1063](https://github.com/HuskerMinion/techo5/issues/1063), thanks samphonic); and a Tessera value too
+  long for its line goes on two lines ([#1061](https://github.com/HuskerMinion/techo5/pull/1061), thanks chroma28).
+- 🗣️ **Amazon's wake engine on the Echo Shows, wake words replaced in place** (v1.6.80, spot-v1.4.80,
+  dot-v1.0.107, Panel 0.1.505092). A Show can use "Alexa (Amazon's engine)", taken on the device from its own
+  Fire OS backup or Amazon's full update file for the same model, with nothing shipped or downloaded
+  ([#866](https://github.com/HuskerMinion/techo5/issues/866), thanks abort-retry-ignore and anthony0585); the
+  Echo 2nd gen's engine wakes on every "Alexa" again (thanks TimHorgan); an owner's own wake word sent again
+  replaces its model while the device listens; Tessera tiles speak the screen's language and show their chosen
+  second line ([#1031](https://github.com/HuskerMinion/techo5/pull/1031), thanks tioan;
+  [#1048](https://github.com/HuskerMinion/techo5/issues/1048), thanks thegreentoolboxguy); "Ask to be let in"
+  waits three minutes ([#1059](https://github.com/HuskerMinion/techo5/issues/1059), thanks greenmoos3); and the
+  Dot 5 installer accepts Fire OS 8888
+  ([techo5-dot#105](https://github.com/HuskerMinion/techo5-dot/issues/105), thanks Rutkv0).
+- 🌙 **Night clock digits, thermostat presets, Bluetooth Wi-Fi setup from any browser** (v1.6.79,
+  spot-v1.4.79, dot-v1.0.106, Panel 0.1.504012). The night clock's digits get a brightness of their own, 1 to 5
+  ([#1037](https://github.com/HuskerMinion/techo5/issues/1037), thanks gurrier); a thermostat's sheet shows its
+  presets ([#1021](https://github.com/HuskerMinion/techo5/pull/1021), thanks chroma28); Wi-Fi setup over
+  Bluetooth works from Windows and Android browsers, with every pairing made during it removed afterward
+  ([techo5-dot#122](https://github.com/HuskerMinion/techo5-dot/issues/122), thanks SkaFUU); the Echo Dot 4th
+  gen with the AK5704 and MAX98396 is supported
+  ([techo5-dot#121](https://github.com/HuskerMinion/techo5-dot/issues/121), thanks DanielParty); a Dot 4 or 5
+  with Fire OS kept empties its spare slot when an update would not fit
+  ([#1041](https://github.com/HuskerMinion/techo5/issues/1041), thanks martin-st-81); and Wi-Fi recovers when
+  the router stops answering ([#1040](https://github.com/HuskerMinion/techo5/issues/1040), thanks MallosWho).
 - 🛡️ **The alarm keypad first, replies once on Music Assistant, Wall Clock sync, add-on video** (v1.6.78,
   spot-v1.4.78, dot-v1.0.105, Panel 0.1.502118). A Home Assistant alarm going off now takes the screen from an
   add-on, so its disarm keypad is never hidden; a reply sent to a Music Assistant player no longer plays on the
@@ -830,6 +899,9 @@ Show 5, Dot or Spot, with the unlock guides linked, what to check after each ste
 Windows, Linux and macOS. Once it's in Home Assistant, **[Setting it up](docs/setup.md)** covers
 photos, weather, cameras, music and the night settings, in order.
 
+**Have an Echo Show 5 or a 1st gen Show 8? The short version is [Putting TECHO5 on an Echo Show](docs/show-quick-start.md)**:
+four steps, from the unlock to Home Assistant.
+
 You need a Show 5 **unlocked, with LineageOS 18.1 running or its zip at hand** (the installer can put it on
 straight from TWRP, see [Getting started](docs/getting-started.md)) — 2nd gen with
 [amonet-cronos](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-2nd-gen-2021-cronos.4772596/)
@@ -920,6 +992,29 @@ Bluetooth speaker mode (not yet on the Dot 4th gen), signed updates. **[TECHO5 S
 (1st gen), on its round screen. All three run the same daemon source, built per device.
 **[TECHO5 ATHENA](https://github.com/HuskerMinion/techo5-athena)** tells the story of the 2nd gen
 Echo Show 8 port, which lives here in this repository.
+
+## Community projects
+
+Things people have built on or around TECHO5 and shared in
+[Show and tell](https://github.com/HuskerMinion/techo5/discussions/categories/show-and-tell). They are
+their authors' own projects, with their own licenses and support; add-ons are listed in the add-on
+catalog on each device's setup page instead.
+
+- [techo5-controller](https://github.com/gsotti/techo5-controller) (gsotti,
+  [D1108](https://github.com/HuskerMinion/techo5/discussions/1108)): one dashboard for a whole fleet:
+  settings set once for every device, a model or a group, drift detection, and an audit log.
+- [mira-app](https://github.com/miraassist/mira-app) (miraassist,
+  [D829](https://github.com/HuskerMinion/techo5/discussions/829)): an LLM voice agent behind TECHO5
+  satellites, with its own wake word and a character per Echo.
+- [Techo5-Deck-Menu](https://github.com/aptonline/Techo5-Deck-Menu) (aptonline,
+  [D697](https://github.com/HuskerMinion/techo5/discussions/697)): a macOS menu bar app for
+  [TECHO5 Deck](docs/deck.md).
+- [WakeWordStudio_ha](https://github.com/Wadim-dev/WakeWordStudio_ha) (Wadim-dev,
+  [D583](https://github.com/HuskerMinion/techo5/discussions/583)): a Home Assistant integration for
+  training wake words to use on TECHO5.
+- [house-ava](https://github.com/chaoticdopey/house-ava) (chaoticdopey,
+  [D250](https://github.com/HuskerMinion/techo5/discussions/250)): an Alexa replacement that runs on
+  TECHO5 without Home Assistant.
 
 ## Made possible by
 

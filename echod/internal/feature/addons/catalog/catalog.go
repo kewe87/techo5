@@ -68,11 +68,16 @@ const (
 // (mic.listen, docs/mic1-plan.md), on every device, "wake1", add-on wake words (wake.detect,
 // docs/addon-wake-plan.md), on every device, "boards2", naming a board added to Boards
 // after the first list (newerBoards: the ThinkSmart View, the Dot 4 and the Dot 5), which an older
-// device would refuse the whole catalog for, and "audio1", an add-on's own audio (audio.play), on
-// every device, and "answer1", the entities an answer is about (answer.entities, answer.control). A version that
+// device would refuse the whole catalog for, "boards3", likewise for the boards added after those
+// (newerBoards3: the Echo 4th gen), which a device that knows boards2 would still refuse, and "audio1", an add-on's own audio (audio.play), on
+// every device, and "category1", an entity's category (Entity.Category), which an older device would
+// refuse the manifest for, "text1", a text entity, a domain an older device does not know, and
+// "place1", the page of the device the entities are on (Version.Place), and "upload1", sounds the owner
+// uploads for the add-on on its card (sound.upload), on every device, and "answer1", the entities an
+// answer is about (answer.entities, answer.control). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelTurn3, addonapi.LevelTurn4, addonapi.LevelSkin1, addonapi.LevelSkin2, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelAnswer1, featureBoards2}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelTurn3, addonapi.LevelTurn4, addonapi.LevelSkin1, addonapi.LevelSkin2, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, addonapi.LevelAnswer1, featureBoards2, featureBoards3}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -171,6 +176,11 @@ type Version struct {
 	// version lets Version.uses infer "look1" directly so older firmware skips the version rather
 	// than refusing its canvas scenes at runtime.
 	Looks bool `json:"looks,omitempty"`
+
+	// Place ("place1") is the page of the device in Home Assistant the add-on's entities go on
+	// (addonapi.Pages), as its addon.json says (Manifest.Place). The signed catalog gives it, so which
+	// add-ons are on a page of the device's own is decided where they are listed.
+	Place string `json:"place,omitempty"`
 
 	// StandsIn names the device's pages the add-on can stand in for, as its addon.json says
 	// (Manifest.StandsIn; requires "standin1"): for now only "weather", the forecast page. The
@@ -272,7 +282,7 @@ func FilesMB(files []File) int64 {
 
 // validFiles checks a version's extra files: for an architecture it has a binary for, each a plain
 // name given once, pinned, a few of them and not too large; and the same names for every build.
-func (v Version) validFiles(what string) error {
+func (v Version) validFiles(what string, link linkRule) error {
 	var first []string
 	firstArch := ""
 	for _, arch := range Arches {
@@ -301,7 +311,7 @@ func (v Version) validFiles(what string) error {
 				}
 			}
 			seen[f.Name] = true
-			if err := pinned(f.Binary); err != nil {
+			if err := pinned(f.Binary, link); err != nil {
 				return fmt.Errorf("catalog: %s's extra file %s for %s: %w", what, f.Name, arch, err)
 			}
 			// Each one is held to the cap on its own before it is added: a few sizes near 2^63 would
@@ -352,16 +362,24 @@ var Families = []string{"show", "spot", "dot"}
 var Boards = map[string][]string{
 	"show": {"cronos", "checkers", "crown", "athena", "skylight", "thinksmart"},
 	"spot": {"rook"},
-	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli"},
+	"dot":  {"biscuit", "radar", "donut", "cupcake", "brownie", "cannoli", "churro", "laser"},
 }
 
 // newerBoards joined Boards after devices shipped with the first list. A device from before them
 // refuses a catalog that has a version naming one, so such a version requires featureBoards2 and an
 // older device skips just that version.
-var newerBoards = []string{"thinksmart", "brownie", "cannoli"}
+var newerBoards = []string{"thinksmart", "brownie", "cannoli", "churro"}
 
 // featureBoards2 is the feature a version requires when it names one of newerBoards.
 const featureBoards2 = "boards2"
+
+// newerBoards3 joined Boards after devices shipped knowing boards2 and newerBoards: such a device would
+// refuse a catalog with a version naming one, so that version requires featureBoards3 and the device
+// skips it.
+var newerBoards3 = []string{"laser"}
+
+// featureBoards3 is the feature a version requires when it names one of newerBoards3.
+const featureBoards3 = "boards3"
 
 // Arches are the architectures a binary can be for.
 var Arches = []string{"arm", "arm64"}
@@ -459,8 +477,9 @@ func dropUnknown(b []byte, skip bool) ([]byte, map[int][]string, error) {
 		seen := map[string]bool{}
 		for _, v := range versions {
 			var peek struct {
-				Version  string   `json:"version"`
-				Requires []string `json:"requires"`
+				Version  string          `json:"version"`
+				Requires []string        `json:"requires"`
+				Place    json.RawMessage `json:"place"`
 			}
 			if err := json.Unmarshal(v, &peek); err != nil {
 				return nil, nil, fmt.Errorf("catalog: add-on %d's versions: %w", i+1, err)
@@ -473,6 +492,10 @@ func dropUnknown(b []byte, skip bool) ([]byte, map[int][]string, error) {
 			seen[peek.Version] = true
 			unknown := slices.DeleteFunc(slices.Clone(peek.Requires), func(f string) bool { return slices.Contains(Features, f) })
 			if len(unknown) == 0 {
+				// A device without place1 refuses the whole catalog for the key, whatever it holds.
+				if emptyValue(peek.Place) {
+					return nil, nil, fmt.Errorf(`catalog: %s %s has an empty "place"; leave the key out`, id, peek.Version)
+				}
 				kept = append(kept, v)
 				continue
 			}
@@ -554,7 +577,11 @@ func (c Catalog) Valid() error {
 }
 
 // valid checks one add-on and every version of it, in a catalog of the format given.
-func (a Addon) valid(format int) error {
+func (a Addon) valid(format int) error { return a.validWith(format, webLink) }
+
+// validWith is valid with the rule its downloads' links are held to: webLink for the catalog, and for an
+// entry of the owner's own fetched from their network, plainLink (ParseEntry).
+func (a Addon) validWith(format int, link linkRule) error {
 	switch {
 	case !ValidID(a.ID):
 		return fmt.Errorf("catalog: %q is not an add-on id (lowercase letters, digits and dashes)", a.ID)
@@ -577,14 +604,16 @@ func (a Addon) valid(format int) error {
 			return fmt.Errorf("catalog: %s %s is listed twice", a.ID, v.Version)
 		}
 		seen[v.Version] = true
-		if err := v.valid(a.ID, format); err != nil {
+		if err := v.validWith(a.ID, format, link); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (v Version) valid(id string, format int) error {
+func (v Version) valid(id string, format int) error { return v.validWith(id, format, webLink) }
+
+func (v Version) validWith(id string, format int, link linkRule) error {
 	what := id + " " + v.Version
 	if err := update.ValidVersion(v.Version); err != nil {
 		return fmt.Errorf("catalog: %s: %w", what, err)
@@ -615,15 +644,15 @@ func (v Version) valid(id string, format int) error {
 		if !slices.Contains(Arches, arch) {
 			return fmt.Errorf("catalog: %s has a binary for %q, which is not an architecture (%s)", what, arch, strings.Join(Arches, ", "))
 		}
-		if err := pinned(b); err != nil {
+		if err := pinned(b, link); err != nil {
 			return fmt.Errorf("catalog: %s's %s binary: %w", what, arch, err)
 		}
 	}
-	if err := v.validFiles(what); err != nil {
+	if err := v.validFiles(what, link); err != nil {
 		return err
 	}
 	if v.Manifest != nil {
-		if err := pinned(*v.Manifest); err != nil {
+		if err := pinned(*v.Manifest, link); err != nil {
 			return fmt.Errorf("catalog: %s's manifest: %w", what, err)
 		}
 	}
@@ -676,6 +705,10 @@ func (v Version) valid(id string, format int) error {
 		return fmt.Errorf("catalog: %s runs as root and sets tmp_mb", what)
 	case Hidden(v.Drawer) && !slices.Contains(v.Capabilities, addonapi.CapScreen):
 		return fmt.Errorf(`catalog: %s says "drawer": false, and has no page (the screen capability)`, what)
+	case v.Place != "" && !slices.Contains(addonapi.Pages, v.Place):
+		return fmt.Errorf("catalog: %s places the add-on on %q, which is not one of %s", what, v.Place, strings.Join(addonapi.Pages, ", "))
+	case v.Place != "" && len(v.Entities) == 0 && len(v.Commands) == 0:
+		return fmt.Errorf(`catalog: %s sets "place" and lists no entities or commands`, what)
 	case v.Looks && !slices.Contains(v.Capabilities, addonapi.CapScreenFace) && !slices.Contains(v.Capabilities, addonapi.CapScreenFull):
 		return fmt.Errorf(`catalog: %s says "looks": true, which needs %s or %s`, what, addonapi.CapScreenFace, addonapi.CapScreenFull)
 	case slices.Contains(v.Capabilities, addonapi.CapScreenStandIn) && len(v.StandsIn) == 0:
@@ -735,6 +768,12 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapVolumeSet) {
 		f = append(f, addonapi.LevelVolume1)
 	}
+	if slices.Contains(v.Capabilities, addonapi.CapWeatherRead) {
+		f = append(f, addonapi.LevelWeather1)
+	}
+	if slices.Contains(v.Capabilities, addonapi.CapSoundUpload) {
+		f = append(f, addonapi.LevelUpload1)
+	}
 	if slices.Contains(v.Capabilities, addonapi.CapMicListen) {
 		f = append(f, addonapi.LevelMic1)
 	}
@@ -743,6 +782,9 @@ func (v Version) uses() []string {
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapAudioPlay) {
 		f = append(f, addonapi.LevelAudio1)
+	}
+	if slices.ContainsFunc(v.Entities, func(e string) bool { return strings.HasPrefix(e, addonapi.DomainText+".") }) {
+		f = append(f, addonapi.LevelText1)
 	}
 	if slices.Contains(v.Capabilities, addonapi.CapScreenSkin) {
 		f = append(f, addonapi.LevelSkin1)
@@ -759,6 +801,9 @@ func (v Version) uses() []string {
 	if slices.Contains(v.Capabilities, addonapi.CapScreenFull) || Hidden(v.Drawer) {
 		f = append(f, addonapi.LevelPage1)
 	}
+	if v.Place != "" {
+		f = append(f, addonapi.LevelPlace1)
+	}
 	if v.Looks {
 		f = append(f, addonapi.LevelLook1)
 	}
@@ -772,6 +817,12 @@ func (v Version) uses() []string {
 	for _, b := range v.Boards {
 		if slices.Contains(newerBoards, b) {
 			f = append(f, featureBoards2)
+			break
+		}
+	}
+	for _, b := range v.Boards {
+		if slices.Contains(newerBoards3, b) {
+			f = append(f, featureBoards3)
 			break
 		}
 	}
@@ -797,6 +848,10 @@ func (v Version) mayRequire(f string) bool {
 		return slices.Contains(v.Capabilities, addonapi.CapScreenSkin)
 	case addonapi.LevelCard1:
 		return slices.Contains(v.Capabilities, addonapi.CapScreen)
+	case addonapi.LevelCategory1:
+		// Only the manifest lists categories, so the catalog cannot infer it; Manifest.Matches holds
+		// the manifest to it.
+		return len(v.Entities) > 0
 	}
 	return false
 }
@@ -970,10 +1025,14 @@ func (v Version) namesBoard(board string) bool {
 	return false
 }
 
-// pinned is a download described well enough to be checked: an https link, a hash and a size.
-func pinned(b update.Binary) error {
+// linkRule is what a download's link is held to.
+type linkRule func(string) bool
+
+// pinned is a download described well enough to be checked: a link (https, by the catalog's rule), a
+// hash and a size.
+func pinned(b update.Binary, link linkRule) error {
 	switch {
-	case !webLink(b.URL):
+	case !link(b.URL):
 		return errors.New("its url is not an https link")
 	case len(b.SHA256) != 64 || strings.Trim(b.SHA256, "0123456789abcdef") != "":
 		return errors.New("its sha256 is not 64 lowercase hex characters")

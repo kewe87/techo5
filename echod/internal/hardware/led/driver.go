@@ -101,6 +101,11 @@ type Driver struct {
 	// quiet reports whether quiet hours are active (config.Quiet), dimming status indications at night.
 	quiet func() bool
 
+	// Test seams; nil in production so clock, deadline, and watcher behavior stay unchanged.
+	now          func() time.Time
+	withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)
+	ping         chan chan struct{}
+
 	mu     sync.Mutex
 	claims []*Claim
 	seq    uint64
@@ -127,9 +132,30 @@ func (d *Driver) isQuiet() bool {
 	return d.quiet != nil && d.quiet()
 }
 
+// Quiet reports whether quiet hours are on as the driver sees them, for something that draws on the
+// ring itself (Content.Animate, which the driver cannot dim) and dims in quiet hours as the driver's
+// own status indications do, such as the boot splash (SplashLook).
+func (d *Driver) Quiet() bool { return d.isQuiet() }
+
+func (d *Driver) currentTime() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return time.Now()
+}
+
+func (d *Driver) deadlineCtx(ctx context.Context, until time.Time) (context.Context, context.CancelFunc) {
+	if d.withDeadline != nil {
+		return d.withDeadline(ctx, until)
+	}
+	return context.WithDeadline(ctx, until)
+}
+
 // dimsInQuiet reports whether p is a status indication that dims during quiet hours (techo5-dot#83).
 // Explicit light brightness (PriorityBase), timer/sunrise wake lights (PriorityTimer), ringing alarms
-// or calls (PriorityAlarm), and boot confirmation (PriorityBoot) keep full brightness.
+// or calls (PriorityAlarm), and the boot claim (PriorityBoot) are not dimmed by the driver. The boot
+// splash is an animation drawing on the ring itself, so it dims itself at the same scale
+// (SplashLook.Quiet, techo5-dot#134); first run's reset orange stays at full.
 func dimsInQuiet(p Priority) bool {
 	switch p {
 	case PriorityRoom, PriorityMute, PriorityBusy, PriorityTurn, PriorityNotice, PriorityTrouble:
@@ -190,12 +216,19 @@ func (d *Driver) HoldOnStop(c Color) {
 
 // Close leaves the ring as it should be found. Nothing renders after this: the loop has stopped, so
 // this writes the hardware directly.
+//
+// A held color is a status indication like the work that led to it, so in quiet hours it is held at
+// the same dimmed brightness (techo5-dot#134): nothing runs to dim it later.
 func (d *Driver) Close() error {
 	d.mu.Lock()
 	hold := d.hold
 	d.mu.Unlock()
 
-	return d.ring.SetSegments(Solid(hold))
+	frame := Solid(hold)
+	if d.isQuiet() {
+		frame = dimSegments(frame)
+	}
+	return d.ring.SetSegments(frame)
 }
 
 // Busy is how anything says the device is working on something. Shared, so several things working at
@@ -244,7 +277,7 @@ func (d *Driver) render(ctx context.Context, top *Claim, rev uint64) {
 
 	if top != nil {
 		if until, ok := top.deadline(); ok {
-			rctx, cancel = context.WithDeadline(ctx, until)
+			rctx, cancel = d.deadlineCtx(ctx, until)
 			defer cancel()
 		}
 	}
@@ -264,17 +297,34 @@ func (d *Driver) render(ctx context.Context, top *Claim, rev uint64) {
 	// of it, or the boot walk begins again every time anything else so much as reports its state. The
 	// exception is the claim being composited with, which is part of what is showing.
 	stop := make(chan struct{})
-	defer close(stop)
+	watchDone := make(chan struct{})
+	defer func() {
+		close(stop)
+		<-watchDone
+	}()
 	go func() {
+		defer close(watchDone)
+		check := func() bool {
+			if now, nowRev := d.top(); now != top || nowRev != rev {
+				cancel()
+				return true
+			}
+			if under.revision() != underRev {
+				cancel()
+				return true
+			}
+			return false
+		}
 		for {
 			select {
 			case <-d.changed:
-				if now, nowRev := d.top(); now != top || nowRev != rev {
-					cancel()
+				if check() {
 					return
 				}
-				if under.revision() != underRev {
-					cancel()
+			case reply := <-d.ping:
+				canceled := check()
+				close(reply)
+				if canceled {
 					return
 				}
 			case <-rctx.Done():
@@ -490,7 +540,7 @@ func (c *Claim) Show(content Content) { c.set(content, time.Time{}) }
 // ShowFor puts something on the ring for a while, after which the claim releases itself and whatever
 // is underneath comes back.
 func (c *Claim) ShowFor(content Content, d time.Duration) {
-	c.set(content, time.Now().Add(d))
+	c.set(content, c.d.currentTime().Add(d))
 }
 
 // Paint shows a still frame.
@@ -582,5 +632,5 @@ func (c *Claim) deadline() (time.Time, bool) {
 func (c *Claim) done() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.expires.IsZero() && !time.Now().Before(c.expires)
+	return !c.expires.IsZero() && !c.d.currentTime().Before(c.expires)
 }

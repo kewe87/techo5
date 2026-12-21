@@ -34,7 +34,7 @@ func TestOnlyTheInternetIsReachedForAnAddedSource(t *testing.T) {
 		c.Close()
 		t.Error("a connection to the device itself was made")
 	}
-	if clientFor(context.Background()) != client || clientFor(PublicOnly(context.Background())) != publicClient {
+	if clientOf(context.Background()) != client || clientOf(PublicOnly(context.Background())) != publicClient {
 		t.Error("the wrong client")
 	}
 	req, _ := http.NewRequest(http.MethodGet, "http://example.com/", nil)

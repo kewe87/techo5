@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -104,10 +105,40 @@ const (
 	DomainSelect       = "select"
 	DomainButton       = "button"
 	DomainNumber       = "number"
+	DomainText         = "text"
 )
 
+// Entity categories an add-on may give an entity, as Home Assistant files it on the device page.
+const (
+	CategoryConfig     = "config"
+	CategoryDiagnostic = "diagnostic"
+)
+
+// LevelCategory1 is the catalog requires level for an entity's category (Entity.Category): older
+// firmware parses the manifest strictly and would refuse the field.
+const LevelCategory1 = "category1"
+
+// LevelText1 is the catalog requires level for a text entity: a version that declares one requires it,
+// as an older firmware does not know the domain and would refuse the manifest.
+const LevelText1 = "text1"
+
+// The pages of the device in Home Assistant an add-on's entities may be placed on: the sub-pages the
+// daemon itself keeps. Without one they are on the device's own page.
+const (
+	PagePlayback   = "playback"
+	PageMicrophone = "microphone"
+	PageRing       = "ring"
+)
+
+// Pages are the places there are.
+var Pages = []string{PagePlayback, PageMicrophone, PageRing}
+
+// LevelPlace1 is the catalog requires level for a version's "place": older firmware parses the catalog
+// and the manifest strictly and would refuse the field.
+const LevelPlace1 = "place1"
+
 // EntityDomains are the domains an add-on's entity can be.
-var EntityDomains = []string{DomainSensor, DomainBinarySensor, DomainSwitch, DomainSelect, DomainButton, DomainNumber}
+var EntityDomains = []string{DomainSensor, DomainBinarySensor, DomainSwitch, DomainSelect, DomainButton, DomainNumber, DomainText}
 
 // Entity is one Home Assistant entity the add-on declares. The daemon makes it, prefixed with the
 // add-on's id, and the add-on sets its state and hears its commands.
@@ -120,12 +151,15 @@ type Entity struct {
 	Unit string `json:"unit,omitempty"`
 	// Options are a select's.
 	Options []string `json:"options,omitempty"`
-	// Min, Max and Step are a number's.
+	// Min, Max and Step are a number's; a text's Max is its longest length in characters (0 is MaxEntityText).
 	Min  float64 `json:"min,omitempty"`
 	Max  float64 `json:"max,omitempty"`
 	Step float64 `json:"step,omitempty"`
 	// Text is whether a sensor's state is words rather than a number.
 	Text bool `json:"text,omitempty"`
+	// Category files the entity under "Configuration" or "Diagnostic" on the device page; an absent
+	// key is neither. A sensor or binary sensor cannot be config.
+	Category string `json:"category,omitempty"`
 }
 
 // Ref is the entity as the catalog lists it, domain and id: "sensor.step".
@@ -425,6 +459,11 @@ func ValidEntities(ents []Entity) error {
 			return fmt.Errorf("%s's icon %q is not an mdi: icon", what, e.Icon)
 		case utf8.RuneCountInString(e.Unit) > 16:
 			return fmt.Errorf("%s's unit is longer than 16 characters", what)
+		case e.Category != "" && e.Category != CategoryConfig && e.Category != CategoryDiagnostic:
+			return fmt.Errorf("%s's category %q is not %s or %s", what, e.Category, CategoryConfig, CategoryDiagnostic)
+		case e.Category == CategoryConfig && (e.Domain == DomainSensor || e.Domain == DomainBinarySensor):
+			// Home Assistant refuses to add one, so it would be missing there without a word.
+			return fmt.Errorf("%s is a %s, which cannot be %s", what, e.Domain, CategoryConfig)
 		}
 		seen[e.ID] = true
 		if err := label(what, e.Name); err != nil {
@@ -435,6 +474,10 @@ func ValidEntities(ents []Entity) error {
 			if err := options(what, e.Options); err != nil {
 				return err
 			}
+		case DomainText:
+			if e.Unit != "" || e.Min != 0 || e.Step != 0 || e.Max < 0 || e.Max > MaxEntityText || e.Max != math.Trunc(e.Max) {
+				return fmt.Errorf("%s's max is a whole length from 0 to %d, and it has no min, step or unit", what, MaxEntityText)
+			}
 		case DomainNumber:
 			if e.Max <= e.Min || e.Step < 0 {
 				return fmt.Errorf("%s needs a min below its max, and a step of 0 or more", what)
@@ -443,8 +486,8 @@ func ValidEntities(ents []Entity) error {
 		if e.Domain != DomainSelect && len(e.Options) > 0 {
 			return fmt.Errorf("%s has options, which only a select has", what)
 		}
-		if e.Domain != DomainNumber && (e.Min != 0 || e.Max != 0 || e.Step != 0) {
-			return fmt.Errorf("%s has a min, max or step, which only a number has", what)
+		if e.Domain != DomainNumber && e.Domain != DomainText && (e.Min != 0 || e.Max != 0 || e.Step != 0) {
+			return fmt.Errorf("%s has a min, max or step, which only a number has (and a text its max)", what)
 		}
 		if e.Domain != DomainSensor && e.Text {
 			return fmt.Errorf("%s is text, which only a sensor can be", what)
@@ -505,6 +548,16 @@ func (e Entity) CheckState(v any) error {
 		f, ok := v.(float64)
 		if !ok || math.IsNaN(f) || f < e.Min || f > e.Max {
 			return fmt.Errorf("%s's state is a number from %g to %g", e.ID, e.Min, e.Max)
+		}
+	case DomainText:
+		s, ok := v.(string)
+		limit := int(e.Max)
+		if limit == 0 {
+			limit = MaxEntityText
+		}
+		if !ok || !utf8.ValidString(s) || utf8.RuneCountInString(s) > limit ||
+			strings.ContainsFunc(s, unicode.IsControl) {
+			return fmt.Errorf("%s's state is at most %d characters of text, none a control character", e.ID, limit)
 		}
 	case DomainButton:
 		return fmt.Errorf("%s is a button, which has no state", e.ID)

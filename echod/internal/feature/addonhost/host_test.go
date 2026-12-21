@@ -2,6 +2,7 @@ package addonhost
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/keepawake"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -172,6 +174,111 @@ func TestEntitiesAreTheAddonsOwn(t *testing.T) {
 	}
 }
 
+// An entity's category in the manifest is the category Home Assistant is told; none stays none.
+func TestEntitiesCarryTheirCategory(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.mu.Lock()
+	r.g.Man.Entities = slices.Clone(r.g.Man.Entities)
+	r.g.Man.Entities[1].Category = addonapi.CategoryConfig
+	r.g.Man.Entities[2].Category = addonapi.CategoryDiagnostic
+	r.mu.Unlock()
+	r.h.entities = map[string]*addonEntities{}
+	got := map[string]esphome.EntityCategory{}
+	for _, e := range r.h.Entities() {
+		switch e := e.(type) {
+		case *esphome.Switch:
+			got[e.Object()] = e.Category
+		case *esphome.Number:
+			got[e.Object()] = e.Category
+		case *esphome.TextSensor:
+			got[e.Object()] = e.Category
+		}
+	}
+	want := map[string]esphome.EntityCategory{
+		"addon_meals_step":     esphome.CategoryNone,
+		"addon_meals_cooking":  esphome.CategoryConfig,
+		"addon_meals_servings": esphome.CategoryDiagnostic,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("categories %v, want %v", got, want)
+	}
+}
+
+// A text entity is a Home Assistant text with the manifest's length, whose state the add-on sets.
+func TestTextEntity(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.mu.Lock()
+	r.g.Man.Entities = append(slices.Clone(r.g.Man.Entities), addonapi.Entity{Domain: addonapi.DomainText, ID: "server", Name: "Server", Max: 40})
+	r.mu.Unlock()
+	r.h.entities = map[string]*addonEntities{}
+	r.h.Entities()
+	ae := r.h.entitiesOf("meals")
+	tx, ok := ae.byID["server"].(*esphome.Text)
+	if !ok || tx.MaxLength != 40 {
+		t.Fatalf("the text entity is %+v", ae.byID["server"])
+	}
+	if err := ae.set("server", "192.0.2.199"); err != nil || tx.Get() != "192.0.2.199" {
+		t.Errorf("set: %v, %q", err, tx.Get())
+	}
+}
+
+// The page the catalog gave is where every entity and command button of the add-on is; without one they
+// are on the device itself, whatever its addon.json says. A change of page remakes them.
+func TestEntitiesAreOnThePageTheCatalogGives(t *testing.T) {
+	skipWithoutAddons(t)
+	r := newHostRig(t)
+	r.mu.Lock()
+	r.g.Man.Place = addonapi.PagePlayback
+	r.g.Man.Entities = append(slices.Clone(r.g.Man.Entities), addonapi.Entity{Domain: addonapi.DomainText, ID: "server", Name: "Server"})
+	r.mu.Unlock()
+	for _, place := range []string{"", addonapi.PagePlayback, addonapi.PageMicrophone, addonapi.PageRing, ""} {
+		r.mu.Lock()
+		r.g.Place = place
+		r.mu.Unlock()
+		// Worked out here from the component constants and the board, not with deviceOf, so a wrong
+		// mapping there can't also set what this expects.
+		var want uint32
+		switch place {
+		case addonapi.PagePlayback:
+			want = component.DevicePlayback
+		case addonapi.PageMicrophone:
+			if layout.HasMicrophone() {
+				want = component.DeviceMicrophone
+			}
+		case addonapi.PageRing:
+			if led.HasRing {
+				want = component.DeviceRing
+			}
+		}
+		list := r.h.Entities()
+		if len(list) < 5 {
+			t.Fatalf("entities: %d", len(list))
+		}
+		for _, e := range list[:5] { // the add-on's; the daemon's own of the microphone follow
+			var got uint32
+			switch e := e.(type) {
+			case *esphome.Button:
+				got = e.DeviceID
+			case *esphome.TextSensor:
+				got = e.DeviceID
+			case *esphome.Switch:
+				got = e.DeviceID
+			case *esphome.Number:
+				got = e.DeviceID
+			case *esphome.Text:
+				got = e.DeviceID
+			default:
+				t.Fatalf("%q: an entity of type %T", place, e)
+			}
+			if got != want {
+				t.Errorf("%q: %s is on device %d, want %d", place, e.Object(), got, want)
+			}
+		}
+	}
+}
+
 // A routine version bump (0.1.0 -> 0.2.0) whose entity and command declarations are unchanged keeps the
 // exact *esphome.Entity pointers Home Assistant already holds, so entity.set lands on the live entity
 // without Entities() re-running; changing entity metadata rebuilds them.
@@ -260,6 +367,7 @@ func TestResample(t *testing.T) {
 func TestEndToEnd(t *testing.T) {
 	skipWithoutAddons(t)
 	r := newHostRig(t)
+	r.g.Man.Entities = append(slices.Clone(r.g.Man.Entities), addonapi.Entity{Domain: addonapi.DomainText, ID: "server", Name: "Server", Max: 20})
 	if _, err := r.h.SaveSettings("meals", form(map[string]string{"set_address": "http://mealie.local", "secret_token": "s3cret"})); err != nil {
 		t.Fatal(err)
 	}
@@ -282,10 +390,15 @@ func TestEndToEnd(t *testing.T) {
 	// The add-on answers its commands, and records what else it is told.
 	var mu sync.Mutex
 	var told []string
+	var written []any
 	go func() {
 		for ev := range c.Events() {
 			mu.Lock()
 			told = append(told, ev.Event)
+			var ec addonapi.EntityCommand
+			if ev.Event == addonapi.EventEntityCommand && ev.Decode(&ec) == nil && ec.ID == "server" {
+				written = append(written, ec.State)
+			}
 			mu.Unlock()
 			if ev.Event == addonapi.EventCommand {
 				var ce addonapi.CommandEvent
@@ -359,6 +472,16 @@ func TestEndToEnd(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Contains(told, addonapi.EventEntityCommand)
+	})
+	// Text written there is the add-on's too, but not what its entity could not hold.
+	tx := r.h.entitiesOf("meals").byID["server"].(*esphome.Text)
+	tx.OnCommand("two\nlines")
+	tx.OnCommand("longer than the twenty characters")
+	tx.OnCommand("mealie.local")
+	eventuallyTrue(t, "the text to be told", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Equal(written, []any{"mealie.local"})
 	})
 
 	// Saved settings reach it.

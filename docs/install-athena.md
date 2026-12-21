@@ -43,7 +43,7 @@ Known limits:
 ## Before you start
 
 - **Unlock the unit with saiyaku-athena** (by R0rt1z2 with bengris32 and FieryFlames; see
-  [Credits](#credits)), from the XDA thread [[UNLOCK][ROOT][TWRP][UNBRICK] Amazon Echo Show 8 2nd Gen - 2021 (athena)](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/). It was tested on Fire OS 7080 (PS7574.1.7080N). The unlock also works on 7082, whose speaker tunings are the same as 7080's ([#263](https://github.com/HuskerMinion/techo5/issues/263)), so the installer takes it too; a full install on 7082 hasn't been reported yet. If your unit is on a version the installer doesn't know, see [A Fire OS version the installer doesn't know](#a-fire-os-version-the-installer-doesnt-know). The
+  [Credits](#credits)), from the XDA thread [[UNLOCK][ROOT][TWRP][UNBRICK] Amazon Echo Show 8 2nd Gen - 2021 (athena)](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-8-2nd-gen-2021-athena.4804958/). It was tested on Fire OS 7080 (PS7574.1.7080N). The unlock also works on 7082, whose speaker tunings are the same as 7080's ([#263](https://github.com/HuskerMinion/techo5/issues/263)), so the installer takes it too; a full install on 7082 hasn't been reported yet. A working install has also been reported on PS7571/5131 ([techo5-athena#11](https://github.com/HuskerMinion/techo5-athena/issues/11)). Users have also reported the unlock working on PS75751/7809, with a full TECHO5 install after it, and on 7860 ([techo5-athena#6](https://github.com/HuskerMinion/techo5-athena/issues/6)). If your unit is on a version the installer doesn't know, see [A Fire OS version the installer doesn't know](#a-fire-os-version-the-installer-doesnt-know). The
   unlock can take several tries; that's normal. When it's done, the unit has TWRP in `recovery`.
 - **Never write `tee1`, `lk` or the preloader.** That is where the unlock lives, and writing any of
   them bricks the unit. The installer writes `system` and `boot`, checking each by name right
@@ -106,6 +106,17 @@ What it does, each step checked before the next:
    grew it right after writing `system`, and the first boot does it only if that didn't work (see
    below). The installer watches the USB serial console for the daemon (up to
    five minutes; `--no-watch` skips this).
+9. **Wake engine.** On an Echo Show 8 2nd gen image that includes the wake engine helpers (from this
+   release), once the unit is up it copies Amazon's wake word engine for
+   [Alexa (Amazon's engine)](setup.md#alexa-with-amazons-own-engine) from its own Fire OS backup
+   (`p21-system.img` in the backup folder) into `/data/misc/techo5/vendor-wake`. The image is served on
+   the computer's 127.0.0.1 only, at a one-time address, and reaches the unit through the installer's
+   SSH connection; the unit reads only the parts it needs and keeps only the engine. On an older image
+   without the wake engine helpers, this step skips cleanly. It needs SSH to the unit (`--ssh-key`);
+   without it, or with a missing backup or engine, the install is still finished and on an image with
+   the helpers you can use the setup page later with that same `p21-system.img` (the other Shows, the
+   Spot and the Dots are listed in [setup.md](setup.md#alexa-with-amazons-own-engine)).
+   `--no-vendor-wake` skips this step.
 
 `--dry-run` does all the checks, reads the speaker tuning and fills the boot image on the computer,
 and writes nothing to the unit.
@@ -203,6 +214,10 @@ The software mute is as strong as the device's own software: it isn't a hardware
 button's latch. For a mute nothing on the device can undo, use the button. The camera goes off with
 either mute: the button's latch cuts it in hardware, and with the software mute on the camera can't
 be started and a running camera view stops within a moment.
+
+The 2nd gen Show 5 has the same two mutes and works the same way
+([install.md](install.md#the-microphone-mute)). On Amazon's own kernel the 2nd gen Show 8 has the
+latch alone: muting from Home Assistant or the screen sets it, and only the button lets it go.
 
 ## Which screen
 

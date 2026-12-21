@@ -179,9 +179,15 @@ Each device has its own settings, so the kitchen and a bedroom can show differen
   you can slide has a track along its foot, with a bar on it up to the level; a light that is off keeps
   the empty track.
 - **Tap a thermostat** whose card sets no tap of its own:
-  - on the Show (a long press too), for a sheet over the page: the temperature where it is, the one
-    it is set to with a step down and up (the low and the high of a range in heat/cool), its modes,
-    and **Done**.
+  - on the Show (a long press too), for a sheet over the page, headed with the tile's name (the
+    card's own where it sets one, as Wiser names every room's thermostat the same): the temperature
+    where it is, the one it is set to with a step down and up (the low and the high of a range in
+    heat/cool), its modes, its presets when it has any (eco or away, or a Wiser room's boosts for 30
+    minutes to 3 hours, its cancel and its next scheduled step; more than the screen holds go a page
+    at a time, the last chip **More**), and **Done**. A preset is named in Home Assistant's words,
+    and the one it is on is lit, or said after its mode on the line under its name when it is none
+    of them, as a Wiser room's "Boost 42m" is. The tile says it too, in the mode's place: "21° ·
+    Boost 42m to 23°".
   - on the Spot, which has no room for a sheet, a tap on the left third of its tile sets it a step
     cooler, and on the right third a step warmer; the middle does nothing. A thermostat that is off
     or keeps a range has no one temperature to step.
@@ -258,6 +264,8 @@ have it.
 - Or give any card a tap action that navigates to `#techo5-library`. With an `entity` (a media
   player), the library plays on Music Assistant's player for it, found the way the media sheet finds
   it. Without one, it plays on this device.
+- Or from Home Assistant, with the [`library_show` action](actions.md#show-the-music-library), on a
+  tab of your choosing: an automation, or a spoken "show my playlists" with a sentence trigger.
 
 ```yaml
 type: button
@@ -304,6 +312,11 @@ grayed out, and a line at the top says so.
   an episode for the same, its details, Play next and Add to queue.
 - While an audiobook or a podcast episode plays, Now Playing and the music strip have back and
   forward 30 seconds in place of previous and next, and a speed button (0.75× to 2×).
+- While Music Assistant music plays on the device, the star on Now Playing and the music strip (and
+  on the Echo Spot's music face) shows whether the track is one of Music Assistant's favorites, for
+  the user the device's token belongs to, and is filled when it is. Tap an empty star to add the track
+  to the favorites, and a filled one to take it out. For other music, and for a player followed from
+  another room, the star saves what plays as before and fills in once saved.
 
 **What it needs**
 
@@ -498,7 +511,8 @@ On the page:
   shows just the value.
 - A remote's tile turns it on or off. Tessera's remote card, with its activities and keypad, isn't drawn
   here, and a remote's key set to *Perform action* does nothing on a tap.
-- Tap a thermostat to open its controls: the temperature with − and +, and its modes.
+- Tap a thermostat to open its controls: the temperature with − and +, its modes, and its presets
+  when it has any.
 - Tap or long-press a vacuum to open its keys: *Start* (*Pause* while it cleans, or *Stop* if it
   can't pause) and *Dock*, which sends it back to its dock, with what it is doing above them. A vacuum
   whose integration doesn't report `supported_features` gets *Start* and *Dock* only; an unavailable

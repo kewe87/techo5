@@ -40,7 +40,7 @@ type sourcesBench struct {
 
 func newSourcesBench(t *testing.T) *sourcesBench {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	b := &sourcesBench{Display: &Display{poke: make(chan struct{}, 1)}, t: t, found: askedFor("Some One", "github.com/someone/addons")}
 	b.r = newRenderer(image.NewRGBA(image.Rect(0, 0, showWide, showHigh)))
 	sup, cam, list, look, trust, settle := sourcesSupported, sourceCamera, sourceList, sourceLook, sourceTrust, sourceAskSettle

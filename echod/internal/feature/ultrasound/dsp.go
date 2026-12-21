@@ -35,9 +35,12 @@ const (
 // Doppler shift of 2v/c of the tone: 50 to 280 Hz at 32 kHz, and an arm or a turn of the head is
 // slower. Above motionTo nobody moves fast enough to be there, so what is in noiseFrom..noiseTo is the
 // noise the motion band is measured against: whatever leaks through from the music or the room
-// raises both together.
+// raises both together. The band starts above the 15.6 Hz bin: moving air from an open window 40 cm
+// away (curtains, the draft over the unit) puts its energy at 7 to 30 Hz around the tone, mostly in
+// that bin, and held Motion on; replayed from 20 Hz a window read 0 % at every sensitivity while a
+// person still filled half the blocks (#1077). Under 20 Hz is about 9 cm/s, slower than anyone moving.
 const (
-	motionFrom = 12.0
+	motionFrom = 20.0
 	motionTo   = 400.0
 	noiseFrom  = 500.0
 	noiseTo    = 900.0
@@ -182,8 +185,11 @@ type reading struct {
 	// carrier is the tone as heard, in dB over the noise in a single bin: how well this microphone
 	// hears the tone at all (the speaker's own path, mostly, which does not move).
 	carrier float64
-	// motion is the motion band over the noise band, per bin, in dB: about 0 in a still room.
+	// motion is the motion band over the noise band, per bin, in dB: about 0 in a still room. The
+	// listener's reading has the most of its microphones' here, and each one's in mics.
 	motion float64
+	// mics is each microphone's motion, in the listener's reading; empty in one microphone's own.
+	mics []float64
 }
 
 // analyzer turns one microphone's baseband into readings, a block at a time.
@@ -286,7 +292,8 @@ func newListener(hz, rate, mics int) *listener {
 
 // feed takes interleaved little-endian signed PCM, channels wide, width bytes a sample, the first
 // len(l.mics) channels microphones at full scale full, and calls out with each block's readings: the
-// microphone that hears the tone best for the carrier, and the one that sees the most movement.
+// microphone that hears the tone best for the carrier, the one that sees the most movement, and what
+// every microphone sees (mics), which the detector takes a vote of (detector.take).
 func (l *listener) feed(pcm []byte, channels, width int, full float32, out func(reading)) {
 	step := channels * width
 	for at := 0; at+step <= len(pcm); at += step {
@@ -312,10 +319,11 @@ func (l *listener) feed(pcm []byte, channels, width int, full float32, out func(
 		if !l.have[len(l.have)-1] {
 			continue
 		}
-		best := reading{carrier: math.Inf(-1), motion: math.Inf(-1)}
+		best := reading{carrier: math.Inf(-1), motion: math.Inf(-1), mics: make([]float64, len(l.got))}
 		for m := range l.got {
 			best.carrier = max(best.carrier, l.got[m].carrier)
 			best.motion = max(best.motion, l.got[m].motion)
+			best.mics[m] = l.got[m].motion
 			l.have[m] = false
 		}
 		out(best)

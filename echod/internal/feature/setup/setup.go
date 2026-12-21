@@ -43,8 +43,10 @@ const (
 
 	// pressWait is how long a browser waiting to be let in has to be answered by a press on the
 	// device, and holdOpen is how long the action button must be held to open the page on a device
-	// with no screen to ask from.
-	pressWait = 60 * time.Second
+	// with no screen to ask from. Three minutes, not one: an owner with a device rooms away, walking
+	// slowly, did not reach it in time (#1059). The answer still has to come from the device itself or
+	// from Home Assistant, so a longer wait lets nobody else in.
+	pressWait = 3 * time.Minute
 	holdOpen  = buttons.LongPress
 
 	// pressGrace is how long after the page has taken a press it still says the press was its own.
@@ -59,7 +61,7 @@ const (
 	sessions = 4
 
 	// tries is how many times a browser may ask and not be answered by a press before asking is
-	// refused for coolOff. Somebody at the device presses within the minute; anything else is either
+	// refused for coolOff. Somebody at the device presses within pressWait; anything else is either
 	// a mistake or a machine, and both can wait.
 	tries   = 5
 	coolOff = 10 * time.Minute
@@ -104,11 +106,20 @@ type Feature struct {
 
 	// tailnetOnly is "Setup page over the tailnet only" (tailnetonly.go).
 	tailnetOnly *esphome.Switch
+	// replyPlayer is "Replies play on", the page's Replies play on as a Home Assistant entity (replyplayer.go).
+	replyPlayer *esphome.Text
 	// https is the setup page over HTTPS (webtls.go).
 	https httpsEntities
 
 	// rejected are the forms the device refused, by session, for the page they come back to (stash.go).
 	rejected rejectedForms
+
+	// vwOpen counts active vendor-wake WebSocket handlers ahead of upgrade so concurrent requests
+	// cannot stack up before upload's job lock; vwCancels tracks each live upload by session token
+	// so signing out or closing the page ends it right away.
+	vwOpen    int
+	vwNextID  uint64
+	vwCancels map[string]map[uint64]context.CancelFunc
 }
 
 var (
@@ -160,6 +171,7 @@ func build() *Feature {
 	f.buildRemote()
 	f.buildTailnetOnly()
 	f.buildHTTPS()
+	f.buildReplyPlayer()
 	return f
 }
 
@@ -169,9 +181,9 @@ func (f *Feature) Entities() []esphome.Entity {
 	// Let in from Home Assistant and Setup page asking work in the device's own home on every device;
 	// Remote setup is the tailnet's, and a device with no Tailscale has nothing to offer it over.
 	if !hasTailnet() {
-		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking, f.https.sw, f.https.state}
+		return []esphome.Entity{f.sw, f.remote.btn, f.remote.asking, f.https.sw, f.https.state, f.replyPlayer}
 	}
-	return []esphome.Entity{f.sw, f.remote.sw, f.tailnetOnly, f.remote.btn, f.remote.asking, f.https.sw, f.https.state}
+	return []esphome.Entity{f.sw, f.remote.sw, f.tailnetOnly, f.remote.btn, f.remote.asking, f.https.sw, f.https.state, f.replyPlayer}
 }
 
 // On is whether the page is being served at all.
@@ -191,16 +203,19 @@ func (f *Feature) Open() {
 	now := time.Now()
 	f.mu.Lock()
 	fresh := !f.on(now)
+	var cancels []context.CancelFunc
 	if fresh {
 		f.openedAt = now
 		// A page that ran out on its own is closed by Run's next look, up to a tick later: opened again
 		// before then, it is still a new page, and the browsers let into the old one are not in this one.
 		clear(f.live)
+		cancels = f.cancelAllVendorWakeLocked()
 		f.waiting, f.waitingEnd = "", time.Time{}
 		slog.Info("setup page open", "idle", idle, "at most", life)
 	}
 	f.openUntil = now.Add(idle)
 	f.mu.Unlock()
+	callCancels(cancels)
 	if fresh {
 		// A page opened anew is this house's, whatever it was the last time it was up (remote.go), and
 		// nothing the last one asked for is kept for it.
@@ -221,7 +236,9 @@ func (f *Feature) Close() {
 	f.waiting, f.waitingEnd = "", time.Time{}
 	f.heldOpen = false
 	clear(f.live)
+	cancels := f.cancelAllVendorWakeLocked()
 	f.mu.Unlock()
+	callCancels(cancels)
 	f.rejected.drop("") // what was typed belongs to the sessions, and goes with them
 	alsoOnSaid.drop("")
 
@@ -243,7 +260,9 @@ func (f *Feature) leave(token string) {
 	f.mu.Lock()
 	delete(f.live, token)
 	delete(f.remote.sessions, token)
+	cancels := f.cancelVendorWakeTokenLocked(token)
 	f.mu.Unlock()
+	callCancels(cancels)
 	f.rejected.drop(token)
 	alsoOnSaid.drop(token)
 }
@@ -302,6 +321,15 @@ func (f *Feature) TookPress() bool {
 // network that wants a sign-in, the hold and the taps are the sign-in's, and a tap that let a browser
 // in, or a hold that opened the page to a hotel's network, would be a press meant for something else.
 func (f *Feature) button(e buttons.Event) {
+	if e.Name == buttons.SetupHold {
+		// A device with no action button (the Echo Pop) holds both volume keys for it: the action
+		// button's hold while the page is closed, and its tap, which lets a browser in, once it is open.
+		kind := buttons.Hold
+		if f.On() {
+			kind = buttons.Tap
+		}
+		e = buttons.Event{Name: buttons.Action, Kind: kind}
+	}
 	if e.Name != buttons.Action || buttons.Claimed(e) {
 		return
 	}
@@ -362,12 +390,14 @@ func (f *Feature) pressFor(asking string) bool {
 // admit lets in the browser asking, as pressFor says, and by says who did it, for the log.
 func (f *Feature) admit(asking, by string) bool {
 	now := time.Now()
+	var evictedCancels []context.CancelFunc
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if !f.on(now) || f.waiting == "" || now.After(f.waitingEnd) || (asking != "" && f.waiting != asking) {
+		f.mu.Unlock()
 		return false
 	}
 	if by == byHA && f.remote.away && f.waiting == f.remote.token && !f.remote.on.Load() && !web.TailnetOnlyActive() {
+		f.mu.Unlock()
 		return false // a browser from away, and Remote setup went off on the way here (remote.go)
 	}
 	if len(f.live) >= sessions {
@@ -379,6 +409,7 @@ func (f *Feature) admit(asking, by string) bool {
 			}
 		}
 		delete(f.live, oldest)
+		evictedCancels = f.cancelVendorWakeTokenLocked(oldest)
 		f.rejected.drop(oldest) // and what it typed
 		alsoOnSaid.drop(oldest)
 	}
@@ -388,6 +419,8 @@ func (f *Feature) admit(asking, by string) bool {
 	f.took = now
 	f.unanswered = 0 // a press clears the run
 	slog.Info("setup page: a browser was let in", "by", by)
+	f.mu.Unlock()
+	callCancels(evictedCancels)
 	return true
 }
 

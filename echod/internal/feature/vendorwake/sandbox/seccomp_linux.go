@@ -37,10 +37,10 @@ const (
 	seccompRetAllow uint32 = 0x7fff0000
 
 	// cloneNewMask covers every CLONE_NEW* namespace flag valid in clone(2):
-	// CLONE_NEWNS (0x20000), CLONE_NEWCGROUP (0x2000000), CLONE_NEWUTS (0x4000000),
-	// CLONE_NEWIPC (0x8000000), CLONE_NEWUSER (0x10000000), CLONE_NEWPID (0x20000000),
-	// CLONE_NEWNET (0x40000000).
-	cloneNewMask uint32 = 0x7e020000
+	// CLONE_NEWTIME (0x80), CLONE_NEWNS (0x20000), CLONE_NEWCGROUP (0x2000000),
+	// CLONE_NEWUTS (0x4000000), CLONE_NEWIPC (0x8000000), CLONE_NEWUSER (0x10000000),
+	// CLONE_NEWPID (0x20000000), CLONE_NEWNET (0x40000000).
+	cloneNewMask uint32 = 0x7e020080
 
 	// armIoctlRndGetEntCnt is RNDGETENTCNT, _IOR('R', 0x00, int).
 	armIoctlRndGetEntCnt uint32 = 0x80045200
@@ -116,11 +116,14 @@ const (
 	armSysSchedGetscheduler uint32 = 157
 	armSysSchedYield        uint32 = 158
 	armSysFutex             uint32 = 240
-	armSysSchedSetaffinity  uint32 = 241
-	armSysSchedGetaffinity  uint32 = 242
-	armSysRseq              uint32 = 398
-	armSysIoctl             uint32 = 54
-	armSysPersonality       uint32 = 136
+	// futex_time64: Go on 32-bit ARM uses it in place of futex on kernels 5.1 and later (the
+	// Show 8 2nd gen's 6.18 kernel runs 32-bit userspace), from runtime/os_linux32.go.
+	armSysFutexTime64      uint32 = 422
+	armSysSchedSetaffinity uint32 = 241
+	armSysSchedGetaffinity uint32 = 242
+	armSysRseq             uint32 = 398
+	armSysIoctl            uint32 = 54
+	armSysPersonality      uint32 = 136
 
 	// personality values the unit's linker sets (see the filter): PER_LINUX32, and the flag a 32-bit
 	// ARM kernel gives every process.
@@ -245,6 +248,7 @@ var armAllowedSyscalls = []armSyscallEntry{
 	{"sched_getscheduler", armSysSchedGetscheduler},
 	{"sched_yield", armSysSchedYield},
 	{"futex", armSysFutex},
+	{"futex_time64", armSysFutexTime64}, // Go before the exec on kernels 5.1 and later
 	{"sched_setaffinity", armSysSchedSetaffinity},
 	{"sched_getaffinity", armSysSchedGetaffinity},
 

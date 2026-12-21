@@ -6,6 +6,7 @@ later, and most of it is optional.
 
 Photos, weather, cameras, the screen and the settings lock are for devices with a screen: the Show
 and the Spot. On a Dot, steps 1, 5, 7, 10, 11 and 13 apply, and so does **Wi-Fi quiet hours**, under [Night](#night).
+An Echo Dot 4th gen with clock also has [its clock display](#the-clock-on-an-echo-dot-4th-gen-with-clock).
 
 In the examples the device is named `office`. Use your own device's name: the actions are
 `esphome.<node>_...` and the entities `switch.<node>_...` and so on.
@@ -14,6 +15,9 @@ The setup page, the camera stream and its ONVIF login, and a go2rtc server's log
 network over plain HTTP or RTSP, as most home devices' do: they are made for a home network you
 trust. Somebody on it who records a login can try passwords against it, so give each a long password
 you use nowhere else.
+
+If you filter outbound traffic, [What a TECHO5 device contacts on the internet](network.md) lists the
+hosts each feature uses and which can be turned off.
 
 ## First run
 
@@ -49,7 +53,11 @@ The steps:
   Settings later.
 - **Name and room:** the room goes to Home Assistant as the device's suggested area, so it lands in
   that room when it is added. Once Home Assistant has the device, rooms are changed there. Renaming
-  restarts the device's software, and first run comes back on the same step.
+  restarts the device's software, and first run comes back on the same step. The name also goes to
+  your router as the device's network name (its DHCP hostname), so the router's list of devices, and
+  its DNS if the router adds names there, shows it: lower case, with anything but letters a-z and
+  digits made a dash, so a device named Anna's room shows as anna-s-room. A device with no name yet
+  shows as techo5. A renamed device keeps telling the router its old name until it restarts or joins its Wi-Fi again: renaming restarts only the device's software, not the network client that sends the name.
 - **Home Assistant:** **Add it** lets Home Assistant add the device with nothing typed, for 15
   minutes (Home Assistant 2026.9 or later). It sets a new encryption key, so the one the installer
   printed stops working. **Type the key** shows the address, port and key, with a QR code to scan
@@ -113,7 +121,7 @@ screen, or on a Dot hold the action button. (On a device that is on Tailscale or
 network with **Network → Setup page over VPN only**; see
 [Tailscale](tailscale.md#setup-page-over-vpn-only).) It turns itself off again after seven minutes with nothing
 asked of it, or an hour after it opened. To let a browser in, choose **Ask to be let in** on the page,
-then answer at the device within a minute: tap **Allow** on a device with a screen, or press the action
+then answer at the device within three minutes: tap **Allow** on a device with a screen, or press the action
 button on one without. There's no password: the answer at the device is what proves you are there. If
 nobody answers, the page says so and offers to ask again.
 For a device out of reach, such as a Dot on a shelf, Home Assistant can answer instead: **Setup page
@@ -1354,10 +1362,10 @@ other Shows don't have the switches.
   microphones are muted, a red **Microphone off** pill sits at the top of a Show's screen and
   **MICROPHONE OFF** sits over the Spot's clock. Turn the switch off to leave that to the red light on a
   Show's mute button or to the Spot's red mute ring, which says it already; a lost Wi-Fi or Home
-  Assistant is still shown. The night clock never shows the pill either way. On the 2nd gen Show 8 on
-  TECHO5's kernel, a mute from Home Assistant or the screen doesn't light the red light, so the pill
-  always shows for it ([The microphone mute](install-athena.md#the-microphone-mute)). The Panel app has
-  no mute light, so it always shows it and doesn't have the switch.
+  Assistant is still shown. The night clock never shows the pill either way. On the 2nd gen Show 5 and
+  on the 2nd gen Show 8 on TECHO5's kernel, a mute from Home Assistant or the screen doesn't light the
+  red light, so the pill always shows for it ([The microphone mute](install.md#the-microphone-mute)).
+  The Panel app has no mute light, so it always shows it and doesn't have the switch.
 - **Camera dot** (Spot, in Home Assistant): **Whenever the camera runs** (the default) lights the green
   dot at the top of the rim for presence and person detection too, which stay on the device. **Only when
   watched** lights it only while a picture leaves the device: a stream, a camera page, or Home
@@ -1878,7 +1886,12 @@ Each wake word's own settings are on a sub-device of its own in Home Assistant, 
 - **Wake word threshold (playing)**: its independent threshold during playback (see above).
 - **Wake word tone**: the sound it makes when it wakes.
 - **Wake word effect**, **Thinking effect** and **Replying effect**: what the ring shows (the Dot
-  only: a Show or Spot has no ring).
+  only: a Show or Spot has no ring). With all three set to None for both wake words, and **Ring on
+  failure**, **Ring follows the room** and **Ring while muted** set to None too, a firmware update
+  also leaves the ring dark: no teal chase while it installs and no teal ring through the restart.
+  So does a start or restart: no walk while it waits for Home Assistant and no comet when it
+  connects (a Dot that still needs setting up still breathes orange). Otherwise the update ring and
+  the start-up ring show, dimmed during quiet hours.
 - **Reply delivery**: when the device starts on the answer, which always comes at full quality from the
   address Home Assistant serves it at. *Whole file* (the default) fetches it once the agent has
   written it, with a fixed cushion; *Streamed* does the same through the **Reply buffer** you set;
@@ -2020,6 +2033,11 @@ turned down while it speaks and carries on afterwards. The device uses its own H
 for this. Leave the box empty to go back to this device. Anything that is not a `media_player.` id is
 refused.
 
+The same setting is the **Replies play on** text entity in Home Assistant (a configuration entity, empty
+for this device), so an automation can send replies to another player only while it's on, for example an
+amplifier: set it to the player when the amplifier turns on and clear it when it turns off. A value the
+page would refuse changes nothing there either.
+
 What goes and what stays:
 
 - Replies from Home Assistant's voice assistant go to the player.
@@ -2148,12 +2166,15 @@ word's id (for example "Hey Jarvis", `hey_jarvis`) replaces the stock file under
 Home Assistant's Voice Support still matches it by id. Removing that upload brings the stock word
 back.
 
-A wake word the device is listening for can't be removed or replaced: pick another one first.
-Neither can one chosen as the [stop word](#two-wake-words-two-assistants), the [volume down
-word](#the-volume-down-word), the [volume up or next song word](#the-volume-up-and-next-song-words)
-or the [hang-up word](phone.md#a-hang-up-word), even while it's off (for being a wake word too, or
-with no music or call): set that word's list to **None**, **Stop** or another word first. The page
-says "listening for that wake word" in each case.
+A wake word the device is listening for can be replaced: send the new model with the same phrase and
+the device listens for it straight away, with nothing to choose in Home Assistant (the id stays the
+same). If the device can't load the new one, it goes on listening for the one before and the page
+says so (or, if that one won't load again either, says the word is off until you choose one again). It can't be removed while it's chosen: pick another one first. A word chosen as the [stop
+word](#two-wake-words-two-assistants), the [volume down word](#the-volume-down-word), the [volume up
+or next song word](#the-volume-up-and-next-song-words) or the [hang-up word](phone.md#a-hang-up-word)
+can be neither removed nor replaced, even while it's off (for being a wake word too, or with no music
+or call): set that word's list to **None**, **Stop** or another word first. To send a retrained word
+to several devices at once, use the [remote API](#11-the-remote-api).
 
 Or, through Home Assistant:
 
@@ -2163,6 +2184,54 @@ Or, through Home Assistant:
    only shows up after a restart; reloading the device's ESPHome entry is not enough.
 3. Pick the new wake word in the device's **Wake word** list, on the Assist satellite in Home
    Assistant. The device downloads it from Home Assistant and keeps it.
+
+### Alexa with Amazon's own engine
+
+**Alexa (Amazon's engine)** is one more choice of wake word on devices that have the wake engine
+helpers: "Alexa" heard by Amazon's own wake word engine instead of microWakeWord, run sandboxed on the
+device. TECHO5 ships none of Amazon's files and downloads none. The Echo Dots have it (a Dot that still
+has Fire OS on it copies the engine from its own Fire OS when you choose it,
+[#866](https://github.com/HuskerMinion/techo5/issues/866)), and from this release the Echo Show 5 1st
+and 2nd gen, Echo Show 8 1st and 2nd gen and Echo Spot have it too when you supply your own unit's Fire
+OS backup or update file.
+
+On a Show or Spot (or a Dot without its Fire OS), bring your own file on the setup page under the wake
+words: **Amazon's engine for Alexa: use your own Fire OS files**. The block shows only on images that
+have the wake engine helpers. Once it finishes, **Alexa (Amazon's engine)** becomes choosable in Home
+Assistant without a reboot. Choose one of these, then **Start**:
+
+- **This device's own Fire OS backup**: of its system, made before TECHO5 went on it (the
+  installer's backup, or a TWRP backup).
+- **Amazon's full update file for this model**: the `update-kindle-<model>-….bin` Amazon publishes
+  for it. Where to get it is up to you; TECHO5 doesn't point to one.
+
+The file must be for this model. The device checks the model the file names, both in the update's own
+details and in the system inside it, and refuses one made for another model with **This file is for
+athena; this is a cronos.** (the Fire OS names: cronos is the Echo Show 5 2nd gen, athena the Echo Show
+8 2nd gen). An incremental update, an encrypted backup or a file with no engine in it is refused too,
+and nothing is kept.
+
+**What it reads, and how long it takes.** The file stays in your browser: the device reads the parts it
+needs over your network, so keep the page open and the computer awake until it says **Done**. From a
+backup image it reads only tens of MB. An update file is large (about 1.4 GB for the Echo Show 5 2nd
+gen), and an Echo Show's is block-based, which the device reads through a few times: about 2.5 GB in all
+for that one, so allow several minutes on Wi-Fi. A file can be up to 4 GB. A job that has stopped
+reading the file stops after 20 minutes; one still reading it goes on, up to an hour after the setup
+page was opened.
+
+**Other Amazon wake words.** Once the engine is copied, the page lists the other words the file holds
+(Amazon, Computer, Echo and the rest, where your Fire OS has them) as a tick list. Tick the ones you want
+and copy them from the same file: each then becomes choosable, as **Amazon (Amazon's engine)** for
+example. Only the words you tick are copied, so a word the file holds but you didn't tick isn't offered.
+
+**What it keeps.** Only the engine (Amazon's wake word library, the libraries it needs and the system's
+linker), the "Alexa" models for US English and the device's language and the words you ticked, about 30
+to 65 MB with Alexa alone: in
+`/store/techo5/vendor-wake` on the Echo Dots, and in `/data/misc/techo5/vendor-wake` on the Echo Shows
+and Echo Spot (where `/store` is read-only at runtime). The file is read in a confined helper that can't
+write files or reach the network, the files it picks out are checked again before anything is kept, and
+nothing is sent anywhere else. A language whose model Amazon keeps in a shared folder (French and
+Italian on the Echo Show 5 2nd gen, for example) gets that model too.
 
 ### The volume down word
 
@@ -2434,7 +2503,8 @@ your own**, on a device with microphones.
   the floor they were judged by at the end of the log line (`floor=0.35`), and the cutoff in force when
   the word peaked (for a "stop" said just as an answer ends, the one for playback). While the device's own alarm, timer or
   reply sounds, the stop word's floor is 0.20 instead, and a near miss from there hushes the ring or turns the
-  reply down for a moment so the next "stop" is heard. Otherwise they are only listed and logged: they don't
+  reply down for a moment so the next "stop" is heard. A wake word's near miss over the reply doesn't turn it
+  down: with a voice close to the wake word, the reply itself can score as one. Otherwise they are only listed and logged: they don't
   duck the music or get kept as a wake clip, as a near miss from 0.5 up still does.
 - **Watch** draws each word's highest score in the last two seconds as a bar, with a line where its
   cutoff is, and adds what is heard as it happens. Scores just after a wake or an unmute, while the device
@@ -2897,7 +2967,7 @@ unknown.
 It holds its last reading while the device makes a sound of its own (an answer, music, an
 announcement, a ring) and for a second after, and through a voice request, a call or a talk through
 a camera, so the device's own voice and yours talking to it never show in it. It reads unknown while
-the microphones are muted (**Microphone mute** on, red light lit). If it stays unknown with the
+the microphones are muted (**Microphone mute** on). If it stays unknown with the
 microphones live, the device log says why each time the reason changes: look for `ambient noise has no
 reading`.
 
@@ -3020,6 +3090,18 @@ once, and on another network makes it that network's address.
 After a change the setup page is at the new address, and the browser has to be let in there again.
 Home Assistant follows the device by itself, about two minutes after the change: it first has to notice
 that the old connection is gone. To go back to DHCP, choose **Automatic**.
+
+### IPv6
+
+On a network with IPv6, the device's IPv6 addresses are on the setup page's **Status** tab and under
+**Network → Wi-Fi**, below the IPv4 address, and an Echo Show or Echo Spot shows the first one on the screen
+under Settings → Connections. A unique local address (`fd…`) comes first: it stays the same when the ISP
+changes the prefix. That address stays the same from one start to the next on the same network, so a Home
+Assistant that reaches the device only over IPv6 can be set up with it once (ESPHome integration, the address
+and port 6053) and finds it again after a restart. It is made from a secret the device makes the first time and
+keeps on its data partition, never from its hardware (MAC) address; erasing the data partition makes a new one.
+Connections the device opens itself use short-lived temporary addresses. An Echo Dot 2nd gen or an Echo 2nd gen on the 3.18
+kernel cannot do this, and keeps an address made from its MAC.
 
 ### Wi-Fi country
 
@@ -3154,6 +3236,42 @@ it is running, but can't answer a wake word yet. When Home Assistant connects, a
 goes dark. With no Home Assistant, the walk stops by itself after five minutes. For a Dot used without Home
 Assistant, such as an AirPlay speaker, turn the walk off on the setup page under **System → Ring while
 starting**. While first run is still to do, the ring breathes orange instead, for as long as it takes.
+During quiet hours all of it is dimmed, and with every ring effect set to None (see **Wake word effect**)
+there is no walk and no comet at all; the orange of first run still shows.
+
+### The clock on an Echo Dot 4th gen with clock
+
+The Echo Dot 4th gen with clock runs the Echo Dot 4th gen's build, and its LED clock is found when the
+device starts. It shows the time as hours and minutes with a steady colon, in the device's time zone,
+and dashes until the clock has been set from the network. The upper dot at the right-hand end is lit
+while a timer is running, and the lower one while an alarm is set (the next alarm, a snoozed one
+included; reminders are left out). While a timer runs, the clock shows the soonest one's time left
+instead of the time: minutes and seconds under an hour (*04:59*), hours and minutes from an hour up
+(*1:30*, with no leading zero). While a timer rings, it shows *00:00*, blinking once a second. Four
+settings in Home Assistant, under the device's configuration:
+
+- **Clock display** (a switch, on at first): off leaves the whole readout dark, dots and all.
+- **Clock display brightness** (1 to 100%, 40% at first): how bright the clock is; with adaptive
+  brightness on, how bright it gets in a well-lit room.
+- **Clock display adaptive brightness** (a switch, on at first): the clock follows the room's light from
+  the Dot's light sensor, at the brightness above from about 200 lux up and dimmer as the room gets
+  darker, down to the lowest level meant to stay visible in a dark room. The light is averaged over a
+  few seconds, so the clock follows a light switched on or off within a few seconds while a moment's
+  shadow barely moves it. The clock fades from one level to the next over a second, for this, quiet
+  hours and the brightness above alike. Off, the clock stays at the brightness above. On a unit whose
+  light sensor isn't found, it works as off, and the log says so.
+- **Clock format** (*12-hour* at first, or *24-hour*): *12-hour* leaves the hour's leading zero dark
+  (*9:05*), *24-hour* shows it (*09:05*). It is the same setting as a Show's clock format.
+
+During quiet hours the clock is dimmed to 15% of the brightness, as the ring's status lights are; with
+adaptive brightness on too, the dimmer of the two is used. Nothing dims it while a timer or an alarm
+rings.
+
+A Dot without the clock has none of these settings, and neither does one whose clock is on another LED
+chip than the TI LP5036 measured on one unit (2026-12-21): its clock stays dark. For a look at the
+readout itself, with SSH on, `echod tools clock show 12:34` writes it (`--timer` and `--alarm` light
+the dots), `echod tools clock walk` lights one LED at a time, and `echod tools clock off` darkens it.
+The daemon writes over it at its next change, within a minute while **Clock display** is on.
 
 ### Another Wi-Fi on an Echo Dot
 
@@ -3353,7 +3471,9 @@ screen) says so and is left alone, and so does one with sharing off.
 ## 11. The remote API
 
 For scripts and tools that are not Home Assistant. It reads what the device is and what its settings
-say, changes its everyday settings, and follows its log as it is written. It never changes a privacy or
+say, changes its everyday settings, follows its log as it is written, and takes a wake word of your
+own as the setup page does (which can change the model a chosen wake word listens with: see [Wake
+words over the API](#wake-words-over-the-api)). It never changes a privacy or
 security setting (SSH, the camera and screen pages, the setup page, Drop In, talking through cameras,
 recording takes of a word, the baby monitor, presence and gestures, sending the room to Home Assistant, keeping clips, calls, Bluetooth pairing and
 the proxy, AirPlay, Spotify Connect, DLNA, video, Sendspin, the settings lock, updates, restarts, camera
@@ -3408,6 +3528,7 @@ What it answers:
 | `GET /api/v1/deck` | The [Deck](deck.md) (Show only): its grid, pages and buttons, the paired computers and the apps each one's agent lists, and the actions, colors and limits a button can have. |
 | `PUT /api/v1/deck/pages/<n>` | Replaces page `<n>`'s buttons (counted from 0) with a JSON array of buttons; `<n>` one past the last page adds a page, up to 10. Answers the deck as `GET` does. |
 | `DELETE /api/v1/deck/pages/<n>` | Removes page `<n>`; the pages after it move up. Answers the deck as `GET` does. |
+| `POST /api/v1/wakewords` | Sends a [wake word of your own](#a-wake-word-of-your-own), as the setup page does: see [Wake words over the API](#wake-words-over-the-api). |
 
 The log has the device's name, serial number, Wi-Fi networks, Bluetooth devices, passwords and keys
 taken out, as the diagnostics download does, along with addresses and logins, and what was said and
@@ -3469,6 +3590,78 @@ types or runs a script on a computer: it is changed or removed on the setup page
 unchanged`, and nothing is saved. A page that is saved is written to the device's settings once. The
 settings lock (the screen's PIN) guards the settings on the screen, not the API: the API is guarded by
 its key.
+
+### Wake words over the API
+
+For somebody who trains their own wake word again and again, on several devices. `POST
+/api/v1/wakewords` takes the same two files as the setup page's **Add wake word**, as
+`multipart/form-data`: the `.json` as the field `manifest`, then the `.tflite` as `model`, at most
+16 KB and 1 MB. It is signed like every other request, over the whole body. The files are checked as
+the setup page checks them, and a word with the same phrase replaces the one sent before under the
+same id, even one the device is listening for: it listens for the new one straight away. If the new
+one won't load, the device puts the old one back and answers 400 saying it goes on listening for the
+old one; if the old one won't load again either, or can't be put back, the 400 says that word is off
+until a wake word is chosen again in Home Assistant. Sending the same two files again changes
+nothing. A word chosen as the stop, volume or hang-up word is not replaced. It answers:
+
+```json
+{"id": "hey_x", "phrase": "Hey X", "replaced": true, "listening": true}
+```
+
+`replaced` is whether it took the place of one under that id, and `listening` whether one of the
+device's wake words in Home Assistant is set to it. Anything wrong with the files is answered 400 (413
+for a body too big) with the reason in plain words. Home Assistant is made to read the device's list
+again once the device is idle.
+
+A device takes at most 6 wake words that change what it keeps in any hour; one more is answered 429,
+with a `Retry-After` header, and nothing is written. The same two files sent again are always taken and
+not counted. The body of a wake word has 30 seconds to arrive (other requests 10), and one that does not
+arrive in time is answered 408 but not counted toward the ten that turn an address away.
+
+This route is the one exception to what the API may change: replacing a word the device is listening
+for changes the model it listens with, at once, even though the wake word chosen in Home Assistant
+(its id) stays the same. It never chooses which word the device listens for: pick a new word in Home
+Assistant as usual.
+
+Sending `hey_x.json` and `hey_x.tflite` to several devices, with `call` changed to take a content type:
+
+```python
+import hashlib, hmac, secrets, time, urllib.request, uuid
+
+KEY = "the key from the setup page"  # each device has its own key
+DEVICES = {"http://192.168.x.y:8181": KEY}
+
+def call(device, key, method, path, body=b"", content_type=None):
+    secret = hmac.new(b"techo5-remote v1", key.encode(), hashlib.sha256).digest()
+    ts, nonce = str(int(time.time())), secrets.token_hex(12)
+    msg = "\n".join(["v1", method, path, ts, nonce, hashlib.sha256(body).hexdigest()]) + "\n"
+    sig = hmac.new(secret, msg.encode(), hashlib.sha256).hexdigest()
+    headers = {"X-Techo5-Remote": f"v1 {ts} {nonce} {sig}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(device + path, data=body or None, method=method, headers=headers)
+    with urllib.request.urlopen(req) as r:
+        return r.read()
+
+def form(manifest, model):
+    boundary = uuid.uuid4().hex
+    body = b""
+    for name, filename, data in (("manifest", "hey_x.json", manifest), ("model", "hey_x.tflite", model)):
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; "
+                 f"filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode()
+        body += data + b"\r\n"
+    body += f"--{boundary}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={boundary}"
+
+body, content_type = form(open("hey_x.json", "rb").read(), open("hey_x.tflite", "rb").read())
+for device, key in DEVICES.items():
+    print(device, call(device, key, "POST", "/api/v1/wakewords", body, content_type).decode())
+```
+
+If you would rather keep the word in Home Assistant, put both files in its `custom_wake_words`
+folder: after Home Assistant restarts, a device listening for that word fetches the new model under
+the same id by itself and listens for it. A copy sent from the setup page or this API under that id
+is never replaced by Home Assistant's, though: the one you sent stays until you remove it.
 
 ## 12. Reaching the device from away
 
@@ -3556,7 +3749,7 @@ button, and the Echo Input has only its action and mute buttons. The device acts
 Add-ons are programs others have made for TECHO5, such as
 [techo5-plex](https://github.com/HuskerMinion/techo5-plex), which makes a Show a player in Plex apps.
 They run on the device from userdata, so they outlast updates, and are installed, updated and removed
-on the setup page's **Add-ons** card (**System** tab). The card has three parts:
+on the setup page's **Add-ons** card (**System** tab). The card has four parts:
 
 - **Available:** the add-ons in TECHO5's catalog, each with its author, what it does, its version and
   the TECHO5 version it needs, a link to its own page, and what it asks for: the network ports it needs
@@ -3568,6 +3761,8 @@ on the setup page's **Add-ons** card (**System** tab). The card has three parts:
 - **Installed:** whether each one is running, how much it writes to the device's storage a day,
   **Start** and **Stop**, the last lines of its log, **Update** when the catalog has a newer version,
   **Remove**, and a link to its own page if it has one.
+- **Install your own add-on:** for an add-on that isn't in the catalog, from the address of its entry
+  ([Your own add-ons](#your-own-add-ons), below).
 - **Found on this device, not from the catalog:** programs started by hand from `rc.local` (below).
 
 Some companions run beside Home Assistant rather than on the device, and aren't on this card.
@@ -3603,7 +3798,8 @@ install is refused and the summary is asked for again.
 
 How the device runs them:
 
-- **Only from the catalog.** The catalog (`catalog.json` in
+- **Only from the catalog**, or an entry you give yourself ([Your own add-ons](#your-own-add-ons)).
+  The catalog (`catalog.json` in
   [techo5-addons](https://github.com/HuskerMinion/techo5-addons), published as `catalog-v2.json` and
   `catalog.json`, below) is signed with the
   same key as TECHO5's own releases, over text of its own so it can never pass for a firmware manifest,
@@ -3712,6 +3908,105 @@ go run ./cmd/mkcatalog -in catalog.json -sign-key my-source.key -out public -sou
 Keep the key file to yourself and out of the repository. The second command also prints what the source's link ends in
 (`#techo5-addons=…`): the address with that after it, as a QR code, is what a Show scans. A catalog is good for 30 days, so
 sign it again within them, with `-previous` naming the published `catalog-v2.json`.
+
+#### Your own add-ons
+
+**Install your own add-on**, on the same card, installs an add-on that isn't in the catalog: one you
+are writing, or one you want to try before asking for a listing
+([#966](https://github.com/HuskerMinion/techo5/issues/966)). You give it the address of the add-on's
+**entry**: one add-on written exactly as the catalog lists one (the same fields as an entry of
+`catalog.json` in [techo5-addons](https://github.com/HuskerMinion/techo5-addons)), hosted anywhere,
+your GitHub releases for example:
+
+```json
+{
+  "id": "my-addon",
+  "name": "My add-on",
+  "author": "you",
+  "summary": "What it does, in a line.",
+  "repo": "https://github.com/you/my-addon",
+  "versions": [{
+    "version": "0.1.0",
+    "min_techo5": {"show": "v1.6.73", "spot": "v1.6.73", "dot": "v1.6.73"},
+    "binaries": {
+      "arm": {"url": "https://github.com/you/my-addon/releases/download/v0.1.0/my-addon-arm", "sha256": "…", "size": 1234567}
+    },
+    "manifest": {"url": "https://github.com/you/my-addon/releases/download/v0.1.0/addon.json", "sha256": "…", "size": 321},
+    "ports": [{"proto": "tcp", "port": 32600, "why": "its page"}],
+    "root": false,
+    "memory_mb": 20,
+    "disk_mb": 5
+  }]
+}
+```
+
+**Look at it** fetches the entry and shows it the way the card shows a catalog add-on: its name, author
+and version, where it came from, the ports it asks for, every capability of the add-on API it uses,
+the extra files it downloads, and its memory and storage. Nothing is installed until you tick the box
+and press Install. It then installs like a catalog add-on: its program, its `addon.json` and its extra
+files are checked against the SHA-256 in the entry, it runs as a user of its own, only the ports it
+declares are opened, and every limit above applies (memory, storage, its log, its writes measured, an
+update tried for a minute first).
+
+What is different, because nobody has looked it over:
+
+- **It never runs as root.** An entry or an `addon.json` that asks for root is refused, and so is a port
+  below 1024, which only root can listen on. A device that could not run it as a user of its own
+  installs none.
+- **The warning says so.** Above the warning every install shows, the consent screen says: *This add-on
+  is not from TECHO5's catalog and has not been looked over. It comes from the address you gave, and
+  nobody but you vouches for it.*
+- **It is marked "Your own"** wherever it shows: on its row on the card, in the row's details with the
+  address of its entry, in Home Assistant (its update entity is named *Add-on name (your own)* and says
+  it is not from the catalog), and in the logs.
+- **Only from the setup page.** It is installed, checked for an update and updated only there. Home
+  Assistant can't install an update of it, even one that asks for nothing new, and no add-on can ask
+  for one. Nothing checks its address by itself: **Check its entry for an update** on its row fetches
+  the same address again, and a newer version in it is offered there, with the address it came from
+  and the start of the new program's SHA-256, so you see what Update would install. One that asks for more than you
+  agreed to (a port, a capability, a new or changed extra file) shows the consent screen again.
+- **Not an ID from the catalog.** An entry whose `id` the catalog already has is refused. If the catalog
+  lists the same ID later, yours keeps running, stays "Your own", and is never updated or replaced from
+  the catalog; its row says the catalog has it now. To move to the catalog's, remove yours without
+  ticking the box that deletes what it keeps, then install it from **Available**: its settings and what
+  it keeps carry over, as they are kept by ID. That is also how an add-on moves over once it is listed.
+  A device that has never fetched a catalog has nothing to compare with, and takes any ID.
+- **The address needs https**, checked against the certificate authorities TECHO5 comes with and a
+  [certificate authority of your own](#a-certificate-authority-of-your-own) if you saved one. Plain
+  `http://` works only for an address on your own network (a private, link-local or Tailscale address,
+  or a `.local` name that resolves to one), so you can serve the entry and the files from a laptop
+  while you work on it: `python3 -m http.server` in the folder is enough. Shared address space
+  (`100.64.0.0/10`, Tailscale's) counts as your network; IPv6 unique-local (`fc00::/7`) and link-local
+  (`fe80::/10`) addresses do too. The device itself, loopback and multicast never do. That is decided by the address
+  the device actually connects to, after every redirect, not by how the address is written, and an
+  https address is never redirected to plain http. An entry fetched over https has to name https
+  downloads, which may be anywhere, a server on your own network included; one fetched over plain
+  http from your network may name plain http ones there too.
+- **Its mark on the screen is its initials.** The catalog's reviewer chooses an add-on's icon; an
+  `icon` in your entry is read and not used.
+- **Everything else is as for an entry in the catalog.** The entry is read as a device on this build
+  reads an entry of `catalog-v2.json`: a version whose `requires` names a feature this build doesn't
+  have (`files`, `api1`, a level of the add-on API) or whose `min_techo5` for this kind of device is
+  newer than the device is left out, and an entry with no version left is refused, saying a newer
+  TECHO5 is needed. Its extra files (`"files"`, pinned in the entry) are fetched, checked and run as a
+  catalog add-on's are, and so are its `place` and `category`. If its `addon.json` declares the add-on
+  API (`"api"`), it gets its socket and every capability you agreed to, as a catalog add-on with the
+  same entry would, and nothing more ([addon-api.md](addon-api.md#trying-your-add-on-on-your-own-unit)).
+  It is refused anything a catalog add-on would be refused, on every kind of device that has the card.
+- **Not over a removed catalog add-on's things.** When you remove a catalog add-on and keep what it
+  stores, an entry of your own with the same ID is refused while those are there, even once the
+  catalog stops listing it: they may hold what it signed in with. What your own add-on kept is its
+  own, and comes back when you install it again.
+- **Not one of the programs found on the device.** *Found on this device, not from the catalog* lists
+  programs put on the device by hand, outside TECHO5's add-ons; an add-on of your own is not one of
+  them, is never listed there, and installing one leaves them as they are.
+
+The device remembers only that the add-on is your own and the address of its entry, in the add-on's own
+folder, in a file only TECHO5 itself can read; nothing is added to the device's settings or a settings
+file. Home Assistant sees only its name, its version, its update and that it is your own, never the
+address. Don't put a secret (a token, a signed link) in the entry's address if you can avoid it: the page,
+the logs and error messages show the address without its query (`?…`), but it is kept whole on the
+device to fetch from again.
 
 #### Getting an add-on listed
 

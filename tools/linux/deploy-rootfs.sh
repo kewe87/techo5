@@ -101,6 +101,14 @@ for c in fbprobe audioprobe rebootto btbridge; do
 	m=$ROOT; [ -d "$ROOT/echod/cmd/$c" ] && m=$ROOT/echod
 	(cd "$m" && "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/$c-arm" "./cmd/$c")
 done
+# Amazon's wake engine's sandbox launcher (cmd/vendorwake-exec, #866), static armv7 as on the Dots (TECHO5
+# tools/vendorwake/build.sh builds it the same way); pryon_stream, the C helper it runs, comes prebuilt (below).
+(cd "$ROOT/echod" && CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/vendorwake-exec-arm" ./cmd/vendorwake-exec)
+# The setup page's reader: the same extractor as WebAssembly, run in the owner's browser so a large Fire OS
+# file is read on the owner's computer (cmd/vendorwake-wasm), with Go's loader for it.
+(cd "$ROOT/echod" && GOOS=js GOARCH=wasm GOARM= CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o "$ROOT/bin/vendorwake.wasm" ./cmd/vendorwake-wasm)
+gzip -9 -n -f "$ROOT/bin/vendorwake.wasm"
+cp "$("$GO" env GOROOT)/lib/wasm/wasm_exec.js" "$ROOT/bin/wasm_exec.js"
 # panelprobe talks to the MT8163 vendor kernel's Panel Master, which answers only a 64-bit caller, so it
 # is the one tool built for arm64 (64-bit on every board but an athena still on Amazon's 32-bit kernel, where it
 # does not run; only the MT8163 boards have Panel Master at all). It is for #494.
@@ -153,6 +161,24 @@ athena|skylight|thinksmart|cronos618)
 	[ "$(od -An -tx1 -j4 -N1 "$F64" | tr -d ' ')" = 02 ] && [ "$(od -An -tu2 -j18 -N2 "$F64" | tr -d ' ')" = 183 ] 		&& ! grep -q 'ld-musl-\|ld-linux-' "$F64" 		|| { echo "bin/techo5-ffmpeg-arm64 is not a static aarch64 binary: build it with tools/linux/build-ffmpeg-arm64.sh" >&2; exit 1; }
 	cp "$F64" "$STAGE/bin/techo5-ffmpeg64"
 	echo "== ffmpeg64: sha256 $(sha256sum "$F64" | cut -d' ' -f1)"
+	;;
+esac
+# Amazon's wake engine (#866): the Shows and the Spot run it from the owner's own Fire OS backup or update
+# file, as the Dots do from their Fire OS, so their images carry the two helpers in /usr/local/lib/techo5:
+# pryon_stream (C, built with the Android NDK by tools/vendorwake/build.sh; prebuilt here as bin/pryon_stream-arm)
+# and vendorwake-exec (Go, built above). Only the boards with an Amazon engine to run carry them: the MT8163
+# Shows and the Spot (no T5_BOARD in their overlay), athena and cronos618; not the Skylight or the ThinkSmart.
+case "$board" in ""|athena|cronos618)
+	P=$ROOT/bin/pryon_stream-arm
+	[ -e "$P" ] || { echo "bin/pryon_stream-arm is missing: build it with tools/vendorwake/build.sh (needs the Android NDK) and copy out/pryon_stream there" >&2; exit 1; }
+	# An ELF32 for ARM (class 1, e_machine 40): Amazon's engine on these boards is 32-bit.
+	[ "$(od -An -tx1 -j4 -N1 "$P" | tr -d ' ')" = 01 ] && [ "$(od -An -tu2 -j18 -N2 "$P" | tr -d ' ')" = 40 ] \
+		|| { echo "bin/pryon_stream-arm is not an armv7 binary: build it with tools/vendorwake/build.sh" >&2; exit 1; }
+	mkdir -p "$STAGE/bin/vendorwake"
+	cp "$P" "$STAGE/bin/vendorwake/pryon_stream"
+	cp "$ROOT/bin/vendorwake-exec-arm" "$STAGE/bin/vendorwake/vendorwake-exec"
+	cp "$ROOT/bin/vendorwake.wasm.gz" "$ROOT/bin/wasm_exec.js" "$STAGE/bin/vendorwake/"
+	echo "== vendor wake: pryon_stream sha256 $(sha256sum "$P" | cut -d' ' -f1)"
 	;;
 esac
 # athena's, the Skylight's and the 6.18 Show 5 2nd gen's (cronos618) GPU helper and the lean Mesa it loads (tools/gpu/build.sh and

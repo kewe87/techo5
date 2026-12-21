@@ -216,12 +216,15 @@ export KBUILD_BUILD_USER=techo5 KBUILD_BUILD_HOST=mt8163-build
 # Fixed timestamp for reproducible builds; bump whenever patches, DTS, or config change.
 export KBUILD_BUILD_TIMESTAMP="2026-12-12 10:00:00 UTC"
 # The "#N" of /proc/version and `uname -v` is a build id: a number made from a hash of what the kernel is
-# built from (source tarball hash, board, compiler family, every patch and device tree, the FINAL .config
+# built from (source tarball hash, board, compiler family, every patch, the FINAL .config
 # (every fragment merged, whichever variant this is) and, for the cronos Wi-Fi module, the Amazon MT7668
 # source tree), so it is the same for the same inputs and differs exactly when the kernel or its modules
 # do. Two 6.18 builds share the release string and CONFIG_MODVERSIONS is off, so this is what tells a slot's
 # modules which kernel they belong to (etc/techo5/kernel-build, checked by the release init, the updater and
-# deploy-rootfs.sh). 1 is the old fixed value of kernels built before this; ids start at 1000. The id is also
+# deploy-rootfs.sh). The device trees are not in it: they change only the DTBs, never the kernel or its
+# modules, and every board's trees are here, so a change to one board's tree would otherwise give every
+# board's kernel a new id and part its modules from it. 1 is the old fixed value of kernels built before
+# this; ids start at 1000. The id is also
 # written into the source tarball (techo5-kernel-build), which rebuild-from-source.sh uses: the tarball has
 # neither the patches nor the Amazon source to hash.
 kernel_build_id() { # <final .config>
@@ -229,7 +232,7 @@ kernel_build_id() { # <final .config>
 	[ -n "$amz" ] || amz=$REPO/build/refs/amz-mt7668/p
 	h=$({
 		echo "$KSHA256 $BOARD llvm=$USE_LLVM"
-		cat "$HERE"/patches/*.patch "$HERE"/dts/*.dtsi "$HERE"/dts/*.dts "$1"
+		cat "$HERE"/patches/*.patch "$1"
 		if [ "$BOARD" = cronos ] && [ -d "$amz" ]; then
 			(cd "$amz" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
 		fi
@@ -426,10 +429,15 @@ else
 	fi
 	if [ -n "$EFF_AMZSRC" ]; then
 		AMZ_TARBALL=${AMZ_TARBALL:-Echo_Show_5_2nd_Gen_src-6.5.7.1-20251112.tar.bz2}
+		# cronos ships the module in its 6.18 rootfs: its complete source (the patched driver tree as compiled)
+		# goes beside it, for the release to publish (release.ps1 -Cronos618WifiSource).
+		WIFI_SRC_ARGS=()
+		[ "$BOARD" = cronos ] && WIFI_SRC_ARGS=(-s "$OUT/mt76x8_wlan-$BOARD-source.tar.xz")
 		BOARD="$BOARD" ARCH=arm64 LLVM="$USE_LLVM" KOUT="$KTREE" AMZSRC="$EFF_AMZSRC" AMZ_TARBALL="$AMZ_TARBALL" \
 			JOBS="$JOBS" "$REPO/tools/linux/mainline/mt7668/build-modules.sh" \
-			-o "$OUT/modules" -t "$OUT/modules-$BOARD.tar.gz"
+			-o "$OUT/modules" -t "$OUT/modules-$BOARD.tar.gz" "${WIFI_SRC_ARGS[@]}"
 		EXTRA_SUM_FILES+=("modules-$BOARD.tar.gz")
+		[ "$BOARD" = cronos ] && EXTRA_SUM_FILES+=("mt76x8_wlan-$BOARD-source.tar.xz")
 	fi
 fi
 
@@ -459,9 +467,21 @@ if [ "$BOARD" = cronos ] && [ -n "${EFF_AMZSRC:-}" ]; then
 	[ -f "$vko" ] || { echo "$vko was not built (CONFIG_VIDEO_MEDIATEK_MT8163_VCODEC_LEGACY=m)" >&2; exit 1; }
 	"${STRIP_KO[@]}" -o "$RMOD/lib/modules/$KREL/extra/mtk-vcodec-legacy.ko" "$vko"
 	chmod 0644 "$RMOD/lib/modules/$KREL/extra/"*.ko
+	# The Wi-Fi module's notice: MediaTek's license header (dual GPL-2.0 / BSD, whose BSD side asks for the
+	# notice with a binary) and README.TECHO5 from its source tarball, which says where its source is.
+	WSRC=$OUT/mt76x8_wlan-$BOARD-source.tar.xz
+	[ -f "$WSRC" ] || { echo "no $WSRC: build-modules.sh -s writes it" >&2; exit 1; }
+	L=$RMOD/usr/share/licenses/mt76x8_wlan
+	mkdir -p "$L"
+	tar -xJOf "$WSRC" "mt76x8_wlan-$BOARD-source/README.TECHO5" > "$L/README.TECHO5"
+	tar -xJOf "$WSRC" "mt76x8_wlan-$BOARD-source/driver/os/linux/gl_init.c" |
+		awk 'done{next} /^\/\*/{on=1} on{print} on&&/\*\//{done=1}' > "$L/LICENSE"
+	grep -q 'BSD LICENSE' "$L/LICENSE" && grep -q 'GNU General Public License' "$L/LICENSE" ||
+		{ echo "the MT7668 driver's license header (os/linux/gl_init.c) is not the dual GPL-2.0/BSD one" >&2; exit 1; }
+	chmod 0644 "$L/README.TECHO5" "$L/LICENSE"
 	find "$RMOD" -type d -exec chmod 0755 {} +
 	LC_ALL=C tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$KBUILD_BUILD_TIMESTAMP" \
-		--format=gnu -cf - -C "$RMOD" etc lib | gzip -n -9 > "$OUT/rootfs-modules-$BOARD.tar.gz"
+		--format=gnu -cf - -C "$RMOD" etc lib usr | gzip -n -9 > "$OUT/rootfs-modules-$BOARD.tar.gz"
 	EXTRA_SUM_FILES+=("rootfs-modules-$BOARD.tar.gz")
 	rm -rf "$RMOD"
 fi
@@ -471,7 +491,7 @@ cat "$OUT/Image.gz" "$DTB_OUT" > "$OUT/Image.gz-dtb"
 
 esc() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
 bin_pat="/home/|$(esc "$WORK")|$(esc "$KTREE")"
-if grep -aoE "$bin_pat" "$OUT/Image" | head -n 5 | grep -q .; then
+if grep -aqE "$bin_pat" "$OUT/Image"; then
 	echo "FAIL: $OUT/Image contains host build path strings" >&2
 	exit 1
 fi
@@ -660,7 +680,7 @@ build_variant() {
 	KREL=$(cat include/config/kernel.release)
 	cp arch/arm64/boot/Image "$OUT/Image-$name"
 	cp arch/arm64/boot/Image.gz "$OUT/Image-$name.gz"
-	if grep -aoE "$bin_pat" "$OUT/Image-$name" | head -n 5 | grep -q .; then
+	if grep -aqE "$bin_pat" "$OUT/Image-$name"; then
 		echo "FAIL: $OUT/Image-$name contains host build path strings" >&2
 		exit 1
 	fi

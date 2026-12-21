@@ -50,6 +50,14 @@ func main() {
 			fmt.Fprintf(os.Stderr, "vendorwake-exec adopt: %v\n", err)
 			os.Exit(1)
 		}
+	case "extract":
+		if err := runExtract(os.Args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				os.Exit(0)
+			}
+			fmt.Fprintf(os.Stderr, "vendorwake-exec extract: %v\n", err)
+			os.Exit(1)
+		}
 	case "-h", "--help", "help":
 		printUsage(os.Stdout)
 	default:
@@ -67,9 +75,12 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 	fmt.Fprintln(w, "      Stream a 16 kHz mono 16-bit PCM WAV file through the sandboxed Pryon helper.")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--dry-run]")
+	fmt.Fprintln(w, "  vendorwake-exec adopt --system DIR --store DIR [--locales L1,L2] [--words W1,W2] [--dry-run]")
 	fmt.Fprintln(w, "      Copy the engine from a read-only Fire OS /system into <store>/vendor-wake (as echod tools")
 	fmt.Fprintln(w, "      vendor-wake-adopt does, without starting a second echod beside the daemon).")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "  vendorwake-exec extract")
+	fmt.Fprintln(w, "      Internal confined parser child (reads range requests on fd 3, streams staged files on fd 4).")
 }
 
 // runAdopt is echod tools vendor-wake-adopt in the small launcher, for the copy made while the daemon
@@ -80,6 +91,7 @@ func runAdopt(args []string, out io.Writer) error {
 	system := fs.String("system", "", "mounted Fire OS /system directory (read-only)")
 	store := fs.String("store", "", "writable device store directory")
 	locales := fs.String("locales", "", "extra comma-separated locales to adopt alongside en-US")
+	words := fs.String("words", "", "comma-separated words besides Alexa to copy (keyword folder names such as COMPUTER); the words the store holds are kept")
 	dryRun := fs.Bool("dry-run", false, "plan and verify without writing to --store")
 	build := fs.String("techo5-build", os.Getenv("TECHO5_BUILD"), "TECHO5 build string for the manifest (default: $TECHO5_BUILD, which echod sets)")
 	if err := fs.Parse(args); err != nil {
@@ -94,13 +106,25 @@ func runAdopt(args []string, out io.Writer) error {
 			ls = append(ls, l)
 		}
 	}
-	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, DryRun: *dryRun, TECHO5Build: *build})
+	var ws []string
+	for _, w := range strings.Split(*words, ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			ws = append(ws, w)
+		}
+	}
+	res, err := vendorwake.Adopt(vendorwake.Options{SystemDir: *system, StoreDir: *store, Locales: ls, Words: ws, DryRun: *dryRun, TECHO5Build: *build})
 	if err != nil {
 		return err
 	}
 	if !res.Found {
 		fmt.Fprintln(out, "no Pryon in this firmware")
 		return nil
+	}
+	if !res.DryRun {
+		// The setup page offers these to tick (the unit's own Fire OS, a Dot).
+		if err := vendorwake.RecordFoundWords(*store, res.FoundWords); err != nil {
+			fmt.Fprintf(out, "vendor-wake: warning: could not record the words found: %v\n", err)
+		}
 	}
 	action := "adopted"
 	switch {
@@ -109,8 +133,12 @@ func runAdopt(args []string, out io.Writer) error {
 	case res.DryRun:
 		action = "dry-run (would adopt)"
 	}
-	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, build %s\n",
-		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), res.BuildID)
+	fmt.Fprintf(out, "vendor-wake: %s: %d files, %d bytes, locales %s, words %s, found words %s, build %s, pryon_sha256 %s, linker_sha256 %s\n",
+		action, res.Files, res.Bytes, strings.Join(res.Locales, ","), strings.Join(res.Words, ","), strings.Join(res.FoundWords, ","), res.BuildID, res.PryonSHA256, res.LinkerSHA256)
+	if res.UnseenBuild {
+		fmt.Fprintf(out, "vendor-wake: warning: libpryon.so/linker build not seen before (pryon_sha256=%s linker_sha256=%s)\n",
+			res.PryonSHA256, res.LinkerSHA256)
+	}
 	return nil
 }
 
@@ -125,6 +153,7 @@ type testOptions struct {
 	noMemoryLimit    bool
 	verbose          bool
 	realtime         bool
+	words            []string
 	trace            bool
 	seccompLog       bool
 }
@@ -148,6 +177,7 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	fs.StringVar(&opts.execPath, "exec", "", "path to vendorwake-exec binary (defaults to this executable)")
 	fs.StringVar(&opts.wavPath, "wav", "", "path to a 16 kHz mono 16-bit PCM WAV file (required)")
 	fs.StringVar(&opts.locale, "locale", "en-US", "keyword model locale inside vendor-wake/")
+	wordsFlag := fs.String("words", "ALEXA", fmt.Sprintf("comma-separated words to run at once in the one helper (folder names such as ALEXA,COMPUTER; at most %d)", sandbox.MaxModelSets))
 	fs.IntVar(&opts.uid, "uid", sandbox.DefaultUID, fmt.Sprintf("unprivileged numeric UID/GID for the sandboxed helper (%d-%d)", sandbox.ReservedUIDMin, sandbox.ReservedUIDMax))
 	fs.IntVar(&asLimitMB, "as-limit-mb", defaultASLimitMB, fmt.Sprintf("RLIMIT_AS cap in MiB for pryon_stream (0 = no RLIMIT_AS, max %d)", maxASLimitMB))
 	fs.BoolVar(&opts.trace, "trace", false, "enable sandbox launcher and helper step tracing on stderr (also VENDORWAKE_TRACE=1)")
@@ -155,7 +185,7 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	fs.BoolVar(&opts.realtime, "realtime", false, "stream at real-time pace (20 ms per chunk) instead of as fast as the helper reads")
 
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
+		fmt.Fprintln(stderr, "Usage: vendorwake-exec test --store DIR --wav FILE [--helper PATH] [--locale LOCALE] [--words ALEXA,COMPUTER] [--uid UID] [--as-limit-mb MB] [--trace] [--verbose]")
 		fmt.Fprintln(stderr, "")
 		fmt.Fprintln(stderr, "Spawns the sandboxed pryon_stream helper using adopted files from --store,")
 		fmt.Fprintln(stderr, "streams a 16 kHz mono 16-bit PCM WAV file in 20 ms chunks, faster than real time unless")
@@ -180,6 +210,14 @@ func parseTestFlags(args []string, stderr io.Writer) (testOptions, error) {
 	}
 	if opts.wavPath == "" {
 		return testOptions{}, errors.New("--wav is required")
+	}
+	for _, w := range strings.Split(*wordsFlag, ",") {
+		if w = strings.TrimSpace(w); w != "" {
+			opts.words = append(opts.words, w)
+		}
+	}
+	if len(opts.words) == 0 || len(opts.words) > sandbox.MaxModelSets {
+		return testOptions{}, fmt.Errorf("--words takes 1 to %d words, got %d", sandbox.MaxModelSets, len(opts.words))
 	}
 	if err := sandbox.ValidateReservedID("--uid", opts.uid); err != nil {
 		return testOptions{}, err
@@ -224,9 +262,13 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "warning: VENDORWAKE_SECCOMP_LOG=1 enabled; seccomp will log and allow unlisted syscalls")
 	}
 
-	manifest, err := sandbox.DefaultManifest(opts.locale)
-	if err != nil {
-		return err
+	var manifests []string
+	for _, w := range opts.words {
+		m, err := sandbox.WordManifest(opts.locale, w)
+		if err != nil {
+			return err
+		}
+		manifests = append(manifests, m)
 	}
 
 	samples, err := sandbox.ReadWAVPCM16(opts.wavPath)
@@ -241,7 +283,8 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 		Store:            opts.storeDir,
 		HelperPath:       opts.helperPath,
 		ExecPath:         execPath,
-		Manifest:         manifest,
+		Manifest:         manifests[0],
+		ExtraManifests:   manifests[1:],
 		UID:              opts.uid,
 		GID:              opts.uid,
 		MemoryLimitBytes: opts.memoryLimitBytes,
@@ -255,8 +298,8 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 	}
 
 	durationSec := float64(len(samples)) / float64(sandbox.SampleRate)
-	fmt.Fprintf(stdout, "%s: %d samples (%.2fs at %d Hz), locale %s, uid %d\n",
-		opts.wavPath, len(samples), durationSec, sandbox.SampleRate, opts.locale, opts.uid)
+	fmt.Fprintf(stdout, "%s: %d samples (%.2fs at %d Hz), locale %s, words %s, uid %d\n",
+		opts.wavPath, len(samples), durationSec, sandbox.SampleRate, opts.locale, strings.Join(opts.words, ","), opts.uid)
 
 	var (
 		accepts    int
@@ -280,8 +323,12 @@ func runTest(args []string, stdout, stderr io.Writer) error {
 			}
 			beginSec := float64(det.Begin) / float64(sandbox.SampleRate)
 			endSec := float64(det.End) / float64(sandbox.SampleRate)
-			fmt.Fprintf(stdout, "  %-9s keyword=%q type=%d begin=%.3fs end=%.3fs (samples %d..%d)\n",
-				kind, det.Keyword, det.Type, beginSec, endSec, det.Begin, det.End)
+			set := "?"
+			if det.Set >= 0 && det.Set < len(opts.words) {
+				set = opts.words[det.Set]
+			}
+			fmt.Fprintf(stdout, "  %-9s keyword=%q type=%d begin=%.3fs end=%.3fs (samples %d..%d) set=%s\n",
+				kind, det.Keyword, det.Type, beginSec, endSec, det.Begin, det.End, set)
 		}
 	}()
 

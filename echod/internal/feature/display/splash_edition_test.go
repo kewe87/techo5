@@ -15,7 +15,7 @@ import (
 // splashFrame draws the splash of a panel w by h at elapsed, and where the edition line goes under it.
 func splashFrame(t *testing.T, w, h int, elapsedSeconds float64) (*renderer, *splash) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	r := newRenderer(image.NewRGBA(image.Rect(0, 0, w, h)))
 	s := newSplash(w, h)
 	if s == nil {
@@ -83,7 +83,7 @@ func TestTheSplashNamesTheEditionUnderTheWordmark(t *testing.T) {
 
 // The line wears the Jarvis skin's cyan when that skin is on.
 func TestTheEditionLineIsCyanInTheJarvisSkin(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if got := editionColor(); got != teal {
 		t.Errorf("no skin: %v, want the splash's teal %v", got, teal)
 	}

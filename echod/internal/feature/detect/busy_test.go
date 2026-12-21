@@ -97,3 +97,49 @@ func TestWakeBusyBeginTwiceIsOneIndication(t *testing.T) {
 		t.Error("still showing after the slot scored")
 	}
 }
+
+// The microphones cut while a selection warms up (techo5-dot#142: every start with them muted): the
+// engines are down and score nothing, so the ring stops rather than walking for its full minute.
+func TestWakeBusyStopsWhenTheMicrophonesAreCut(t *testing.T) {
+	w, busy := fixture(t, warm{})
+
+	w.begin()
+	w.waitFor([]int{0, 1})
+	w.quiet()
+	if busy.Running() {
+		t.Error("still showing with the engines down for a cut microphone")
+	}
+
+	// Cut while the selection was still being acted on: the slots it then names are not waited for.
+	quieted := false
+	w = newWakeBusy(busy, func(int) bool { return quieted })
+	w.begin()
+	quieted = true
+	w.quiet()
+	w.waitFor([]int{0})
+	if busy.Running() {
+		t.Error("waiting on a slot whose engine is down")
+	}
+}
+
+// A start that comes back muted: the load names its slots first and the mute is read after it, with no
+// change of mute to tell anyone (techo5-dot#142). The read goes through the same quietFor as a change,
+// so the warm-up the load began does not wait on engines that are down.
+func TestWakeBusyEndsOnAStartThatComesBackMuted(t *testing.T) {
+	e := New(2, nil)
+	busy := led.NewDriver(nil).Busy()
+	d := &Detect{engine: e, busy: newWakeBusy(busy, func(slot int) bool { return e.Ready(slot) || e.Quieted() })}
+
+	d.busy.begin()
+	d.busy.waitFor([]int{0})
+	if !busy.Running() {
+		t.Fatal("nothing showing while the loaded slot warms up")
+	}
+	d.quietFor(true)
+	if busy.Running() {
+		t.Error("warm-up still showing after the start read the microphones as cut")
+	}
+	if !e.Quieted() {
+		t.Error("engines not quieted for the cut microphones")
+	}
+}

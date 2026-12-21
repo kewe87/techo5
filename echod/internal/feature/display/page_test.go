@@ -27,7 +27,7 @@ var pageTestTime = time.Date(2026, 12, 14, 14, 7, 0, 0, time.Local)
 // useCommand makes the screen a Show 8 in the Jarvis skin: the layout "command" is in force.
 func useCommand(t *testing.T) {
 	t.Helper()
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	keepPalette(t)
 	was, wasPreview := show8Clock, skinPreview
 	show8Clock = func() bool { return true }

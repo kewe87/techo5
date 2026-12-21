@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -63,6 +64,11 @@ type Manifest struct {
 	// catalog entry says the same (Version.Looks), which infers "look1" in requires.
 	Looks bool `json:"looks,omitempty"`
 
+	// Place ("place1") is the page of the device in Home Assistant its entities and command buttons go
+	// on (addonapi.Pages); without it they are on the device's own page. Only a catalog entry that says
+	// the same (Version.Place) gives it.
+	Place string `json:"place,omitempty"`
+
 	// API is the add-on API level it speaks (pkg/addonapi), 0 for none: with one, the daemon makes it a
 	// socket and names it in TECHO5_ADDON_API. Capabilities are what it uses of the API, each a line on
 	// the consent screen; Commands, Settings and Entities declare what the capabilities of those names
@@ -102,8 +108,28 @@ func ParseManifest(b []byte) (Manifest, error) {
 	if err := decodeStrict(b, &m); err != nil {
 		return m, fmt.Errorf("addon.json: %w", err)
 	}
+	// "" and null read as no category here, but older firmware refuses the key whatever it holds,
+	// and Matches would not ask for category1.
+	var raw struct {
+		Place    json.RawMessage              `json:"place"`
+		Entities []map[string]json.RawMessage `json:"entities"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return m, fmt.Errorf("addon.json: %w", err)
+	}
+	if emptyValue(raw.Place) {
+		return m, errors.New(`addon.json: "place" is empty; leave the key out`)
+	}
+	for i, e := range raw.Entities {
+		if v, ok := e["category"]; ok && emptyValue(v) {
+			return m, fmt.Errorf("addon.json: the entity %s has an empty category; leave the key out", m.Entities[i].Ref())
+		}
+	}
 	return m, m.Valid()
 }
+
+// emptyValue is a key that is there and says nothing: "" or null.
+func emptyValue(v json.RawMessage) bool { return string(v) == `""` || string(v) == "null" }
 
 // Valid checks a manifest on its own terms.
 func (m Manifest) Valid() error {
@@ -128,6 +154,10 @@ func (m Manifest) Valid() error {
 		return errors.New(`addon.json: "face" is for an add-on with the screen.face capability`)
 	case m.Looks && !slices.Contains(m.Capabilities, addonapi.CapScreenFace) && !slices.Contains(m.Capabilities, addonapi.CapScreenFull):
 		return fmt.Errorf(`addon.json: "looks" is for an add-on with %s or %s`, addonapi.CapScreenFace, addonapi.CapScreenFull)
+	case m.Place != "" && !slices.Contains(addonapi.Pages, m.Place):
+		return fmt.Errorf("addon.json: the place %q is not one of %s", m.Place, strings.Join(addonapi.Pages, ", "))
+	case m.Place != "" && len(m.Entities) == 0 && len(m.Commands) == 0:
+		return errors.New(`addon.json: "place" is for an add-on with entities or commands`)
 	case len(m.StandsIn) > 0 && !slices.Contains(m.Capabilities, addonapi.CapScreenStandIn):
 		return fmt.Errorf(`addon.json: "stands_in" is for an add-on with the %s capability`, addonapi.CapScreenStandIn)
 	case slices.Contains(m.Capabilities, addonapi.CapScreenStandIn) && len(m.StandsIn) == 0:
@@ -195,6 +225,10 @@ func (m Manifest) Matches(id string, v Version, arch string) error {
 		return errors.New("addon.json and the catalog differ on whether its tile is in the drawer")
 	case m.Looks != v.Looks:
 		return errors.New("addon.json and the catalog differ on whether it uses picture layouts (looks)")
+	case m.Place != v.Place:
+		return fmt.Errorf("addon.json places the add-on on %q, and the catalog on %q", m.Place, v.Place)
+	case !slices.Contains(v.Requires, addonapi.LevelCategory1) && slices.ContainsFunc(m.Entities, func(e addonapi.Entity) bool { return e.Category != "" }):
+		return fmt.Errorf("addon.json gives entities a category, and the catalog does not require %s", addonapi.LevelCategory1)
 	case !sameSet(m.StandsIn, v.StandsIn):
 		return fmt.Errorf("addon.json stands in for other pages (%s) than the catalog lists (%s)",
 			listOrNone(m.StandsIn), listOrNone(v.StandsIn))
@@ -349,6 +383,10 @@ func ValidCapabilities(caps []string) error {
 	// What is done with an answer's entities is done from the add-on's page, with those it was told of.
 	if slices.Contains(caps, addonapi.CapAnswerControl) && (!slices.Contains(caps, addonapi.CapAnswerEntities) || !slices.Contains(caps, addonapi.CapScreen)) {
 		return fmt.Errorf("the capability %s needs %s and %s", addonapi.CapAnswerControl, addonapi.CapAnswerEntities, addonapi.CapScreen)
+	}
+	// Sounds the owner uploads are played with sound.play, so they come with the sound capability.
+	if slices.Contains(caps, addonapi.CapSoundUpload) && !slices.Contains(caps, addonapi.CapSound) {
+		return fmt.Errorf("the capability %s needs %s", addonapi.CapSoundUpload, addonapi.CapSound)
 	}
 	// Add-on wake word detection runs over the mic1 audio stream, so wake.detect requires mic.listen
 	// and never stands on its own.

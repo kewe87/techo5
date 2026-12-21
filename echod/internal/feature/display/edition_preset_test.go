@@ -16,7 +16,7 @@ import (
 // check: each has to be something this build offers, or a device would be set to a skin, a turn screen,
 // a clock, a theme or a font that reads as none.
 func TestTheEditionsPresetNamesRealChoices(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	look, ok := config.EditionPreset()
 	if !ok {
 		t.Fatal("this build has no preset")
@@ -41,7 +41,7 @@ func TestTheEditionsPresetNamesRealChoices(t *testing.T) {
 	}
 
 	// With the preset on, the screen is in the skin, the turn screen and the clock the preset names.
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if _, err := config.Set().Edition().Apply(true); err != nil {
 		t.Fatal(err)
 	}

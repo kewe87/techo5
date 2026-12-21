@@ -19,26 +19,20 @@ import (
 
 type publicOnlyKey struct{}
 
-// PublicOnly marks ctx so that Fetch, Download and the catalogs fetched with it reach only the internet.
+// PublicOnly marks ctx so that Fetch, Download and the catalogs fetched with it reach only the internet:
+// they go through publicClient (clientOf finds it in ctx, as it finds ownClient for an add-on of the
+// owner's own).
 func PublicOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, publicOnlyKey{}, true)
+	return context.WithValue(withClient(ctx, publicClient), publicOnlyKey{}, true)
 }
 
 // IsPublicOnly is whether PublicOnly marked ctx.
 func IsPublicOnly(ctx context.Context) bool { return ctx.Value(publicOnlyKey{}) != nil }
 
-// clientFor is the client a fetch with ctx goes through.
-func clientFor(ctx context.Context) *http.Client {
-	if IsPublicOnly(ctx) {
-		return publicClient
-	}
-	return client
-}
-
-// publicClient is client with guarded's dialer, and no proxy: the address checked is then the one the
+// publicClient is client with guardedDialer, and no proxy: the address checked is then the one the
 // file comes from.
 var publicClient = &http.Client{
-	Transport: &publicTransport{guarded: true},
+	Transport: &publicTransport{dial: guardedDialer().DialContext},
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" {
 			return fmt.Errorf("update: refusing a redirect to %s", req.URL.Scheme)

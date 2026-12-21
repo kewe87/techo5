@@ -143,7 +143,7 @@ func TestJarvisShowsNoWords(t *testing.T) {
 // A finished turn in the Jarvis style is over once the ring has had time to come to rest; one that
 // failed stays for its line to be read, and the other turn screens keep their answer up.
 func TestJarvisGoesBackToThePage(t *testing.T) {
-	config.Use(filepath.Join(t.TempDir(), "state.json"))
+	useConfig(t, filepath.Join(t.TempDir(), "state.json"))
 	if err := config.Set().Screen().TurnStyle("jarvis"); err != nil {
 		t.Fatal(err)
 	}
