@@ -92,8 +92,8 @@ It's a hobby project, not a product. Keep your backups and expect a few rough ed
 - **A useful screen.** Clock and weather, now playing with cover art and lyrics, your Home Assistant
   dashboards, cameras, a calendar, timers and alarms, rain radar and weather alerts. 13 themes, 16 clock
   styles and 15 languages.
-- **Music.** Music Assistant (Sendspin), AirPlay 2, Spotify Connect, DLNA, Bluetooth and internet
-  radio. Plus sleep sounds made on the device. ([Music](docs/setup.md#5-music))
+- **Music.** Music Assistant (Sendspin), AirPlay 2, DLNA, Bluetooth, internet radio and Spotify Connect
+  (in this edition an [experimental add-on](docs/fork-kw87.md#tailscale-and-spotify-connect)). Plus sleep sounds made on the device. ([Music](docs/setup.md#5-music))
 - **Your photos** behind the clock or as a screensaver, from Home Assistant, Immich or the device
   itself. ([Photos](docs/setup.md#2-photos))
 - **Alarms that ring on their own**, even with Home Assistant down, with an optional sunrise on the
@@ -205,7 +205,7 @@ Show 8 and the Echo Spot.
 | Where your voice goes | Amazon | Your Home Assistant, encrypted |
 | Wake word | "Alexa" | Two at once: Alexa, Okay Nabu, Hey Jarvis and more, or your own |
 | Screen | Alexa cards and ads | Clock, weather, dashboards, cameras, now playing, timers |
-| Music | Amazon Music and skills | Music Assistant, AirPlay 2, Spotify Connect, DLNA, Bluetooth, radio |
+| Music | Amazon Music and skills | Music Assistant, AirPlay 2, DLNA, Bluetooth, radio; Spotify Connect (here an [experimental add-on](docs/fork-kw87.md#tailscale-and-spotify-connect)) |
 | Alarms | Alexa | Ring on the device, even with Home Assistant down |
 | Updates | Amazon's, whenever | From this repo, when you choose, with automatic fallback |
 | Shopping and skills | Yes | No. Those are Alexa cloud services. |
