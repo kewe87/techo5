@@ -307,7 +307,7 @@ are to be offered as well.
 
 The release v1.6.78.1_kw87 is built on TECHO5 v1.6.78 (its root filesystem and kernel) and on the original's code up to commit
 `921b507e`, thirteen commits after the tag. The code in this repository is on the original's code up to commit
-`c5c49a52`, forty-three commits after the tag v1.6.85, and is not released yet.
+`7112d874`, sixty commits after the tag v1.6.85, and is not released yet.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
