@@ -2,6 +2,7 @@ package addonapi
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -355,5 +356,86 @@ func TestCanvasSceneMethods(t *testing.T) {
 	}
 	if err := ValidCanvas(patched, LookOptions{}, nil); err != nil {
 		t.Fatalf("patched canvas failed ValidCanvas: %v", err)
+	}
+}
+
+// An image slot that takes a tap (look2): allowed only on an image slot, a tap target by the slot's id,
+// and kept through a patch of the slot's picture.
+func TestCanvasPressedImageSlot(t *testing.T) {
+	next := CanvasSlot("next", 0.82, 0.82, 0.16, 0.15, ImageNamed("next_leds"))
+	next.Press = true
+	c := Canvas("bg", "c64", next, CanvasSlot("art", 0.10, 0.40, 0.20, 0.20, ImageNamed("art")))
+	if err := ValidCanvas(c, LookOptions{}, nil); err != nil {
+		t.Fatalf("pressed image slot refused: %v", err)
+	}
+	if !c.TapTarget("next") {
+		t.Fatal("TapTarget(next) = false, want true for a pressed image slot")
+	}
+	if c.TapTarget("art") {
+		t.Fatal("TapTarget(art) = true: an image slot without press takes no tap")
+	}
+	patched, ok, err := c.Patched("next", ImageNamed("next_lit"))
+	if err != nil || !ok || !patched.Slots[0].Press || !patched.TapTarget("next") {
+		t.Fatalf("Patched lost press: ok=%v err=%v slot=%+v", ok, err, patched.Slots[0])
+	}
+
+	text := CanvasSlot("label", 0.10, 0.10, 0.30, 0.10, Title("Hi"))
+	text.Press = true
+	if err := ValidCanvas(Canvas("", "", text), LookOptions{}, nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("press on a text slot: want bad_request, got %v", err)
+	}
+	btn := CanvasSlot("go", 0.40, 0.40, 0.20, 0.15, Button("go", "Go", ""))
+	btn.Press = true
+	if err := ValidCanvas(Canvas("", "", btn), LookOptions{}, nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("press on a button slot: want bad_request, got %v", err)
+	}
+}
+
+// The PIN-pad guard covers pictures that take a tap (look2): the device cannot read them, so a scene
+// holds at most MaxPressedImages, and each is taken for a key drawn like a digit.
+func TestCanvasPressedImagesNoKeypad(t *testing.T) {
+	key := func(id string, col, row int, b Block) Slot {
+		return CanvasSlot(id, 0.1+0.2*float64(col), 0.1+0.25*float64(row), 0.15, 0.2, b)
+	}
+	pic := func(id string, col, row int) Slot {
+		s := key(id, col, row, ImageNamed("k"))
+		s.Press = true
+		return s
+	}
+	// Nine pictures in three rows of three: refused (too many pictures that take a tap).
+	var nine []Slot
+	for i := 0; i < 9; i++ {
+		nine = append(nine, pic(fmt.Sprintf("k%d", i), i%3, i/3))
+	}
+	if err := ValidScene(OnPage, Canvas("", "", nine...), nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("nine pressed pictures: want bad_request, got %v", err)
+	}
+	// Four pictures and five digit buttons in three rows of three: a keypad, refused.
+	var mixed []Slot
+	for i := 0; i < 9; i++ {
+		if i < 4 {
+			mixed = append(mixed, pic(fmt.Sprintf("k%d", i), i%3, i/3))
+		} else {
+			mixed = append(mixed, key(fmt.Sprintf("k%d", i), i%3, i/3, Button(fmt.Sprintf("b%d", i), fmt.Sprint(i), "")))
+		}
+	}
+	if err := ValidScene(OnPage, Canvas("", "", mixed...), nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("pictures and digit buttons in a 3x3 keypad: want bad_request, got %v", err)
+	}
+	// Four pictures and six digit buttons not in rows of three: refused as ten digit-like keys.
+	var ten []Slot
+	for i := 0; i < 10; i++ {
+		s := CanvasSlot(fmt.Sprintf("k%d", i), 0.02+0.09*float64(i), 0.4, 0.08, 0.1, Button(fmt.Sprintf("b%d", i), fmt.Sprint(i), ""))
+		if i < 4 {
+			s.Block, s.Press = ImageNamed("k"), true
+		}
+		ten = append(ten, s)
+	}
+	if err := ValidScene(OnPage, Canvas("", "", ten...), nil); CodeOf(err) != CodeBadRequest {
+		t.Fatalf("four pictures and six digit buttons: want bad_request, got %v", err)
+	}
+	// One picture that takes a tap, as the pixel display's Next: fine.
+	if err := ValidScene(OnPage, Canvas("bg", "", pic("next", 2, 2)), nil); err != nil {
+		t.Fatalf("one pressed picture refused: %v", err)
 	}
 }

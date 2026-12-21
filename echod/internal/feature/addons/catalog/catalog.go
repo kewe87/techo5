@@ -77,7 +77,7 @@ const (
 // answer is about (answer.entities, answer.control). A version that
 // requires anything else is for a newer TECHO5, and is skipped. Each feature here is a field a version may use only when it requires the
 // feature: a device before stage 2 does not know the screen capability, and would refuse the catalog.
-var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelTurn3, addonapi.LevelTurn4, addonapi.LevelSkin1, addonapi.LevelSkin2, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, addonapi.LevelAnswer1, featureBoards2, featureBoards3}
+var Features = []string{"files", addonapi.LevelAPI1, addonapi.LevelScreen1, addonapi.LevelVoice1, addonapi.LevelHold1, addonapi.LevelPanel1, addonapi.LevelVideoStream1, addonapi.LevelTmp1, addonapi.LevelTurn1, addonapi.LevelTurn2, addonapi.LevelTurn3, addonapi.LevelTurn4, addonapi.LevelSkin1, addonapi.LevelSkin2, addonapi.LevelFace1, addonapi.LevelStandin1, addonapi.LevelLibrary1, addonapi.LevelDevice1, addonapi.LevelPage1, addonapi.LevelCard1, addonapi.LevelSound1, addonapi.LevelVolume1, addonapi.LevelWeather1, addonapi.LevelUpload1, addonapi.LevelRadio1, addonapi.LevelLook1, addonapi.LevelLook2, addonapi.LevelMic1, addonapi.LevelWake1, addonapi.LevelAudio1, addonapi.LevelCategory1, addonapi.LevelText1, addonapi.LevelPlace1, addonapi.LevelAnswer1, featureBoards2, featureBoards3}
 
 // Catalog is the whole file.
 type Catalog struct {
@@ -848,6 +848,10 @@ func (v Version) mayRequire(f string) bool {
 		return slices.Contains(v.Capabilities, addonapi.CapScreenSkin)
 	case addonapi.LevelCard1:
 		return slices.Contains(v.Capabilities, addonapi.CapScreen)
+	case addonapi.LevelLook2:
+		// A picture that takes a tap is in a canvas scene, which the catalog cannot see: a version with
+		// looks may say it needs one.
+		return v.Looks
 	case addonapi.LevelCategory1:
 		// Only the manifest lists categories, so the catalog cannot infer it; Manifest.Matches holds
 		// the manifest to it.

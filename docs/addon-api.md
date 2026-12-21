@@ -1947,6 +1947,22 @@ Each entry in `slots` has:
 | `box` | Required `[x, y, w, h]` as finite fractions `0..1` of the screen (`w > 0`, `h > 0`, `x >= 0`, `y >= 0`, `x + w <= 1`, `y + h <= 1`). |
 | `block` | Required existing block of type `text`, `button`, `chip`, `image`, `progress`, `dots`, `stepper`, or `list`, with its normal fields and limits. Containers (`column`, `row`, `card`), `divider`, `spacer`, `toggle`, and nested `canvas` are refused. |
 | `color` | Optional `"#rrggbb"` hex color for a `text` slot's ink. Allowed only on `text` slots (buttons and chips always keep the device's own theme colors). |
+| `press` | Optional `true` on an `image` slot (`look2`): a tap on the picture sends `touch` with the slot's `id`, as a button's tap does with its own. Allowed only on `image` slots. |
+
+**A picture that takes a tap** (`look2`). Buttons and chips always wear the device's theme. To draw
+your own control instead, such as "NEXT" lit in an LED panel's dots, put it as an image and set
+`"press": true` on its slot. The picture is drawn at the slot's box as it is. What takes the finger is
+grown to the device's button size around it, as for any tappable slot. A version that sets `press`
+lists `"look2"` in `"requires"` beside `"look1"`: firmware from before it refuses the key.
+
+The device can't read a picture, so a scene may have at most 4 of them that take a tap, and the PIN-pad
+checks count each one as a key drawn like a digit. They are for a few controls of your own, never a
+keypad.
+
+```json
+{"id": "next", "box": [0.82, 0.82, 0.16, 0.15], "press": true,
+ "block": {"type": "image", "name": "next_leds"}}
+```
 
 `scene.patch` replaces a slot's `block` by its slot `id`, keeping the slot's `id`, `box` and `color`.
 The whole resulting canvas is re-checked at every `scene.patch`, and the one-a-second patch merge still
@@ -3313,4 +3329,4 @@ program for it (`turn3`, a fork extension); `Client.PanelTake` and
 `PanelRelease` take and give back the panel, and `Client.WatchPanel` has its events arrive decoded on
 a channel of their own (`panel1`); `Client.DeviceStatus` and `AlarmsList` ask `device.status` and
 `alarms.list` (`device1`); `Client.LibraryForget` asks `library.forget`; and `Canvas` and
-`CanvasSlot` build a `canvas` (`look1`).
+`CanvasSlot` build a `canvas` (`look1`); set a slot's `Press` for a picture that takes a tap (`look2`).
