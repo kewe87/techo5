@@ -257,7 +257,9 @@ up to the Show's camera, or type its address, and trust its key once ([how](setu
 source's key is believed for that source's catalog alone. **On a Show, tapping a source lists its add-ons, and they can be
 installed there**, after the same list of what each one asks for and the same consent as on the setup page; upstream keeps
 installing to the setup page. Adding a source has been tested on a computer, not yet on a
-device.
+device. The original's **Install your own add-on** (one add-on by the address of its entry, on the setup page, never
+from a source) is there beside the sources, as upstream has it: an add-on of your own is not from any source, and its id
+may not be one that any source's catalog lists.
 
 ### What a release holds
 
@@ -304,7 +306,8 @@ are to be offered as well.
 ## Keeping up with upstream
 
 The release v1.6.78.1_kw87 is built on TECHO5 v1.6.78 (its root filesystem and kernel) and on the original's code up to commit
-`921b507e`, thirteen commits after the tag.
+`921b507e`, thirteen commits after the tag. The code in this repository is on the original's code up to commit
+`c5c49a52`, forty-three commits after the tag v1.6.85, and is not released yet.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
