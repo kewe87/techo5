@@ -130,7 +130,8 @@ type event struct {
 	msg   string
 	at    time.Time
 
-	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk).
+	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk), or
+	// once it is dropped on the way there (dropped).
 	taken *atomic.Int64
 
 	// reply is which reply an evPlaying or evCutOff is about (reply.id). One from a reply that was
@@ -704,6 +705,7 @@ func (c *conversation) post(e event) {
 	select {
 	case c.events <- e:
 	default:
+		e.dropped()
 		slog.Warn("conversation event dropped", "kind", e.kind, "phase", c.Phase())
 	}
 }
@@ -715,7 +717,16 @@ func (c *conversation) postSure(e event) {
 	select {
 	case c.events <- e:
 	case <-time.After(postWait):
+		e.dropped()
 		slog.Warn("conversation event dropped after waiting", "kind", e.kind, "phase", c.Phase())
+	}
+}
+
+// dropped counts a chunk that will never reach the reply's errand as taken: its sender would otherwise go
+// on holding room for it (speechAhead).
+func (e event) dropped() {
+	if e.taken != nil {
+		e.taken.Add(1)
 	}
 }
 
@@ -806,6 +817,7 @@ func (c *conversation) dropQuestion() {
 
 func (c *conversation) turnEvent(e event) {
 	if c.lateRun && c.phase != phaseIdle && ofRun(e.kind) {
+		e.dropped()
 		slog.Debug("an event of the run before this turn's, dropped", "kind", e.kind, "phase", c.phase)
 		return
 	}
@@ -1067,12 +1079,15 @@ func (c *conversation) turnEvent(e event) {
 	case evStreamAudio:
 		// Retired as soon as a url arrives.
 		if c.phase == phaseIdle || c.reply.url != "" || c.staleStream {
+			e.dropped()
 			return
 		}
 		if c.phase != phaseReplying {
 			c.speak("")
 		}
-		c.reply.stream.send(e.audio, e.taken)
+		if !c.reply.stream.send(e.audio, e.taken) {
+			e.dropped()
+		}
 
 	case evStreamEnd:
 		// Everything Home Assistant is going to send has been sent. What the errand is still holding
@@ -1760,6 +1775,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			replyHold = followUpHold(sinceEnd, out, sinking)
 		} else {
 			history = historyFor(slot, n.followUp, n.confirmed, n.waited, heard)
+			if !cr.ended.IsZero() && !n.confirmed && (!wakeword.Tones(slot, n.followUp) || prerollWithSound()) {
+				history = endHistory(c.now().Sub(cr.ended))
+			}
 		}
 		if !n.chimed.IsZero() {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
@@ -1777,7 +1795,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			"chimed_early", !n.chimed.IsZero(), "wake_audio", false, "reason", "said over a turn")
 	default:
 		slog.Info("turn started", "slot", slot+1, "phrase", phrase, "follow_up", n.followUp, "on_ha", n.continued,
-			"chimed_early", !n.chimed.IsZero())
+			"chimed_early", !n.chimed.IsZero(), "history_ms", history.Milliseconds(), "word_end_known", !cr.ended.IsZero())
 	}
 	return true
 }
@@ -2703,6 +2721,20 @@ func historyFor(slot int, followUp, confirmed bool, waited, heard time.Duration)
 		return min(max(waited, heard), mic.History+waited)
 	}
 	return mic.History + waited
+}
+
+// wordEndMargin is how much of the audio before a word's reported end is kept: a frame, for one that was
+// on its way when the engine reported it. The engine's end itself is early if anything: on a Dot 5, 32
+// words with a request run straight on ended 0 to 295 ms after it (58 ms at the median), and none more
+// than 5 ms before (2026-12-22).
+const wordEndMargin = 20 * time.Millisecond
+
+// endHistory is how far back a turn's history reaches when the engine said the word ended since ago: to
+// that end, in place of the fixed mic.History. That was longer than the engine takes to report the word,
+// so the end of a word said fast went to speech-to-text with the request ("so lights", #1155). It also
+// covers a turn that opened late, however long it waited.
+func endHistory(since time.Duration) time.Duration {
+	return min(max(since, 0)+wordEndMargin, mic.Held)
 }
 
 // sinceChime is a turn's history, history, for a wake word whose sound played chimed ago, at the word

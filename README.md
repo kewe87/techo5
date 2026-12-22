@@ -50,8 +50,14 @@ This edition stands on the work of the TECHO5 project. A big thank you to Husker
   <img src="https://img.shields.io/badge/Android-none-3a2c22" alt="No Android">
   <img src="https://img.shields.io/badge/Alexa-none-3a2c22" alt="No Alexa">
   <img src="https://img.shields.io/badge/Home%20Assistant-ESPHome%20API-41BDF5?logo=homeassistant&logoColor=white" alt="Home Assistant">
+  <a href="https://awesome.alexgaoth.com/#q=techo5"><img src="https://img.shields.io/badge/listed%20in-awesome--reverse--engineered-ffb000?labelColor=0e0f0d" alt="Listed in Awesome Reverse-Engineered"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://buymeacoffee.com/huskerminion"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"></a>
+</p>
+
+<p align="center">
+  <a href="https://trendshift.io/repositories/241911"><img src="https://trendshift.io/api/badge/repositories/241911" alt="TECHO5 on GitHub Trending: Repository of the Day" width="250" height="55"></a>
+  <a href="https://trendshift.io/repositories/241911"><img src="https://trendshift.io/api/badge/trendshift/repositories/241911/daily?language=Go" alt="TECHO5 on Trendshift: Go Repository of the Day" width="250" height="55"></a>
 </p>
 
 <p align="center">
@@ -133,6 +139,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/donut.png" alt="" width="36" align="absmiddle"> **Echo Dot, 3rd gen** (2018, `donut`) | D9N29T | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-3rd-gen) | Working on two units |
 | <img src="docs/images/badges/cupcake.png" alt="" width="36" align="absmiddle"> **Echo Input** (2018, `cupcake`) | C1125P | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-input) | Working on one unit |
 | <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen** (2020, `brownie`) | B7W64E | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen) | Working on one unit |
+| <img src="docs/images/badges/brownie.png" alt="" width="36" align="absmiddle"> **Echo Dot, 4th gen with clock** (2020, `ganache`) | B7W644 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-4th-gen-with-clock) | Working on three units |
 | **Echo, 4th gen** (2020, `laser`) | L4S3RE | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-4th-gen) | Working on one unit |
 | <img src="docs/images/badges/cannoli.png" alt="" width="36" align="absmiddle"> **Echo Dot, 5th gen** (2022, `cannoli`) | C2N6L4 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-dot-5th-gen) | In daily use on several units |
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [TECHO5 Dot](https://github.com/HuskerMinion/techo5-dot#echo-pop) | Working on one unit |
@@ -169,15 +176,15 @@ the night settings. Every step by hand, and the fixes for what can go wrong, are
 
 ## What's new
 
-**v1.6.85** (with spot-v1.4.85 and dot-v1.0.112):
+**v1.6.86** (with spot-v1.4.86 and dot-v1.0.113):
 
-- The Echo Show 5 2nd gen can move to TECHO5's own Linux 6.18 kernel, with the GPU drawing the screen
-  and hardware video. One command moves it, one command takes it back to 4.9.
-  ([guide](docs/install.md#the-2nd-gen-show-5-on-linux-618))
-- Add-ons can read the weather the device shows.
-- The clock asks your router's time servers first.
-- Echo Dot 4th and 5th gen updates download only the files that changed.
-- The Spot's camera runs at about 29 frames a second, up from about 16.
+- Two new devices: the Echo 4th gen ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-laser.md))
+  and the Echo Dot 4th gen with clock ([guide](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-ganache.md)).
+- The 1st gen Lenovo Smart Clock has an installer. It has been run on two clocks.
+  ([guide](docs/install-sparrow.md))
+- Add-ons you allow can play sounds you upload.
+- The Now Playing star shows and changes your Music Assistant favorites.
+- With your own text-to-speech server, a reply starts playing sooner.
 
 Older changes are in [docs/whats-new.md](docs/whats-new.md). Every
 [release](https://github.com/HuskerMinion/techo5/releases) has the full list.

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
 )
@@ -322,7 +323,7 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	// Not tied to ctx: slotctl writes the state and then the active slot, and a kill between the two is
 	// exactly what must not happen.
 	handedOff = true
-	out, err := exec.Command(slotctl, "-s", root, "switch", target).CombinedOutput()
+	out, err := withLock(exec.Command(slotctl, "-s", root, "switch", target)).CombinedOutput()
 	if err != nil {
 		return reconcileSwitch(root, booted, target, fmt.Errorf("slotctl switch %s: %w: %s", target, err, bytes.TrimSpace(out)))
 	}
@@ -696,7 +697,7 @@ func reconcileSwitch(root, booted, target string, cause error) error {
 			"slot", target, "state", state, "err", cause)
 		return nil
 	}
-	back, berr := exec.Command(slotctl, "-s", root, "switch", booted).CombinedOutput()
+	back, berr := withLock(exec.Command(slotctl, "-s", root, "switch", booted)).CombinedOutput()
 	if berr != nil {
 		return fmt.Errorf("%w (%v); putting slot %s back as active failed too (%v: %s); the next boot falls back to it "+
 			"as the good slot", errSwitchFailed, cause, booted, berr, bytes.TrimSpace(back))
@@ -815,6 +816,9 @@ func otherSlotIntact(name string) error {
 	return nil
 }
 
+// sweepLockWait bounds how long the start-up sweep waits for the store lock.
+var sweepLockWait = 2 * time.Second
+
 // sweepHalfBuilt empties a slot a delta build was cut off in (a power cut, a crash): marked as being
 // built, with no state file, neither booted nor active. Nothing boots it, but it holds room the store
 // needs. Run in the background at the daemon's start, and only while no install holds the lock.
@@ -826,6 +830,14 @@ func sweepHalfBuilt() {
 		return
 	}
 	defer installing.Unlock()
+	// The store belongs to whoever holds the gate or the lock; a sweep that cannot get both quickly
+	// waits for the next start. Startup never blocks or fails on it.
+	rel, err := lockStoreWait(sweepLockWait)
+	if err != nil {
+		slog.Info("update: start-up sweep skipped", "why", err)
+		return
+	}
+	defer rel()
 	ctx := context.Background()
 	sp, ok := findSpare(ctx, storeRoot())
 	if !ok {

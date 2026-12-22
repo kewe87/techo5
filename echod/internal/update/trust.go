@@ -201,15 +201,24 @@ var errNotSigned = errors.New("update: the manifest is not signed by the release
 // verify checks a manifest's detached signature: base64 of the 64-byte ed25519 signature over the
 // manifest's bytes exactly as served.
 func verify(manifest, sig []byte, key string) error {
+	return verifyBy(manifest, sig, key, "release")
+}
+
+// verifyBy is verify with the key named in its errors: "release", or "custom" for the key a build
+// stamps for its custom update server, so a failed check says which key it was held to.
+func verifyBy(manifest, sig []byte, key, whose string) error {
 	pub, err := base64.StdEncoding.DecodeString(key)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return errors.New("update: no usable release key in this build")
+		return fmt.Errorf("update: no usable %s key in this build", whose)
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sig)))
 	if err != nil || len(raw) != ed25519.SignatureSize {
 		return fmt.Errorf("update: the manifest signature is malformed")
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pub), manifest, raw) {
+		if whose != "release" {
+			return fmt.Errorf("update: the manifest is not signed by the %s key", whose)
+		}
 		return errNotSigned
 	}
 	return nil
