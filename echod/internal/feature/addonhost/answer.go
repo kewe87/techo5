@@ -67,10 +67,13 @@ type answers struct {
 	replied uint64 // the turn whose reply last began
 	guess   guess
 	guessed bool // the last answer came of the turn's words, and not of the action
+	failing bool // the last question about a turn's words failed
 }
 
 func (h *Host) newAnswers() *answers {
-	return &answers{times: usualAnswerTimes, follow: followLive, about: aboutSentence, wanted: h.srv.AnswerWanted, tell: h.srv.Answer, state: h.srv.AnswerState}
+	// A Dot sends no answers: it has no screen to show one on.
+	wanted := func() bool { return hasScreen() && h.srv.AnswerWanted() }
+	return &answers{times: usualAnswerTimes, follow: followLive, about: aboutSentence, wanted: wanted, tell: h.srv.Answer, state: h.srv.AnswerState}
 }
 
 // voiceChanged keeps what show needs of the turn: whether one is open, and when the last ended. What its words
@@ -261,6 +264,8 @@ func (a *answers) run(ctx context.Context, cancel context.CancelFunc, ask addona
 		select {
 		case <-t.C:
 		case <-ctx.Done():
+			return
+		case <-link.Done(): // nothing more would come, and what is there grows old
 			return
 		}
 	}

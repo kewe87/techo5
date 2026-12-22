@@ -68,6 +68,11 @@ func dockOffered(now time.Time) bool {
 	return style == "jarvis" && dockGlows(now) || packMayDock(style, now)
 }
 
+// turnDocks is whether the turn screen kept as style is one that goes into the corner beside a page: the
+// Jarvis ring, and an add-on's look that docks. Also while the dock is not in force (dockOffered), so
+// that nothing about those turn screens changes with an answer's page.
+func turnDocks(style string) bool { return style == "jarvis" || packDocks(addonTurnPack(style)) }
+
 // dockHasTurnLocked is whether the dock has an answer's page to take care of: the turn and the page are
 // then its, and the turn is not drawn over the page on the cores (turnScene). Under Display.mu.
 func (d *Display) dockHasTurnLocked(now time.Time) bool {

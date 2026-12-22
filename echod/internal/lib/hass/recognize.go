@@ -34,12 +34,16 @@ func (r Recognized) IDs() []string {
 }
 
 // Recognize asks Home Assistant what its own sentences make of text said to the device with this registry
-// id, whose room counts where none is named; the id may be empty. No match is the zero Recognized. Any
-// signed-in user may ask, and a language model takes no part in it.
-func (c *Client) Recognize(ctx context.Context, text, device string) (Recognized, error) {
+// id, whose room counts where none is named; the id may be empty. language is the sentences to try, as
+// "de"; empty leaves it to Home Assistant, which takes its system language. No match is the zero
+// Recognized. Any signed-in user may ask, and a language model takes no part in it.
+func (c *Client) Recognize(ctx context.Context, text, device, language string) (Recognized, error) {
 	cmd := map[string]any{"type": "conversation/agent/homeassistant/debug", "sentences": []string{text}}
 	if device != "" {
 		cmd["device_id"] = device
+	}
+	if language != "" {
+		cmd["language"] = language
 	}
 	raw, err := c.wsCall(ctx, cmd)
 	if err != nil {

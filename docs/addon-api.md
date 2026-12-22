@@ -774,7 +774,7 @@ one line) or an `image`, or one `row` of them and `spacer`s, none with a `weight
 | Images kept | 8 MB an add-on, those put and those fetched together, each counted as its pixels at four bytes (or its bytes, when more); 64 put at once |
 | Drawing | the page at most 10 times a second; the card at most once a second, once in 5 seconds over the night clock |
 | Decoding | an add-on's images are decoded for the screen 8 at once, then 2 a second; the rest are drawn empty until their turn |
-| `screen.open`, `screen.hold`, `panel.take` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds, the three together |
+| `screen.open`, `screen.hold`, `panel.take` | one for each time a person asks (`screen.hold`: only Home Assistant calling a command or switch); 3 at once, then one every 10 seconds, the three together. The one `screen.open` an `answer.entities` allows is not counted |
 
 A scene past a size, a count, a depth or a length is answered `too_large`; any other fault, `bad_request`.
 Either way nothing changes. An add-on may set and patch as fast as its connection allows (20 a second):
@@ -822,6 +822,11 @@ shows right away with the turn drawn over it: its light, picture and captions, w
 is set to. The page keeps its taps, and a turn that follows straight on (a follow-up question about
 the list, say) is drawn over it too. A turn begun later, from a quiet screen, is a new request: the page
 waits behind it, as a page opened by hand from the drawer or the card always does.
+A page that a `screen.open` brings up in answer to a voice turn's [`answer.entities`](#showing-it) is the
+exception under a **Turn screen** that takes the whole screen: it shows what the answer is about, so only
+the turn's light is drawn over it, with no picture and no words (a failed request still says so), and any
+new request takes the screen from it, the page waiting behind. Cue light, Cue and captions, Rainbow and an
+add-on's look with `over` are drawn over it as chosen.
 `bad_request` with no page set. `screen.close` asks for it to be put away (and ends a `screen.hold` if
 the add-on was holding the screen).
 
@@ -861,7 +866,8 @@ server (such as `cage` on DRM/KMS or `Xorg` on `/dev/fb0`) full screen while TEC
 and handles every way out:
 
 - `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, or one
-  of its Home Assistant commands or `switch` entities, and uses up that request once `panel.take`
+  of its Home Assistant commands or `switch` entities (an `answer.entities` does not allow it, nor take
+  such a request away), and uses up that request once `panel.take`
   succeeds. When a command arrives during a voice turn on the device, answer the command first so the
   device can speak its reply; a `panel.take` answered `busy` (`voice`) while the turn is still active
   does not use up the 5-second window or a rate-limit token, and the 5-second window restarts when the
@@ -2307,6 +2313,7 @@ add-on: it hands each state over and goes on, and the add-on's events are sent f
 own; states that pile up there past 32 (only if the device is starved) let the oldest go, as each says
 the turn so far, and two in a row of the same phase and `audio` state are one, the latest words.
 Nothing of the voice is kept for an add-on, logged or written, so nothing is left behind when it goes.
+
 ## Answers (`answer1`)
 
 With `answer.entities` an add-on is told which Home Assistant entities an answer is about, so it can
@@ -2328,7 +2335,7 @@ and a version that uses it requires `answer1` beside `api1` and `voice1`.
 | --- | --- |
 | `ask` | the answer's number, counted since the device's software started; a higher one replaces the one before it |
 | `voice` | `true` when it belongs to the voice turn the device is in, or ended in the last 3 seconds; absent for an automation's |
-| `entities` | 1 to 12 entity ids, in the order Home Assistant gave them |
+| `entities` | 1 to 12 entity ids: as `show_entities` named them, or sorted by id where the device asked Home Assistant about the sentence itself |
 | `seconds` | how long Home Assistant asks for them to be shown, 1 to 60 |
 
 Called again in the same turn, the action adds to the answer: the next `answer.entities` has a higher
@@ -2357,8 +2364,11 @@ come before the light has answered.
 An answer counts as somebody asking: an add-on with `screen` may [bring its page up](#screenopen-screenclose)
 once for 5 seconds after `answer.entities`, and where it came during a voice turn, until 5 seconds after
 the turn ends. So: set the page with what `answer.state` said, call `screen.open`, and after `seconds` call
-`screen.close`. Where a page is already up in answer to the last one, setting it anew is enough. An answer
-does not allow `screen.hold`, and the red night clock stays as it is.
+`screen.close`. Call `screen.open` for each answer, also with the page still up: that is what keeps it on
+the screen, with only the turn's light over it (under a turn screen that takes the whole screen; the
+Jarvis ring and a look that docks go into the corner beside it), when the answer came in a new turn. An
+answer does not allow `screen.hold` or `panel.take`, and the red night clock stays as it is. A touch
+before an answer about other entities does not count for its `answer.call`.
 
 ### answer.call
 
@@ -2379,7 +2389,7 @@ named (`denied` otherwise) and `ask` the last answer's, while it is followed (`u
 | `switch`, `input_boolean` | `turn_on`, `turn_off` |
 | `fan` | `turn_on`, `turn_off`, `set_percentage` (`percentage`) |
 | `humidifier` | `turn_on`, `turn_off`, `set_humidity` (`humidity`) |
-| `cover` | `open_cover`, `close_cover`, `stop_cover`, `set_cover_position` (`position`); one of the class `door`, `garage`, `gate` or `window` only `close_cover` and `stop_cover` |
+| `cover` | `open_cover`, `close_cover`, `stop_cover`, `set_cover_position` (`position`); one of the class `door`, `garage`, `gate` or `window`, and a group of covers (it has an `entity_id` attribute), only `close_cover` and `stop_cover` |
 | `climate` | `set_temperature` (`temperature`, or `target_temp_low` and `target_temp_high`, from its `min_temp` to its `max_temp`), `set_hvac_mode` (`hvac_mode`, one of its `hvac_modes`) |
 | `media_player` | `media_play`, `media_pause`, `volume_set` (`volume_level`, 0 to 1) |
 

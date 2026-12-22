@@ -23,6 +23,8 @@ type answerLink interface {
 	CallService(ctx context.Context, domain, service string, data map[string]any) error
 	// Rooms is the name of the room each entity is in, by entity id, for those that are in one.
 	Rooms(ctx context.Context) (map[string]string, error)
+	// Done is closed once the connection has ended.
+	Done() <-chan struct{}
 }
 
 // answerOpen is the answer followed.

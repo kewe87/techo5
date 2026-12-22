@@ -184,6 +184,7 @@ func (d *Display) openAddon(id, name string) {
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	d.addon.answer = false
 	d.standinOpenedLocked(id, now)
 	if d.menuOpen {
 		d.closeMenu()
@@ -203,6 +204,7 @@ func (d *Display) holdAddon(id, name string) {
 	}
 	now := time.Now()
 	d.addon.page, d.addon.name, d.addon.opened, d.addon.touched, d.addon.voiced = id, name, now, now, false
+	d.addon.answer = false
 	d.sheetOpen = false
 	if d.menuOpen {
 		d.closeMenu()
@@ -362,9 +364,11 @@ func (r *roundRenderer) addonCardSpot(s roundScene) {
 	r.addonCardIn(s.addonCard, box, inner, &r.addon, timersIn(s.timers), s.nightClockFace(), &r.nightBuf)
 }
 
-// addonAnswersLocked and dockHasTurnLocked are the Show's (page_addon.go): the round face has no dock.
+// addonAnswersLocked, dockHasTurnLocked and turnDocks are the Show's (page_addon.go): the round face has
+// no dock.
 func (d *Display) addonAnswersLocked(string, bool, time.Time) {}
 func (d *Display) dockHasTurnLocked(time.Time) bool           { return false }
+func turnDocks(string) bool                                   { return false }
 
 // addonSceneSpot fills in the add-on's page, when one is up and nothing that comes before it has the face.
 func (d *Display) addonSceneSpot(s *roundScene) {

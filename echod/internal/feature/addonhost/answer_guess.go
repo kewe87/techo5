@@ -4,8 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/answerfilter"
@@ -38,12 +40,22 @@ func (a *answers) askGuess(st voice.State) {
 		ctx, cancel := context.WithTimeout(context.Background(), guessWait)
 		defer cancel()
 		ids, err := a.about(ctx, heard)
-		if err != nil {
-			slog.Debug("what a sentence is about could not be asked", "err", err)
-			return
-		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		if err != nil {
+			// Said once, not at every turn while Home Assistant stays away or refuses.
+			level := slog.LevelWarn
+			if a.failing {
+				level = slog.LevelDebug
+			}
+			a.failing = true
+			slog.Log(context.Background(), level, "what a sentence is about could not be asked", "err", err)
+			return
+		}
+		a.failing = false
+		if turn != a.turns {
+			return // late: a newer turn's words may be known already
+		}
 		a.guess = guess{turn: turn, ids: ids}
 		a.showGuess()
 	}(a.turns, st.Heard)
@@ -66,7 +78,9 @@ func aboutSentence(ctx context.Context, text string) ([]string, error) {
 		return nil, nil
 	}
 	own := home.OwnDevice(ctx)
-	r, err := hass.Get().Recognize(ctx, text, own.ID)
+	r, err := recognize(ctx, func(ctx context.Context, language string) (hass.Recognized, error) {
+		return hass.Get().Recognize(ctx, text, own.ID, language)
+	}, config.Get().Screen.Language)
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +91,24 @@ func aboutSentence(ctx context.Context, text string) ([]string, error) {
 		}
 	}
 	return recognizedIDs(r, areas, own.Area), nil
+}
+
+// recognize asks in Home Assistant's system language first, and where that finds nothing, once more in
+// language, the screen's: a house may be set up in one language and spoken to in another. An empty
+// language (none chosen) asks only once. The second question failing finds nothing, as the first did.
+func recognize(ctx context.Context, ask func(context.Context, string) (hass.Recognized, error), language string) (hass.Recognized, error) {
+	r, err := ask(ctx, "")
+	// A regional form ("ca-valencia") is asked for by its language.
+	language, _, _ = strings.Cut(language, "-")
+	if err != nil || r.Match || language == "" {
+		return r, err
+	}
+	again, err := ask(ctx, language)
+	if err != nil {
+		slog.Debug("what a sentence is about could not be asked in the screen's language", "language", language, "err", err)
+		return r, nil
+	}
+	return again, nil
 }
 
 const intentGetTemperature = "HassClimateGetTemperature"

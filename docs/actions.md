@@ -2440,36 +2440,61 @@ action on each device. What a phone notification does maps onto it like this:
 
 ## Showing the entities an answer is about
 
-`esphome.<node>_show_entities` hands Home Assistant entities to the add-ons on this device that show them
-(the [`answer.entities`](addon-api.md#answers-answer1) capability), and may have switches for them: the light a voice command switched on,
-or the temperature somebody asked for. The device draws nothing for it by itself; without such an add-on
-the action does nothing. It is on the devices with a screen, and the device has to be signed in to Home
-Assistant ([setup](setup.md)), as it reads the states itself.
+An add-on with the [`answer.entities`](addon-api.md#answers-answer1) capability shows what you spoke about,
+and may have switches for it: the light a voice command switched on, or the temperature you asked for.
+There is nothing to set up. It takes:
+
+- the add-on on the device, and the device signed in to Home Assistant ([setup](setup.md));
+- the entity exposed to Assist;
+- a sentence Home Assistant knows, in its language or the one set on the device, such as "turn on the
+  kitchen light" or "which lights are on".
+
+That holds whether Home Assistant or a language model answers: the device asks Home Assistant what its
+own sentences make of the words, which carries nothing out, and shows those entities as the reply begins.
+With **Send voice text** off, it does not ask.
+
+### Optional: a script for free phrasings
+
+With a language model, a script covers what those sentences miss ("it's too dark in here") and follow-up
+questions that name nothing. The
+[Show what an answer is about](../blueprints/script/techo5/show_answer.yaml) blueprint is one:
+
+1. Import the blueprint.
+
+   [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fscript%2Ftecho5%2Fshow_answer.yaml)
+
+2. Create a script from it and leave every input empty: empty **Devices** means every TECHO5 device.
+3. Save it under the name `show_on_screen`, with this description in the save dialog (the dialog leaves it
+   empty, and the assistant decides by it):
+
+   ```text
+   Shows devices and readings on the screen of the device spoken to. Call it after switching something and whenever asked for a state or a reading, then answer.
+   ```
+
+4. Expose it to Assist: in the script's **Settings**, **Voice assistants**.
+5. Add this to the assistant's instructions:
+
+   ```text
+   When you switch something or are asked for a state or a reading, also call the tool script__show_on_screen with the names involved (or area and kind for a reading), then answer. Do not mention the tool.
+   ```
+
+A call to a device without the action stops the script, and the devices after it are not called. If one of
+yours runs an older release without it, choose the others under **Devices**.
+
+The script also finds entities that are not exposed to Assist; add any you do not want on the screen under
+**Never show**.
+
+### The action
+
+`esphome.<node>_show_entities` is what the script calls; automations can too. Where it comes in a voice
+turn, its entities are shown instead of the ones from the sentence. Every device has it (one on an older
+release may not).
 
 | Argument | Type | What it is |
 | --- | --- | --- |
 | `entity_ids` | string | Up to 12 entity ids, separated by commas. Only [certain kinds](addon-api.md#what-is-told) are passed on; cameras, people, calendars and motion sensors never are. |
 | `turn` | string | Empty: show them now, on this device. Anything else, such as `{{ context.id }}`: show them only if this device is in a voice turn, or ended one in the last 3 seconds. |
 | `seconds` | integer | How long to show them, up to 60. 0 is 20 seconds. |
-
-A voice assistant that uses a language model can call it through a script exposed to Assist. The script is
-not told which device was spoken to, so it calls every device with `turn` set, and only the one in the
-turn shows anything:
-
-```yaml
-sequence:
-  - action: esphome.kitchen_show_entities
-    continue_on_error: true
-    data:
-      entity_ids: "{{ found | join(',') }}"
-      turn: "{{ context.id }}"
-      seconds: 20
-```
-
-What Home Assistant answers by itself, with no language model, needs no script: the device asks it what
-its own sentences make of the words, which carries nothing out, and shows those entities as the reply
-begins. Where the action comes in the same turn, the action's are shown. With **Send voice text** off, the
-words are not asked about.
 
 ## Take a notification down
 

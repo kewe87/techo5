@@ -63,8 +63,14 @@ func Control(id, action string, data, attrs map[string]any) (map[string]any, err
 	if !ok {
 		return nil, fmt.Errorf("%q is not an action an add-on may run on %q", action, id)
 	}
-	if class, _ := attrs["device_class"].(string); domain == "cover" && slices.Contains(guarded, class) && action != "close_cover" && action != "stop_cover" {
-		return nil, fmt.Errorf("a %s may only be closed and stopped", class)
+	if domain == "cover" && action != "close_cover" && action != "stop_cover" {
+		if class, _ := attrs["device_class"].(string); slices.Contains(guarded, class) {
+			return nil, fmt.Errorf("a %s may only be closed and stopped", class)
+		}
+		// A group of covers names its members and mostly no class: a garage door may be among them.
+		if attrs["entity_id"] != nil {
+			return nil, fmt.Errorf("a group of covers may only be closed and stopped")
+		}
 	}
 	out := map[string]any{}
 	for k, v := range data {

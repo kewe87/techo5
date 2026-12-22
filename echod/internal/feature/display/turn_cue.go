@@ -106,18 +106,32 @@ func (d *Display) pageIdleLocked() bool {
 // came up during this turn under a page-replacing turn screen, the turn moves off the page (phase
 // becomes "idle", cue carries the turn's phase, and turnOver is set in the latter case so turnCue
 // lays the chosen turn screen's picture and captions over the page). Where the Jarvis dock has the page,
-// the turn is left as it is, and the dock brings the two together (dock_scene.go).
+// the turn is left as it is, and the dock brings the two together (dock_scene.go). An answer's page is
+// the exception: it is what is being said, so the turn over it is the cue light alone, and a failed
+// request's line. Not under the Jarvis ring or a look that docks (turnDocks), which stay as they are.
 func (d *Display) turnScene(phase, heard, reply, failed string) (cue, page, h, r string, turnOver bool) {
 	if cueOn() {
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, captionsOn())
 		return cue, page, h, r, false
 	}
 	if phase != "idle" && phase != "" && d.addonPageInTurn() && !d.dockHasTurn() {
+		d.mu.Lock()
+		answer := d.addon.answer
+		d.mu.Unlock()
+		if answer && !turnDocks(turnStyleValue()) {
+			cue, page, h, r = cueFailed(phase, heard, reply, failed, false)
+			return cue, page, h, r, false
+		}
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, true)
 		return cue, page, h, r, cue != ""
 	}
 	return "", phase, heard, reply, false
 }
+
+// turnTakesScreen is whether the turn screen chosen takes the screen from what is on it, which is where
+// an answer's page has the screen to itself: not a cue, which leaves the page up, and not the Jarvis
+// ring or a look that docks, which go into the corner beside the page (turnDocks).
+func turnTakesScreen() bool { return !cueOn() && !turnDocks(turnStyleValue()) }
 
 // dockHasTurn is dockHasTurnLocked, taking the lock.
 func (d *Display) dockHasTurn() bool {

@@ -2,6 +2,8 @@ package serve
 
 import (
 	"context"
+	"slices"
+	"time"
 
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
@@ -16,16 +18,21 @@ func (s *Server) AnswerWanted() bool { return len(s.answerAddons()) > 0 }
 
 // Answer says which entities an answer is about. Somebody asked for them, or an automation did, so each
 // add-on told may bring its page up for a moment after (screen.open), as after one of its commands; not
-// hold the screen, which only a command of its own allows.
+// hold the screen, which only a command of its own allows, nor take the panel. A touch before an answer
+// about other entities does not count for it (answer.call).
 func (s *Server) Answer(a addonapi.AnswerEntities) {
 	if len(a.Entities) > addonapi.MaxAnswerEntities {
 		a.Entities = a.Entities[:addonapi.MaxAnswerEntities]
 	}
 	inVoice := a.Voice && s.voiceActive()
+	about := slices.Sorted(slices.Values(a.Entities))
 	for _, id := range s.answerAddons() {
 		s.mu.Lock()
 		if x := s.addons[id]; x != nil {
-			x.screen.askedAt = s.Now()
+			if !slices.Equal(x.screen.answered, about) {
+				x.screen.answered, x.screen.touchedAt = about, time.Time{}
+			}
+			x.screen.askedAt, x.screen.answerAsked, x.screen.answerVoice = s.Now(), true, a.Voice
 			x.screen.askedInVoice = x.screen.askedInVoice || inVoice
 		}
 		s.mu.Unlock()

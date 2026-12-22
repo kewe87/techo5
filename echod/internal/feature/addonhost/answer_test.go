@@ -51,6 +51,8 @@ func (h *house) CallService(_ context.Context, domain, service string, data map[
 	return h.err
 }
 
+func (h *house) Done() <-chan struct{} { return nil }
+
 func (h *house) Rooms(context.Context) (map[string]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -84,6 +86,8 @@ func answerRig(t *testing.T, caps ...string) (*hostRig, *house, *addonapi.Client
 		"binary_sensor.hall": entity("binary_sensor.hall", "on", "motion"),
 	}}
 	r.h.answers.follow = h.follow
+	// So these run on a Dot's build too, which sends no answers (answer_dot_test.go).
+	r.h.answers.wanted = r.h.srv.AnswerWanted
 	r.h.answers.about = func(context.Context, string) ([]string, error) { return nil, nil }
 	r.h.answers.times = answerTimes{after: 50 * time.Millisecond, first: 100 * time.Millisecond, follow: 5 * time.Second, flush: 10 * time.Millisecond}
 	path, err := r.h.Open(r.g)

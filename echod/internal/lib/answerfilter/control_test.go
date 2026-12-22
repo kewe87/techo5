@@ -35,6 +35,11 @@ func TestWhatMayBeDone(t *testing.T) {
 		{"cover.a", "set_cover_position", m{"position": 100.0}, m{"device_class": "gate"}, ""},
 		{"cover.a", "open_cover", nil, m{"device_class": "door"}, ""},
 		{"cover.a", "open_cover", nil, m{"device_class": "window"}, ""},
+		// A group of covers, which may have a garage door among them.
+		{"cover.a", "close_cover", nil, m{"entity_id": []any{"cover.b"}}, "map[]"},
+		{"cover.a", "stop_cover", nil, m{"entity_id": []any{"cover.b"}}, "map[]"},
+		{"cover.a", "open_cover", nil, m{"entity_id": []any{"cover.b"}}, ""},
+		{"cover.a", "set_cover_position", m{"position": 50.0}, m{"entity_id": []any{"cover.b"}, "device_class": "shutter"}, ""},
 		{"camera.a", "turn_off", nil, nil, ""},
 		{"homeassistant", "restart", nil, nil, ""},
 
