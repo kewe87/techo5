@@ -2461,7 +2461,7 @@ questions that name nothing. The
 
 1. Import the blueprint.
 
-   [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FHuskerMinion%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fscript%2Ftecho5%2Fshow_answer.yaml)
+   [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fkewe87%2Ftecho5%2Fblob%2Fmain%2Fblueprints%2Fscript%2Ftecho5%2Fshow_answer.yaml)
 
 2. Create a script from it and leave every input empty: empty **Devices** means every TECHO5 device.
 3. Save it under the name `show_on_screen`, with this description in the save dialog (the dialog leaves it

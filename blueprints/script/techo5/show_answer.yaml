@@ -10,14 +10,14 @@ blueprint:
     - <ha-icon icon="mdi:puzzle-outline"></ha-icon> **An add-on on the device** draws them, one with the `answer.entities` capability; without one nothing is shown
     - <ha-icon icon="mdi:home-assistant"></ha-icon> **Sentences Home Assistant knows** need no script, even when a language model answers; this is for freer phrasings
 
-    <ha-alert alert-type="info" title="Before you start">Every input can stay empty. Expose the script to Assist, and if its description is empty after saving, paste this one: <i>Shows devices and readings on the screen of the device spoken to. Call it after switching something and whenever asked for a state or a reading, then answer.</i> All steps are in <a href="https://github.com/HuskerMinion/techo5/blob/main/docs/actions.md#showing-the-entities-an-answer-is-about">the guide</a>.</ha-alert>
+    <ha-alert alert-type="info" title="Before you start">Every input can stay empty. Expose the script to Assist, and if its description is empty after saving, paste this one: <i>Shows devices and readings on the screen of the device spoken to. Call it after switching something and whenever asked for a state or a reading, then answer.</i> All steps are in <a href="https://github.com/kewe87/techo5/blob/main/docs/actions.md#showing-the-entities-an-answer-is-about">the guide</a>.</ha-alert>
 
     ---
 
-    <sub><ha-icon icon="mdi:book-open-variant"></ha-icon> [All TECHO5 blueprints](https://github.com/HuskerMinion/techo5/blob/main/blueprints/README.md) · <ha-icon icon="mdi:github"></ha-icon> [Source](https://github.com/HuskerMinion/techo5/blob/main/blueprints/script/techo5/show_answer.yaml) · <ha-icon icon="mdi:bug-outline"></ha-icon> [Report an issue](https://github.com/HuskerMinion/techo5/issues)</sub>
+    <sub><ha-icon icon="mdi:book-open-variant"></ha-icon> [All TECHO5 blueprints](https://github.com/kewe87/techo5/blob/main/blueprints/README.md) · <ha-icon icon="mdi:github"></ha-icon> [Source](https://github.com/kewe87/techo5/blob/main/blueprints/script/techo5/show_answer.yaml) · <ha-icon icon="mdi:bug-outline"></ha-icon> [Report an issue](https://github.com/kewe87/techo5/issues)</sub>
   domain: script
   author: TECHO5
-  source_url: https://github.com/HuskerMinion/techo5/blob/main/blueprints/script/techo5/show_answer.yaml
+  source_url: https://github.com/kewe87/techo5/blob/main/blueprints/script/techo5/show_answer.yaml
   homeassistant:
     min_version: 2024.10.0
   input:
