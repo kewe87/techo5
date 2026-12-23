@@ -18,10 +18,10 @@ blueprint:
 
     ---
 
-    <sub><ha-icon icon="mdi:book-open-variant"></ha-icon> [All TECHO5 blueprints](https://github.com/HuskerMinion/techo5/blob/main/blueprints/README.md) · <ha-icon icon="mdi:github"></ha-icon> [Source](https://github.com/HuskerMinion/techo5/blob/main/blueprints/automation/techo5/night_mode.yaml) · <ha-icon icon="mdi:bug-outline"></ha-icon> [Report an issue](https://github.com/HuskerMinion/techo5/issues)</sub>
+    <sub><ha-icon icon="mdi:book-open-variant"></ha-icon> [All TECHO5 blueprints](https://github.com/kewe87/techo5/blob/main/blueprints/README.md) · <ha-icon icon="mdi:github"></ha-icon> [Source](https://github.com/kewe87/techo5/blob/main/blueprints/automation/techo5/night_mode.yaml) · <ha-icon icon="mdi:bug-outline"></ha-icon> [Report an issue](https://github.com/kewe87/techo5/issues)</sub>
   domain: automation
   author: TECHO5
-  source_url: https://github.com/HuskerMinion/techo5/blob/main/blueprints/automation/techo5/night_mode.yaml
+  source_url: https://github.com/kewe87/techo5/blob/main/blueprints/automation/techo5/night_mode.yaml
   homeassistant:
     min_version: 2024.10.0
   input:
