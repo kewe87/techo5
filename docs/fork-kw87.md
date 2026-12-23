@@ -170,15 +170,16 @@ word and the mute button still work.
 
 ### The devices an answer is about
 
-Ask for a light or a temperature, and an add-on can show it while the device answers (`answer1`, not upstream's API):
+Ask for a light or a temperature, and an add-on can show it while the device answers (`answer1`; not in upstream yet,
+offered there as [#1167](https://github.com/HuskerMinion/techo5/pull/1167)):
 
 - **The firmware tells an add-on which Home Assistant entities the answer is about**, with their state and the room
   each is in, for two minutes (`answer.entities`). It learns them from the action `show_entities`, which a language
   model's tool or an automation calls, or from Home Assistant's own reply where no language model answers.
 - **The add-on's page may have controls that work** (`answer.control`): a switch, a brightness, a thermostat's
   setpoint and mode, a blind. Only for the entities of that answer, and only within five seconds of a touch on the
-  page. Locks, alarms, scenes and scripts are refused; a door, garage, gate or window can be stopped and closed, and
-  not opened.
+  page. Locks, alarms, scenes, scripts and groups are refused; only blinds, shutters, curtains and the like can be
+  opened, every other cover only closed and stopped.
 - **With the Jarvis turn screen, the page stands in the frame of the weather and the calendar**, and the ring shrinks
   into its corner beside it.
 
@@ -229,9 +230,9 @@ signature (`echod/internal/update/trust.go`, `tools/techo5lib.py`; the public ke
 `O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM=`). A device that takes an update from here runs what this fork
 published, as root, so trust it as you would the original's maintainer.
 
-Releases are named `vX.Y.Z.N_kw87`: `X.Y.Z` is the TECHO5 release they are built on, `N` counts this fork's own
-releases on that base (`v1.6.75.1_kw87`, then `v1.6.75.2_kw87`; on the next base it starts again, at
-`v1.6.76.1_kw87`), and the part after the underscore marks the fork. The device ranks versions by their numbers,
+Releases are named `vX.Y.Z.N_kewe87` (`_kw87` up to v1.6.85.1): `X.Y.Z` is the TECHO5 release they are built on, `N` counts this fork's own
+releases on that base (`v1.6.86.1_kewe87`, then `v1.6.86.2_kewe87`; on the next base it starts again, at
+`v1.6.87.1_kewe87`), and the part after the underscore marks the fork. The device ranks versions by their numbers,
 as many as there are: `v1.6.75.1` is past `v1.6.75` and below `v1.6.76`. Home Assistant's ESPHome integration
 leaves the underscore part out when it ranks two versions, and a manifest with more than four numbers is refused.
 This fork's first release was named `v1.6.75_kw87` (three numbers, and 1.6.75 although its base was 1.6.73). A
@@ -305,8 +306,12 @@ are to be offered as well.
 
 ## Keeping up with upstream
 
-The release v1.6.85.1_kw87 is built on TECHO5 v1.6.85 (its root filesystem and kernel) and on the original's code up to commit
-`7112d874`, sixty commits after the tag.
+The release v1.6.86.1_kewe87 is built on TECHO5 v1.6.86 (its root filesystem and kernel) and on the original's code up to commit
+`5025a80f`, 99 commits after the tag.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.
+
+The [Home Assistant blueprints](../blueprints/README.md) are imported from this repository, not from the original's, so
+they match this firmware and a change there arrives here only with a merge. One imported from the original before stays as it
+is; import it again from here to follow this fork.
