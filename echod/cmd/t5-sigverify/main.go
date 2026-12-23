@@ -44,7 +44,7 @@ import (
 var (
 	// releaseKey is internal/update's; a test holds the two equal. That package is not imported: it would
 	// bring the whole HTTP client into the ramdisk.
-	releaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
+	releaseKey = "O+W5g4l/IhZ5hn9h2ayOLbXMpSfXsNK3YzT+MhoAVDM="
 
 	// floor is the oldest 4.9 release a return may install, "v1.2.3": the first that can finish the return on
 	// its side. The kernel build sets it (T5_RETURN_FLOOR). Empty refuses every release.
