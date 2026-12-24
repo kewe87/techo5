@@ -311,6 +311,9 @@ func installImage(ctx context.Context, m Manifest, progress func(float32), phase
 	if st.Row == "2" && st.Phase == ImageChoice && updateStartedThisBoot && txnMatches(b) {
 		// 10.3a row 2, "resume, continue at w6": reconcile put the slot on trial (w6, w7); the owner started
 		// this update in this boot, so the switch (w8, w9) goes on too.
+		if err := PutOffIfHeld(ctx); err != nil {
+			return err
+		}
 		if _, err := slotctlStep(ctx, lock, "resume"); err != nil {
 			return err
 		}
@@ -482,6 +485,13 @@ func installImage(ctx context.Context, m Manifest, progress func(float32), phase
 			}
 		}
 		return derr
+	}
+
+	// Asked before the first durable step, so that what is left is a whole image in a transaction with no
+	// stage, which the next try carries on from without downloading it again. From w5 on the store would
+	// hold an update that waits for the owner's choice.
+	if err := PutOffIfHeld(ctx); err != nil {
+		return err
 	}
 
 	// What follows must not be cut half way by a canceled request: each step is slotctl's durable write.

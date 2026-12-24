@@ -27,6 +27,8 @@ type holdRig struct {
 func quickCountdown(t *testing.T) {
 	set(t, &countdownTick, time.Millisecond)
 	set(t, &holdPoll, time.Millisecond)
+	swapped.Store(false) // a test's swap ends with its "daemon"
+	t.Cleanup(func() { swapped.Store(false) })
 	running := layout.Version
 	layout.Version = "v1.0.0"
 	t.Cleanup(func() { layout.Version = running })

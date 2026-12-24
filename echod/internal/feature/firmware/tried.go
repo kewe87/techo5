@@ -21,10 +21,30 @@ var bootID = func() string {
 	return strings.TrimSpace(string(b))
 }
 
+// pendingSwitch is update.PendingSwitch (a stand-in in tests).
+var pendingSwitch = update.PendingSwitch
+
 // noteSwitched records that an install has switched to version, before the restart into it.
 func noteSwitched(version string) {
 	if err := config.Set().Update().Tried(version, bootID()); err != nil {
 		slog.Error("saving the release switched to failed", "version", version, "err", err)
+	}
+}
+
+// switchedThisBoot is whether an install has switched to a release since the device booted.
+func switchedThisBoot() bool {
+	c := config.Get().Update
+	return c.Tried != "" && c.TriedBoot == bootID()
+}
+
+// confirmTried forgets the release switched to once it is the one running and has been up long enough
+// to be kept: an older one put on by hand later says nothing about it. Run calls it.
+func confirmTried() {
+	if config.Get().Update.Tried != layout.Version {
+		return
+	}
+	if err := config.Set().Update().Tried("", ""); err != nil {
+		slog.Error("clearing the release switched to failed", "err", err)
 	}
 }
 
@@ -51,7 +71,8 @@ func (u *Firmware) holdWhatDidNotStayUp() {
 			return
 		}
 	}
-	// Judged once: going back to an older release later by hand says nothing about it again.
+	// Judged once: going back to an older release later by hand says nothing about it again. One that
+	// did come up is forgotten by confirmTried.
 	if err := config.Set().Update().Tried("", ""); err != nil {
 		slog.Error("clearing the release switched to failed", "err", err)
 	}

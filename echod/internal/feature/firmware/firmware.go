@@ -421,7 +421,8 @@ func (u *Firmware) command(cmd esphome.UpdateCommand) {
 // satellite's wifi is long enough to look stuck.
 //
 // Nothing is installed that was not offered: the version comes from the manifest this device fetched,
-// not from Home Assistant, which has no way to name one.
+// not from Home Assistant, which has no way to name one. With an update already in place and waiting for
+// its restart, nothing is fetched and the device only restarts into it.
 func (u *Firmware) Install(ctx context.Context) {
 	if !update.Published() {
 		askApp(true) // a panel's app installs a newer build if its release server has one
@@ -438,29 +439,20 @@ func (u *Firmware) Install(ctx context.Context) {
 	u.busy.Add(1)
 	defer u.busy.Add(-1)
 
-	channel := u.Channel()
-	found, err := fetchManifest(ctx, channel)
-	if errors.Is(err, update.ErrExpired) {
-		// The channel's manifest is past its expiry: neither it nor an answer kept from before is installed.
-		// The kept offer goes only if it is still this channel's (a channel chosen meanwhile has its own).
-		slog.Warn("the channel's manifest has expired; nothing is installed", "err", err)
-		u.expiredOn(channel)
-		return
-	}
-	if err != nil {
-		slog.Warn("re-reading the channel failed, using the last check", "err", err)
-		u.mu.Lock()
-		found = u.found
-		u.mu.Unlock()
+	pending := pendingSwitch()
+	var found update.Manifest
+	if pending {
+		// One that did not take through a reboot is left for somebody to press Install on (resumeSwitch).
+		if update.HoldIn(ctx) != nil && !switchedThisBoot() {
+			slog.Info("an update still waits for a restart from before this boot; nothing is installed by itself")
+			return
+		}
+		found.Version = config.Get().Update.Tried
 	} else {
-		u.mu.Lock()
-		u.found = found
-		u.mu.Unlock()
-	}
-
-	if found.Version == "" || found.Version == layout.Version || !found.Serves() || !update.Newer(found.Version, layout.Version) {
-		slog.Warn("an install was asked for with nothing to install", "running", layout.Version, "offered", found.Version)
-		return
+		var ok bool
+		if found, ok = u.toInstall(ctx); !ok {
+			return
+		}
 	}
 
 	// The ring says it is working for the whole of it, which then hands over to the still frame the
@@ -475,8 +467,10 @@ func (u *Firmware) Install(ctx context.Context) {
 	working := updateRing(config.Get())
 	defer func() { working.Done() }()
 
-	u.progress(found, 0)
-	err = installUpdate(ctx, found,
+	if !pending {
+		u.progress(found, 0)
+	}
+	err := installUpdate(ctx, found,
 		func(at float32) { u.progress(found, at) },
 		func(phase string) {
 			if phase == update.WaitingStep {
@@ -485,10 +479,11 @@ func (u *Firmware) Install(ctx context.Context) {
 				return
 			}
 			if u.waiting.CompareAndSwap(true, false) {
+				working.Done() // a second caller's own ring, when somebody pressed Install meanwhile
 				working = updateRing(config.Get())
 			}
 			// The countdown: the new version is in place, and the next start is it.
-			if strings.HasSuffix(phase, "-in-3") {
+			if !pending && strings.HasSuffix(phase, "-in-3") {
 				noteSwitched(found.Version)
 			}
 			u.phaseReport(found, phase)
@@ -496,7 +491,7 @@ func (u *Firmware) Install(ctx context.Context) {
 	u.waiting.Store(false)
 
 	if errors.Is(err, update.ErrPutOff) {
-		slog.Info("the device came into use; the update waits", "version", found.Version)
+		slog.Info("the device is in use, or the settings no longer have it install by itself; the update waits", "version", found.Version)
 		u.still(found)
 		return
 	}
@@ -536,7 +531,7 @@ func (u *Firmware) Install(ctx context.Context) {
 			listener(false, 0, "failed", found.Version, message)
 		}
 
-		u.publish(found)
+		u.publish(u.kept())
 		u.Settled(EventFailed, "installing "+found.Version+" failed: "+message)
 		feedback.Failure()
 		return
@@ -545,6 +540,45 @@ func (u *Firmware) Install(ctx context.Context) {
 	// update.Install ran the countdown and asked for the restart (or, on a slot device, the reboot)
 	// itself, with the install lock held throughout. All that is left is to let the progress
 	// listener's last phase stand.
+}
+
+// toInstall asks the channel again for the release to install, false when there is none.
+func (u *Firmware) toInstall(ctx context.Context) (update.Manifest, bool) {
+	channel := u.Channel()
+	found, err := fetchManifest(ctx, channel)
+	if errors.Is(err, update.ErrExpired) {
+		// The channel's manifest is past its expiry: neither it nor an answer kept from before is installed.
+		// The kept offer goes only if it is still this channel's (a channel chosen meanwhile has its own).
+		slog.Warn("the channel's manifest has expired; nothing is installed", "err", err)
+		u.expiredOn(channel)
+		return found, false
+	}
+	if err != nil {
+		slog.Warn("re-reading the channel failed, using the last check", "err", err)
+		u.mu.Lock()
+		found = u.found
+		u.mu.Unlock()
+	} else {
+		u.mu.Lock()
+		u.found = found
+		u.mu.Unlock()
+	}
+
+	if found.Version == "" || found.Version == layout.Version || !found.Serves() || !update.Newer(found.Version, layout.Version) {
+		slog.Warn("an install was asked for with nothing to install", "running", layout.Version, "offered", found.Version)
+		return found, false
+	}
+	return found, true
+}
+
+// kept is the last check's answer as the card shows it, the running version when there is none.
+func (u *Firmware) kept() update.Manifest {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.found.Version == "" {
+		return update.Manifest{Version: layout.Version}
+	}
+	return u.found
 }
 
 // installUpdate is update.Install (a stand-in in tests).
@@ -570,7 +604,7 @@ func (u *Firmware) still(found update.Manifest) {
 	if listener != nil {
 		listener(false, 0, "", found.Version, "")
 	}
-	u.publish(found)
+	u.publish(u.kept())
 }
 
 // phaseReport is a named step of the install with no progress of its own — the countdown before it

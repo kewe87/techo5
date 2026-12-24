@@ -152,10 +152,17 @@ while Fire OS is kept, so there's nothing to go back to. Their guides say so.
 Either way it waits while the device is in use: something playing or ringing, a voice request, call or
 announcement, somebody listening on the baby monitor or watching the device's camera (its video stream or camera
 page, not Home Assistant's camera view), a timer that ends within the hour, an alarm due within 15 minutes, or
-the screen touched in the last 30 minutes. It looks again while it installs: use that begins during the download
-puts the update off, and use that begins later holds the restart back until the device is free. Pressing
-**Install** does not wait. A recorder that pulls the camera stream all the time holds updates off for as long as
-it does.
+the screen touched in the last 30 minutes. A recorder that pulls the camera stream all the time holds updates
+off for as long as it does.
+
+It looks again while it installs: use that begins during the download puts the update off, and use that begins
+later holds the restart back until the device is free. Turning **Install updates automatically** off holds it
+back the same way, and with **Overnight** a restart that can't happen before 5 AM waits for the next night.
+
+While a new version waits for its restart, **Install** restarts into it at once, without downloading it again,
+and **Roll back** asks you to do that first. Restarting the device's software (the **Restart** button, a new name
+or time zone) doesn't lose it: the device either starts the new version then, or takes up the wait again a few
+minutes later. So does a reboot or a power cut, which starts the new version.
 
 A release that didn't come up and was rolled back is not installed by itself again. A newer one is.
 

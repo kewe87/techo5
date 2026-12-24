@@ -450,6 +450,34 @@ func rebootIntoSlot() error {
 	return nil
 }
 
+// slotPending is whether the next boot goes into something else than what runs now: the other slot is
+// active and can be booted, or an in-place install is staged for a ramdisk that applies it.
+func slotPending() bool {
+	booted := bootedSlot()
+	root := storeRoot()
+	file := "active"
+	switch booted {
+	case "a", "b":
+		if _, err := os.Stat(inPlaceFlag); err == nil && !absent(filepath.Join(root, "inplace.pending")) {
+			return true
+		}
+	case "618", "618b":
+		file = "active618"
+	default:
+		return false
+	}
+	active, err := os.ReadFile(filepath.Join(root, file))
+	if err != nil {
+		return false
+	}
+	other := otherSlotIn(root, booted)
+	if strings.TrimSpace(string(active)) != other.Name {
+		return false
+	}
+	// A slot marked bad, or with no tries left, is not booted: restarting would change nothing.
+	return other.State == "good" || strings.HasPrefix(other.State, "trial") && other.State != "trial 0"
+}
+
 // bootedSlot is the slot the initramfs booted, a or b, or "" off a slot.
 func bootedSlot() string {
 	b, err := os.ReadFile(slotFile)
@@ -470,8 +498,9 @@ func OtherSlot() (Slot, bool) {
 // RollBack boots the other slot's release in place of this one: slotctl marks the booted slot bad and
 // the other active (and tells the boot layer, where there is one), and the device reboots into it. It
 // refuses, before anything is written, unless the other slot is good, and while an install is running,
-// which is about to replace the other slot. rolled, when not nil, is called once slotctl has switched
-// and before the reboot, for what has to be saved first.
+// which is about to replace the other slot; and while an update waits for its restart, when the other
+// slot is that update and slotctl rollback would mark the running one bad to boot it. rolled, when not
+// nil, is called once slotctl has switched and before the reboot, for what has to be saved first.
 func RollBack(rolled func()) error {
 	if !installing.TryLock() {
 		return ErrInstalling
@@ -480,6 +509,9 @@ func RollBack(rolled func()) error {
 
 	if !slotSystem() {
 		return errors.New("update: this device does not boot from slots, so there is nothing to roll back to")
+	}
+	if slotPending() {
+		return ErrSwitchPending
 	}
 	if imageMode() {
 		// It takes the update lock itself, and a second one here would wait on this one.
