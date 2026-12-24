@@ -2521,7 +2521,9 @@ over it (under a turn screen that takes the whole screen; the Jarvis ring and a 
 corner beside it), when the answer came in a new turn. An answer does not allow `screen.hold` or
 `panel.take`. At night its page lifts the red night clock, as [any page somebody asked
 for](#screenopen-screenclose) does, and the night takes the screen back by its usual rules. A touch before a
-new answer does not count for its `answer.call`.
+new answer does not count for its `answer.call`. A command the
+[voice assistant calls](#commands-for-the-voice-assistant) is no touch either, and the page it opens is an
+ordinary one, not an answer's, also after an answer in the same turn.
 
 ### answer.call
 
