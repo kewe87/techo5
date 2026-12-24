@@ -153,7 +153,11 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 		if n.bad {
 			class = "banner bad"
 		}
-		v.add(`<div class="`, class, `" role="status"><p>`, v.t(n.key), `</p>`)
+		v.add(`<div class="`, class, `" role="status"><p>`, v.t(n.key))
+		if n.after != "" {
+			v.add(" ", esc(n.after), ".")
+		}
+		v.add(`</p>`)
 		if have != nil && len(n.list) > 0 {
 			v.add(`<ul>`)
 			for _, key := range n.list {

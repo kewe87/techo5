@@ -4,6 +4,7 @@ package rescue
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -342,14 +344,116 @@ func TestThrottle(t *testing.T) {
 }
 
 // Attempts from many addresses are no faster than from one: they wait for each other.
-func TestThrottleIsForTheWholeDevice(t *testing.T) {
+// guess tries a password from an address, without a browser in between.
+func (v *visit) guess(from, password string) (int, string) {
+	v.t.Helper()
+	const self = "192.0.2.7"
+	r := httptest.NewRequest(http.MethodPost, "http://"+self+"/login", strings.NewReader(url.Values{"password": {password}}.Encode()))
+	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, net.Addr(&net.TCPAddr{IP: net.ParseIP(self), Port: 80})))
+	r.RemoteAddr = from + ":4000"
+	r.Header.Set("Content-Type", formType)
+	r.Header.Set("Origin", "http://"+self)
+	w := httptest.NewRecorder()
+	v.s.Handler().ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// Somebody who guesses is slowed down, by address and all together, and the owner gets in all the same.
+func TestGuessersDoNotLockTheOwnerOut(t *testing.T) {
 	v := visitor(t, device(t))
-	v.s.trying.Lock()
-	code, _ := v.post("/login", url.Values{"password": {sampleKey(0)}})
-	v.s.trying.Unlock()
-	if code != http.StatusTooManyRequests {
-		t.Errorf("a second attempt at once: %d", code)
+	now := time.Now()
+	v.s.now = func() time.Time { return now }
+	const owner = "198.51.100.1"
+
+	// Many at the same time are no more than one after the other.
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	tried := 0
+	for range 30 {
+		wg.Go(func() {
+			if code, _ := v.guess("203.0.113.1", "wrong"); code == http.StatusUnauthorized {
+				mu.Lock()
+				tried++
+				mu.Unlock()
+			}
+		})
 	}
+	wg.Wait()
+	if tried != freeMisses {
+		t.Errorf("%d attempts at once", tried)
+	}
+	code, b := v.guess("203.0.113.1", sampleKey(0))
+	if code != http.StatusTooManyRequests || !strings.Contains(b, say(en, "err_wait")+" 30 s.") {
+		t.Errorf("an address that has to wait: %d, and the page does not say how long", code)
+	}
+	if code, _ := v.guess(owner, sampleKey(0)); code != http.StatusSeeOther {
+		t.Errorf("the owner beside it: %d", code)
+	}
+
+	// A whole network of them, for an hour: as many attempts as the limit has, and nobody is forgotten.
+	tried = 0
+	for range 60 * 6 {
+		now = now.Add(10 * time.Second)
+		for i := range 25 {
+			if code, _ := v.guess(fmt.Sprintf("203.0.113.%d", 1+i*10), "wrong"); code == http.StatusUnauthorized {
+				tried++
+			}
+		}
+		// Only while all of them are new may the owner have to press the button again.
+		for waited := 0; ; waited++ {
+			code, _ := v.guess(owner, sampleKey(0))
+			if code == http.StatusSeeOther {
+				break
+			}
+			if waited == 3 || tried > 25 {
+				t.Fatalf("the owner after %d attempts: %d", tried, code)
+			}
+			now = now.Add(allPause)
+		}
+	}
+	if tried > 25*15 {
+		t.Errorf("%d attempts in an hour", tried)
+	}
+	now = now.Add(time.Minute)
+	for i := range 600 { // each with an address of its own
+		v.guess(fmt.Sprintf("198.18.%d.%d", i/250, i%250), "wrong")
+	}
+	if code, b := v.guess("198.18.9.9", sampleKey(0)); code != http.StatusTooManyRequests || !strings.Contains(b, say(en, "err_wait_all")) {
+		t.Errorf("past the limit for all: %d", code)
+	}
+	v.s.mu.Lock()
+	m := v.s.wrong["203.0.113.1"]
+	v.s.mu.Unlock()
+	if m == nil || m.n < freeMisses {
+		t.Error("the addresses before were forgotten")
+	}
+	now = now.Add(2 * allPause)
+	if code, _ := v.guess(owner, sampleKey(0)); code != http.StatusSeeOther {
+		t.Errorf("the owner a moment later: %d", code)
+	}
+	for i := range maxAddresses + 50 {
+		v.s.mu.Lock()
+		v.s.forgetOne()
+		v.s.wrong[fmt.Sprint(i)] = &misses{last: now}
+		v.s.mu.Unlock()
+	}
+	if len(v.s.wrong) > maxAddresses {
+		t.Errorf("%d addresses are remembered", len(v.s.wrong))
+	}
+}
+
+// A form that never arrives whole keeps nobody waiting.
+func TestSlowFormHoldsNobodyUp(t *testing.T) {
+	v := visitor(t, device(t))
+	host := strings.TrimPrefix(v.url, "http://")
+	c, err := net.Dial("tcp", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprintf(c, "POST /login HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nContent-Type: %s\r\nContent-Length: 30\r\n\r\npass", host, v.url, formType)
+	time.Sleep(50 * time.Millisecond)
+	v.signIn()
 }
 
 func TestUploadAndInstall(t *testing.T) {

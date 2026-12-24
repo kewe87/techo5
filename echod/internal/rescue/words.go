@@ -72,10 +72,17 @@ var words = map[string][2]string{
 		"Dieses Rettungssystem wurde ohne Passwort gebaut, deshalb kann diese Seite nichts ändern. SSH und die USB-Konsole funktionieren weiterhin.",
 	},
 	"err_password": {"That password is not right.", "Das Passwort stimmt nicht."},
-	"err_wait":     {"Too many attempts. Please wait a little and try again.", "Zu viele Versuche. Bitte kurz warten und dann erneut versuchen."},
-	"err_token":    {"The page was out of date. Please try again.", "Die Seite war veraltet. Bitte noch einmal versuchen."},
-	"busy":         {"Something is still running. Please wait for it to finish.", "Es läuft noch etwas. Bitte warten, bis es fertig ist."},
-	"plug":         {"Please leave the device plugged in. This page updates by itself.", "Bitte das Gerät eingesteckt lassen. Die Seite aktualisiert sich von selbst."},
+	"err_wait": {
+		"Too many wrong passwords. After some of them there is a wait, of 15 minutes at the most. You can try again in",
+		"Zu viele falsche Passwörter. Nach einigen davon gibt es eine Wartezeit, höchstens 15 Minuten. Der nächste Versuch ist möglich in",
+	},
+	"err_wait_all": {
+		"Many wrong passwords are coming from this network right now. Please try again in a few seconds.",
+		"Aus diesem Netzwerk kommen gerade viele falsche Passwörter. Bitte in ein paar Sekunden noch einmal versuchen.",
+	},
+	"err_token": {"The page was out of date. Please try again.", "Die Seite war veraltet. Bitte noch einmal versuchen."},
+	"busy":      {"Something is still running. Please wait for it to finish.", "Es läuft noch etwas. Bitte warten, bis es fertig ist."},
+	"plug":      {"Please leave the device plugged in. This page updates by itself.", "Bitte das Gerät eingesteckt lassen. Die Seite aktualisiert sich von selbst."},
 
 	"boot_image":  {"Boot image", "Boot-Image"},
 	"image_ok":    {"whole", "vollständig"},

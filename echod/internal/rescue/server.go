@@ -4,7 +4,6 @@ package rescue
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -43,11 +42,9 @@ type Server struct {
 	// password opens the page. An image without one has a page that changes nothing.
 	password string
 
-	// WrongPause is how long a wrong password keeps every other attempt waiting.
+	// WrongPause is how long the answer to a wrong password takes.
 	WrongPause time.Duration
 	now        func() time.Time
-
-	trying sync.Mutex // one attempt at a time
 
 	clock  sync.Mutex // one question for the time at a time
 	synced bool       // it was answered
@@ -56,7 +53,10 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	wrong    map[string]*misses
+	wrong    map[string]*misses // by address (login.go)
+	// The attempts left over all addresses: for those without a wrong one, and for the others.
+	newcomers, guessers limit
+
 	job      string // the key of what is running, or ""
 	percent  int    // of a download, or -1
 	writing  bool   // the job writes the boot image
@@ -73,16 +73,11 @@ type session struct {
 	used  time.Time
 }
 
-// misses are the wrong passwords that came from one address.
-type misses struct {
-	n     int
-	until time.Time
-}
-
 // note is how the last thing ended: a key of the page's words, more of them as a list behind it, and an
 // error's own text below.
 type note struct {
 	key, detail string
+	after       string // text behind the sentence that is the same in every language
 	list        []string
 	bad         bool
 }
@@ -90,9 +85,6 @@ type note struct {
 const (
 	sessionFor  = 30 * time.Minute
 	maxSessions = 16
-	freeMisses  = 5 // wrong passwords before the first wait
-	firstWait   = 30 * time.Second
-	longestWait = 15 * time.Minute
 
 	cookieName = "techo5_rescue"
 	langCookie = "techo5_lang"
@@ -435,86 +427,6 @@ func tokenRight(r *http.Request, token string) bool {
 func same(a, b string) bool {
 	x, y := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
 	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if s.password == "" {
-		s.refuse(w, r, http.StatusForbidden, "no_password")
-		return
-	}
-	from, _, _ := net.SplitHostPort(r.RemoteAddr)
-	// One at a time for the whole device, so that many addresses are no faster than one.
-	if !s.trying.TryLock() {
-		s.refuse(w, r, http.StatusTooManyRequests, "err_wait")
-		return
-	}
-	defer s.trying.Unlock()
-	if s.waiting(from) {
-		s.refuse(w, r, http.StatusTooManyRequests, "err_wait")
-		return
-	}
-	if !readForm(w, r) || !same(strings.TrimSpace(r.PostFormValue("password")), s.password) {
-		s.missed(from)
-		time.Sleep(s.WrongPause)
-		s.refuse(w, r, http.StatusUnauthorized, "err_password")
-		return
-	}
-	id := rand.Text()
-	s.mu.Lock()
-	delete(s.wrong, from)
-	if len(s.sessions) >= maxSessions {
-		oldest := ""
-		for k, v := range s.sessions {
-			if oldest == "" || v.used.Before(s.sessions[oldest].used) {
-				oldest = k
-			}
-		}
-		delete(s.sessions, oldest)
-	}
-	s.sessions[id] = &session{token: rand.Text(), used: s.now()}
-	s.mu.Unlock()
-	slog.Info("rescue: signed in to the page")
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	home(w, r)
-}
-
-func (s *Server) waiting(from string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m := s.wrong[from]
-	return m != nil && s.now().Before(m.until)
-}
-
-func (s *Server) missed(from string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m := s.wrong[from]
-	if m == nil {
-		if len(s.wrong) >= 256 { // addresses made up to fill the memory
-			clear(s.wrong)
-		}
-		m = &misses{}
-		s.wrong[from] = m
-	}
-	if m.n++; m.n < freeMisses {
-		return
-	}
-	wait := longestWait
-	if over := m.n - freeMisses; over < 5 {
-		wait = min(firstWait<<over, longestWait)
-	}
-	m.until = s.now().Add(wait)
-	slog.Warn("rescue: wrong passwords on the page", "attempts", m.n, "wait", wait)
-}
-
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(cookieName); err == nil {
-		s.mu.Lock()
-		delete(s.sessions, c.Value)
-		s.mu.Unlock()
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	home(w, r)
 }
 
 // --- What the page can do.
