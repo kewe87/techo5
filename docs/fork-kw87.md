@@ -60,7 +60,7 @@ the newer release may not all be understood by the older one.
 
 A new slot is on trial as after any update: if it cannot start, the unit goes back by itself after three tries. When the
 release carries another kernel than the unit runs, the unit writes it once the slot is good and restarts a second time
-([kernel updates](install-athena.md#kernel-updates)).
+([kernel updates](athena-details.md#kernel-updates)).
 
 > **Not tried on a device yet.** The script has only run against a simulated unit, and going back to the original's
 > firmware with `slotctl` has not been tried on a unit. The USB cable stays a root shell, where `slotctl status` shows
@@ -351,6 +351,9 @@ are to be offered as well.
 
 The release v1.6.86.1_kewe87 is built on TECHO5 v1.6.86 (its root filesystem and kernel) and on the original's code up to commit
 `3a87a246`, 130 commits after the tag.
+
+The code here has moved on since that release: it holds the original's code up to commit `90ca6c04`, 84 commits
+after the tag v1.6.87.
 
 Upstream's releases are merged in; the translation table in `docs/translating.md` is made again from the catalogs
 (`python3 tools/locale/status.py`) after each merge, as upstream's CI checks it.

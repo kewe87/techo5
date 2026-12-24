@@ -38,6 +38,7 @@
 Pictures side by side, every difference and how to go back: **[docs/fork-kw87.md](docs/fork-kw87.md)**.
 Installing: [the latest release](https://github.com/kewe87/techo5/releases/latest) says how.
 Already running TECHO5: [Switching from the original](docs/fork-kw87.md#switching-from-the-original).
+The code here holds the original's up to commit `90ca6c04`, after v1.6.87.
 
 ## Thanks
 
