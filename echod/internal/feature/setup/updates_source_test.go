@@ -16,7 +16,7 @@ func TestTheUpdateSourceIsSavedAndShown(t *testing.T) {
 	f, c := in(t)
 	body := get(f, "/setup?tab=system", c).Body.String()
 	if !update.Published() {
-		if strings.Contains(body, `name="source"`) {
+		if strings.Contains(body, `id="source"`) { // the add-on sources' hidden fields are named source too
 			t.Error("a build with no releases of its own shows the update source")
 		}
 		return
