@@ -106,8 +106,12 @@ func TestPageTheAlertPageKeepsItsButtons(t *testing.T) {
 			if prev.Max.X > next.Min.X || next.Max.X > closeB.Min.X || prev.Overlaps(ring) || !prev.In(all) {
 				t.Errorf("%d%% %d alerts: ‹ %v, › %v and Close %v", pct, len(here), prev, next, closeB)
 			}
-			if got := r.alertTapped(mid(closeB), len(here)); got != alertTapClose {
+			if got := r.alertTapped(mid(closeB), len(here), false); got != alertTapClose {
 				t.Errorf("%d%% %d alerts: a tap on Close lands on %d", pct, len(here), got)
+			}
+			// Mark as read, where the alerts offer it, is on the same row.
+			if read := r.alertReadButton(len(here)); read.Overlaps(ring) || !read.In(all) || read.Overlaps(closeB) {
+				t.Errorf("%d%% %d alerts: Mark as read %v, the ring's field %v", pct, len(here), read, ring)
 			}
 			if lit(img, closeB) < 100 {
 				t.Errorf("%d%% %d alerts: Close is not drawn at %v", pct, len(here), closeB)
