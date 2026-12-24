@@ -29,6 +29,9 @@ func leftOn(t *testing.T, f *fakeHost, ap string) {
 	if string(f.files[ipForward]) != "0\n" {
 		t.Errorf("ip_forward left at %q", f.files[ipForward])
 	}
+	if b, there := f.files[acceptRedirects]; there && string(b) != "0\n" {
+		t.Errorf("accept_redirects left at %q", b)
+	}
 	if f.held {
 		t.Error("the Wi-Fi keeper's flag left held")
 	}
@@ -77,7 +80,7 @@ func TestSessionUpAndDown(t *testing.T) {
 		t.Error("ip_forward not on")
 	}
 	for p := range f.files {
-		if p != ipForward && !strings.HasPrefix(p, "/etc/") && !strings.HasPrefix(p, "/sys/") && !strings.HasPrefix(p, runDir) {
+		if p != ipForward && p != acceptRedirects && !strings.HasPrefix(p, "/etc/") && !strings.HasPrefix(p, "/sys/") && !strings.HasPrefix(p, runDir) {
 			t.Errorf("written outside /run: %s", p)
 		}
 	}
@@ -185,12 +188,45 @@ func TestCleanup(t *testing.T) {
 	}
 	f.files[runDir] = nil
 	f.files[ipForward] = []byte("1\n") // and nothing kept of what it was: off, as the device has it
+	delete(f.files, acceptRedirects)   // which stays as the kernel has it then
 	f.held = true
 	cleanup(f, defaultAP)
 	if !slices.Equal(f.ended, []string{"dnsmasq", "hostapd", "wpa_supplicant"}) {
 		t.Errorf("leftovers stopped: %v", f.ended)
 	}
 	left(t, f)
+}
+
+// The kernel sets accept_redirects along with ip_forward, to on once forwarding is off again. After the hotspot
+// it is what it was before, also when the daemon died in between, and a kernel without it is no error.
+func TestAcceptRedirectsPutBack(t *testing.T) {
+	for _, was := range []string{"0\n", "1\n", ""} {
+		for _, died := range []bool{false, true} {
+			f := newFakeHost()
+			f.files[acceptRedirects] = []byte(was)
+			if was == "" {
+				delete(f.files, acceptRedirects)
+			}
+			s, err := openSession(context.Background(), f, testPlan())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, there := f.files[acceptRedirects]; there && string(b) != "0\n" {
+				t.Fatalf("the fake kernel has accept_redirects at %q while it forwards", b)
+			}
+			if died {
+				cleanup(f, defaultAP)
+			} else {
+				s.teardown()
+			}
+			if b, there := f.files[acceptRedirects]; string(b) != was || there != (was != "") {
+				t.Errorf("was %q, daemon died %v: accept_redirects is %q afterwards", was, died, b)
+			}
+			if f.exists(runDir) {
+				t.Errorf("was %q, daemon died %v: the folder in /run stayed", was, died)
+			}
+		}
+	}
 }
 
 // testPortal is a Portal on the fake device, its looks answered by the test.

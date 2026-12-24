@@ -54,6 +54,12 @@ const (
 
 	ipForward = "/proc/sys/net/ipv4/ip_forward"
 
+	// acceptRedirects is whether the device takes ICMP redirects, on every interface. The kernel sets it
+	// along with ip_forward, off when forwarding goes on and on when it goes off, whatever it was: so it
+	// is kept (redirectsWas) and put back as ip_forward is.
+	acceptRedirects = "/proc/sys/net/ipv4/conf/all/accept_redirects"
+	redirectsWas    = runDir + "/accept_redirects"
+
 	// tailnet is the range Tailscale and NetBird number their peers in. The hotspot never uses it, so a
 	// phone's address cannot be mistaken for a peer's, or a peer's for something on the hotspot.
 	tailnet = "100.64.0.0/10"
