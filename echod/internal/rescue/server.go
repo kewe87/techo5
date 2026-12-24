@@ -451,7 +451,7 @@ func (s *Server) wifi(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, http.StatusConflict, "busy")
 		return
 	}
-	s.say(w, r, http.StatusOK, note{key: "joining"})
+	s.say(w, r, http.StatusOK, note{key: "joining", after: "http://" + s.Conn.hostName() + ".local", list: []string{"joining_router", "joining_back"}})
 }
 
 // upload takes a release's manifest, its signature and one file it names (Guard.receive).

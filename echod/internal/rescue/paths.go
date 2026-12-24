@@ -11,6 +11,23 @@
 //
 // Everything this package writes that outlasts a restart goes through Guard, which knows the few places
 // that may be written and refuses the rest. The rescue system's own partition is never among them.
+//
+// # Where the page is
+//
+// On a Wi-Fi network the device knows, the page is at http://rescue-mode.local, or, when another device there
+// has that name already, at http://rescue-mode-XXXX.local with the last four digits of its Wi-Fi address. The
+// second name works in either case, and it is the one the device gives the router, whose list of devices has
+// the address for a browser that does not know .local names. An image with a name of its own has that in place
+// of "rescue-mode". Without a known network the device opens one itself, named like the page, and the page is
+// at http://192.168.77.1. The page shows its address, also before signing in.
+//
+// # The password
+//
+// The page's password is also the one of the device's own network. It is made when the rescue system is set up.
+// It and the session that follows go over plain http: no authority gives a certificate for a device without a
+// public name, and a browser's warning about a homemade one teaches people to click warnings away. So whoever
+// can listen in on the network can read the password: sign in on a network you trust, or on the device's own,
+// which is encrypted. What is installed does not depend on it: firmware is only taken with a valid signature.
 package rescue
 
 import (

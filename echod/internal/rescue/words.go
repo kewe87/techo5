@@ -64,8 +64,44 @@ var words = map[string][2]string{
 	"sign_in_first": {"Please sign in first.", "Bitte zuerst anmelden."},
 	"password":      {"Rescue password", "Rettungspasswort"},
 	"password_where": {
-		"It is the same password as for the device's own Wi-Fi network. The device shows it while it is running normally, and it was given out when the rescue system was installed.",
-		"Es ist dasselbe Passwort wie für das eigene WLAN des Geräts. Im normalen Betrieb zeigt das Gerät es an, und es wurde beim Einrichten des Rettungssystems ausgegeben.",
+		"It is the same password as for the device's own Wi-Fi network. It was saved in a file on the computer the rescue system was set up with.",
+		"Es ist dasselbe Passwort wie für das eigene WLAN des Geräts. Beim Einrichten des Rettungssystems wurde es in einer Datei auf dem Computer gespeichert, mit dem es eingerichtet wurde.",
+	},
+	"password_wait": {
+		"After five wrong passwords there is a wait of 30 seconds, and it gets longer each time, up to 15 minutes.",
+		"Nach fünf falschen Passwörtern gibt es 30 Sekunden Wartezeit. Sie wird jedes Mal länger, bis höchstens 15 Minuten.",
+	},
+	"browser": {
+		"Did your phone open this page by itself? That window often cannot choose files. Open this address in your browser instead:",
+		"Hat dein Handy diese Seite von selbst geöffnet? Dieses Fenster kann oft keine Dateien auswählen. Öffne dann diese Adresse in deinem Browser:",
+	},
+	"details": {"Details", "Einzelheiten"},
+
+	"first": {"Try this first", "Zuerst das versuchen"},
+	"more":  {"More options", "Weitere Möglichkeiten"},
+	"first_restart": {
+		"Start the device normally. If the firmware does not start, the device comes back here.",
+		"Starte das Gerät normal. Startet die Firmware nicht, kommt das Gerät hierher zurück.",
+	},
+	"first_system": {
+		"Download the newest system. It replaces the part that is most often the cause when the firmware no longer starts. You are asked once more before it is installed.",
+		"Lade das neueste System. Es ersetzt den Teil, an dem es meistens liegt, wenn die Firmware nicht mehr startet. Vor dem Installieren wird noch einmal gefragt.",
+	},
+	"first_boot": {
+		"Download the newest boot image. The firmware cannot start without one that works. You are asked once more before it is installed.",
+		"Lade das neueste Boot-Image. Ohne ein funktionierendes kann die Firmware nicht starten. Vor dem Installieren wird noch einmal gefragt.",
+	},
+	"first_prev": {
+		"The boot image from before the last change is still on the device. Put it back, and then start the device normally. This works without the internet.",
+		"Das Boot-Image von vor der letzten Änderung ist noch auf dem Gerät. Spiele es zurück und starte das Gerät danach normal. Dafür ist kein Internet nötig.",
+	},
+	"first_slot": {
+		"There is a second system on the device that was fine the last time. Switch to it, and then start the device normally. This works without the internet.",
+		"Auf dem Gerät liegt ein zweites System, das zuletzt in Ordnung war. Wechsle dorthin und starte das Gerät danach normal. Dafür ist kein Internet nötig.",
+	},
+	"first_wifi": {
+		"The device has no internet right now. Connect it to your Wi-Fi, and it can download the firmware itself. If that does not work, it opens its own network again.",
+		"Das Gerät hat gerade kein Internet. Verbinde es mit deinem WLAN, dann kann es die Firmware selbst laden. Klappt das nicht, öffnet es wieder sein eigenes Netzwerk.",
 	},
 	"no_password": {
 		"This rescue system was built without a password, so this page can change nothing. SSH and the USB console still work.",
@@ -93,17 +129,22 @@ var words = map[string][2]string{
 		"wird geschrieben, Gerät nicht ausstecken",
 	},
 	"slot":        {"System", "System"},
-	"slot_good":   {"works", "funktioniert"},
+	"slot_good":   {"fine the last time", "zuletzt in Ordnung"},
 	"slot_trial":  {"new, on trial", "neu, auf Probe"},
 	"slot_bad":    {"did not start", "nicht gestartet"},
 	"slot_none":   {"none", "keines"},
 	"slot_active": {"starts next", "startet als nächstes"},
 	"store_none":  {"the storage for systems cannot be read", "der Speicher für Systeme ist nicht lesbar"},
-	"network":     {"Network", "Netzwerk"},
-	"net_search":  {"looking for a known Wi-Fi network", "sucht ein bekanntes WLAN"},
-	"net_home":    {"on Wi-Fi", "im WLAN"},
-	"net_ap":      {"the device's own Wi-Fi network is open", "das eigene WLAN des Geräts ist offen"},
-	"net_none":    {"no Wi-Fi", "kein WLAN"},
+	"parts": {
+		"The boot image is the small part the device starts with. The system is everything after that: the software you use.",
+		"Das Boot-Image ist der kleine Teil, mit dem das Gerät startet. Das System ist alles danach: die Software, die du benutzt.",
+	},
+	"address":    {"This page", "Diese Seite"},
+	"network":    {"Network", "Netzwerk"},
+	"net_search": {"looking for a known Wi-Fi network", "sucht ein bekanntes WLAN"},
+	"net_home":   {"on Wi-Fi", "im WLAN"},
+	"net_ap":     {"the device's own Wi-Fi network is open", "das eigene WLAN des Geräts ist offen"},
+	"net_none":   {"no Wi-Fi", "kein WLAN"},
 
 	"restart":    {"Normal start", "Normaler Start"},
 	"restart_go": {"Start normally", "Normal starten"},
@@ -150,6 +191,10 @@ var words = map[string][2]string{
 		"Choose three files together: manifest.json, manifest.json.sig, and the system (.tar.gz) or the boot image (.img).",
 		"Drei Dateien zusammen auswählen: manifest.json, manifest.json.sig und das System (.tar.gz) oder das Boot-Image (.img).",
 	},
+	"upload_wait": {
+		"Sending a system can take several minutes. This page shows nothing new until all of it has arrived, so please leave it open.",
+		"Ein System zu senden kann mehrere Minuten dauern. Diese Seite zeigt erst etwas Neues, wenn alles angekommen ist. Lass sie bitte so lange offen.",
+	},
 	"upload_manifest": {"the manifest, manifest.json", "das Manifest, manifest.json"},
 	"upload_sig":      {"its signature, manifest.json.sig", "die Signatur dazu, manifest.json.sig"},
 	"upload_file":     {"the system (.tar.gz) or the boot image (.img)", "das System (.tar.gz) oder das Boot-Image (.img)"},
@@ -188,6 +233,11 @@ var words = map[string][2]string{
 	"prev":      {"Previous boot image", "Vorheriges Boot-Image"},
 	"prev_text": {"Puts back the boot image from before the last change:", "Spielt das Boot-Image von vor der letzten Änderung zurück:"},
 	"prev_go":   {"Put it back", "Zurückspielen"},
+	"prev_ask": {
+		"Really put it back? It replaces the boot image on the device now. Do not unplug the device while it is written.",
+		"Wirklich zurückspielen? Es ersetzt das Boot-Image, das jetzt auf dem Gerät ist. Das Gerät dabei nicht ausstecken.",
+	},
+	"prev_yes":  {"Yes, put it back", "Ja, zurückspielen"},
 	"prev_none": {"None is kept on this device.", "Auf diesem Gerät ist keines aufgehoben."},
 	"prev_same": {"It is the one in use.", "Es ist das gerade benutzte."},
 
@@ -208,9 +258,18 @@ var words = map[string][2]string{
 	"wifi_go":     {"Connect", "Verbinden"},
 	"wifi_failed": {"This network could not be joined:", "Mit diesem Netzwerk hat es nicht geklappt:"},
 	"joining": {
-		"The device is changing networks. Connect your phone or computer to that network too, and open the device's new address there. If it does not work, the device's own network is back in a few minutes.",
-		"Das Gerät wechselt das Netzwerk. Verbinde auch dein Handy oder deinen Computer damit und öffne dort die neue Adresse des Geräts. Klappt es nicht, ist das eigene Netzwerk des Geräts in ein paar Minuten wieder da.",
+		"The device is changing networks. Connect your phone or computer to that network too, wait a minute, and open this address there:",
+		"Das Gerät wechselt das Netzwerk. Verbinde auch dein Handy oder deinen Computer damit, warte eine Minute und öffne dort diese Adresse:",
 	},
+	"joining_router": {
+		"If your browser does not find it, look for this name in your router's list of devices and open the address shown there.",
+		"Findet dein Browser sie nicht, suche den Namen in der Geräteliste deines Routers und öffne die Adresse, die dort steht.",
+	},
+	"joining_back": {
+		"If the device cannot connect, its own network is back in a few minutes.",
+		"Kann sich das Gerät nicht verbinden, ist sein eigenes Netzwerk in ein paar Minuten wieder da.",
+	},
+	"wifi_jump": {"Go to Wi-Fi", "Zum WLAN"},
 
 	"log": {"Log", "Protokoll"},
 	"log_text": {

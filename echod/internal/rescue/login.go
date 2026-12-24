@@ -72,7 +72,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if key, wait := s.attempt(from); key != "" {
 		n := note{key: key, bad: true}
 		if wait > 0 {
-			n.after = spell(wait)
+			n.after = spell(wait) + "."
 		}
 		s.say(w, r, http.StatusTooManyRequests, n)
 		return
