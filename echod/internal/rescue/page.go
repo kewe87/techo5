@@ -53,6 +53,7 @@ type view struct {
 	b     strings.Builder
 	lang  int // the column of words
 	token string
+	own   bool // it is for somebody on the device's own network, where nobody signs in or out
 }
 
 func (v *view) t(key string) string { return esc(say(v.lang, key)) }
@@ -119,7 +120,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	n := s.note
 	s.mu.Unlock()
-	if s.sessionOf(r) == nil {
+	if netOf(r) == 0 && s.sessionOf(r) == nil {
 		n = note{} // how something went is for who did it
 	}
 	s.say(w, r, http.StatusOK, n)
@@ -132,8 +133,11 @@ func (s *Server) refuse(w http.ResponseWriter, r *http.Request, status int, key 
 
 // say writes the page with n at its top.
 func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note) {
-	v := &view{lang: langOf(r)}
+	v := &view{lang: langOf(r), own: netOf(r) != 0}
 	have := s.sessionOf(r)
+	if have == nil && v.own {
+		have = s.newSession(w, r)
+	}
 	s.mu.Lock()
 	job, percent, staged, offer := s.job, s.percent, s.staged, s.offer
 	s.mu.Unlock()
@@ -207,7 +211,7 @@ func address(net NetStatus) string {
 }
 
 // browser is said on the device's own network: the window a phone opens there by itself often cannot choose
-// files, and does not share its sign-in with the browser.
+// files.
 func (v *view) browser(net NetStatus) {
 	if net.State == NetAP {
 		v.add(`<p class="note">`, v.t("browser"), ` http://`, apAddress, `</p>`)
@@ -393,7 +397,9 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 		class = "wide" // nothing would be beside it
 	}
 	v.add(`<section class="`, class, `"><h2>`, v.t("log"), `</h2><p>`, v.t("log_text"), `</p><div class="btns"><a class="btn quiet" href="/log">`, v.t("log_go"), `</a>`)
-	v.form("/logout", "", "sign_out", "quiet")
+	if !v.own {
+		v.form("/logout", "", "sign_out", "quiet")
+	}
 	v.add(`</div></section></div>`)
 }
 

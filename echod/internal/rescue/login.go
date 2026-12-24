@@ -59,6 +59,10 @@ func (l *limit) take(now time.Time) bool {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if netOf(r) != 0 { // the page there has no such form
+		home(w, r)
+		return
+	}
 	if s.password == "" {
 		s.refuse(w, r, http.StatusForbidden, "no_password")
 		return
@@ -82,23 +86,39 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, http.StatusUnauthorized, "err_password")
 		return
 	}
-	id := rand.Text()
 	s.mu.Lock()
 	delete(s.wrong, from)
-	if len(s.sessions) >= maxSessions {
-		oldest := ""
-		for k, v := range s.sessions {
-			if oldest == "" || v.used.Before(s.sessions[oldest].used) {
-				oldest = k
-			}
+	s.mu.Unlock()
+	s.newSession(w, r)
+	slog.Info("rescue: signed in to the page")
+	home(w, r)
+}
+
+// newSession starts a session for whoever sent r, good for the way it came, and nil when that was the device's
+// own network and it has just closed. The one used least lately of the same way goes when there are too many: a
+// phone looks at the page now and then without keeping the cookie.
+func (s *Server) newSession(w http.ResponseWriter, r *http.Request) *session {
+	id, have := rand.Text(), &session{token: rand.Text(), used: s.now(), net: netOf(r)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if have.net != 0 && have.net != s.own {
+		return nil
+	}
+	n, oldest := 0, ""
+	for k, v := range s.sessions {
+		if v.net != have.net {
+			continue
 		}
+		if n++; oldest == "" || v.used.Before(s.sessions[oldest].used) {
+			oldest = k
+		}
+	}
+	if n >= maxSessions {
 		delete(s.sessions, oldest)
 	}
-	s.sessions[id] = &session{token: rand.Text(), used: s.now()}
-	s.mu.Unlock()
-	slog.Info("rescue: signed in to the page")
+	s.sessions[id] = have
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	home(w, r)
+	return have
 }
 
 // attempt lets an address try a password, or says with a key of the page's words why not, and for how long. The

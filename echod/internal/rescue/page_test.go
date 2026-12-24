@@ -35,7 +35,13 @@ func atHome(_ *testing.T, v *visit) {
 	})
 }
 
-func onItsOwn(_ *testing.T, v *visit) {
+func onItsOwn(t *testing.T, v *visit) {
+	unmarked(t, v)
+	v.url = v.overOwn().url
+}
+
+// unmarked is the device's own network when the page could not have a listener of its own there.
+func unmarked(_ *testing.T, v *visit) {
 	v.s.Conn.update(func(n *NetStatus) {
 		n.State, n.SSID, n.Address, n.Names = NetAP, "Rescue Mode", apAddress, nil
 		n.Found = []Found{{SSID: "Example Home"}, {SSID: "Example Cafe", Open: true}}
@@ -82,7 +88,8 @@ const longName = "ExampleNetworkWithTheLongestName"
 
 var pageStates = []pageState{
 	{name: "login", out: true, why: ReasonTries, set: atHome, main: "sign_in", shows: []string{"password_where", "password_wait"}, texts: []string{"http://192.0.2.20<br>http://rescue-mode.local"}},
-	{name: "login-own-wifi", out: true, why: ReasonTries, set: onItsOwn, main: "sign_in", shows: []string{"browser"}, texts: []string{"http://192.168.77.1"}},
+	{name: "login-own-wifi", out: true, why: ReasonTries, set: unmarked, main: "sign_in", shows: []string{"browser"}, texts: []string{"http://192.168.77.1"}},
+	{name: "own-wifi", out: true, why: ReasonTries, set: onItsOwn, main: "slots_go", shows: []string{"first_slot", "browser"}, texts: []string{"http://192.168.77.1", `id="wifi"`}},
 	{name: "login-wrong", out: true, why: ReasonTries, set: atHome, path: "/login", form: url.Values{"password": {"wrong"}}, main: "sign_in", shows: []string{"err_password"}},
 	{name: "login-wait", out: true, why: ReasonTries, set: also(atHome, waits), path: "/login", form: url.Values{"password": {"wrong"}}, main: "sign_in", shows: []string{"err_wait"}, texts: []string{"8 min."}},
 	{name: "login-no-password", out: true, why: ReasonTries, set: also(atHome, func(_ *testing.T, v *visit) { v.s.password = "" }), shows: []string{"no_password"}},

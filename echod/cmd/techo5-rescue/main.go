@@ -15,7 +15,8 @@
 // stopped. With a root other than / it runs on the files below that and leaves the machine's network alone.
 //
 // The page is at http://rescue-mode.local on a network the device knows, and at http://192.168.77.1 on the one
-// it opens itself; its password goes over plain http. internal/rescue says more about both.
+// it opens itself, where it asks for no password beyond the network's own. On the other it does, over plain
+// http. internal/rescue says more about both.
 package main
 
 import (
