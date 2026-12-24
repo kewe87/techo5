@@ -391,6 +391,7 @@ func (s *session) grouped(g protocol.GroupUpdate) {
 		// Paused on the server's side too: the room keeps the track and offers play.
 		s.asked.Store("pause")
 		media.Get().RemoteState(state)
+		s.out.unheard()
 	case state == "stopped":
 		// A stop, even straight after a pause asked for here. Music Assistant does not pause a
 		// Sendspin stream: it ends it, clears the track and lets the output go, and it resumes only a
@@ -425,6 +426,7 @@ func (s *session) grouped(g protocol.GroupUpdate) {
 		s.asked.Store("")
 		media.Get().RemoteState(state)
 		s.releaseSoon()
+		s.out.unheard()
 	}
 	slog.Info("sendspin group", "state", state, "queued_ms", s.out.queuedMs())
 }

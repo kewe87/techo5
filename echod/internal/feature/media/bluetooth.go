@@ -356,6 +356,10 @@ func audible(samples []int16) bool {
 	return false
 }
 
+// Audible is audible for a player whose stream does not come through this package (Sendspin's), so that
+// silence is judged alike.
+func Audible(samples []int16) bool { return audible(samples) }
+
 // sendingOn watches a phone's track paused here for the phone going on playing as if it had not
 // paused. One that paused stops within moments, or sends silence until it lets its stream go (a Pixel
 // does for three seconds or so), and anything audible after a break is it playing again, which its

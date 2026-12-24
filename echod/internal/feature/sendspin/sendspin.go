@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -127,6 +128,10 @@ func (p *Player) SetDelay(ms int) {
 	p.out.setDelay(ms)
 	slog.Info("sendspin delay", "ms", ms)
 }
+
+// ReceivedAudibleAt is when the group's server last sent this room audio louder than silence, zero while
+// nothing of it plays here. It is media's ReceivedAudibleAt for a stream that is not one of its tracks.
+func (p *Player) ReceivedAudibleAt() time.Time { return p.out.audibleAt() }
 
 func (p *Player) Entities() []esphome.Entity {
 	return []esphome.Entity{p.enabled, p.delay, p.state}
