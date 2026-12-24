@@ -99,9 +99,10 @@ func (u *Firmware) reschedule() {
 
 // autoLoop installs by itself. Overnight it has one try a night: a download that fails is tried again
 // the next. When idle it installs what the last look found once the device has gone unused for long
-// enough (idleWait).
+// enough (idleWait). A switch left waiting for its restart comes first.
 func (u *Firmware) autoLoop(ctx context.Context) {
 	defer watchTouch()()
+	u.resumeSwitch(ctx)
 	night := time.NewTicker(autoLook)
 	defer night.Stop()
 	use := time.NewTicker(useLook)
@@ -177,6 +178,48 @@ func (w *idleWait) due(now time.Time, offered string) bool {
 // installByItself is Install as installing by itself asks for it (a stand-in in tests).
 var installByItself = (*Firmware).Install
 
+// timeNow is the clock the settings are read against while an install runs; a stand-in in tests.
+var timeNow = time.Now
+
+// autoHold is what an install started by itself asks as it goes: whether the device is in use, and
+// whether the settings still have it act by itself. Switched off, or Overnight once the hours are over,
+// it waits as it does for use; somebody pressing Install releases both.
+func autoHold() *update.Hold {
+	busy := busyUnderWay()
+	return &update.Hold{Busy: func() bool {
+		// use is asked first every time, so that it keeps count of the last one.
+		return busy() || !autoAllowed(config.Get().Update, timeNow())
+	}}
+}
+
+// autoAllowed is whether the settings have the device install or restart by itself now.
+func autoAllowed(c config.Update, now time.Time) bool {
+	return c.AutoInstall && (c.AutoTime == config.InstallWhenIdle || inNight(now))
+}
+
+func inNight(now time.Time) bool { return now.Hour() >= autoFrom && now.Hour() < autoTo }
+
+// resumeSettle is how long after starting a switch left waiting is taken up: the device has to be up
+// before what it is doing can be told. A variable for the tests.
+var resumeSettle = checkSettle
+
+// resumeSwitch takes up a switch made since this boot that an earlier run of the daemon did not restart
+// into: it was restarted from Home Assistant, for a new name or time zone, or by a crash. It waits as
+// the install that made it did. After a reboot a switch still pending is one that does not take, and
+// restarting by itself would go round.
+func (u *Firmware) resumeSwitch(ctx context.Context) {
+	if !pendingSwitch() || !switchedThisBoot() {
+		return
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(resumeSettle):
+	}
+	slog.Info("an update is in place from before the daemon started; restarting into it once the device is free")
+	installByItself(u, update.WithHold(ctx, autoHold()))
+}
+
 // autoInstall looks for an update and installs it. It reports false when the install was put off
 // because the device came into use while it looked or while it downloaded.
 func (u *Firmware) autoInstall(ctx context.Context) bool {
@@ -197,7 +240,7 @@ func (u *Firmware) autoInstall(ctx context.Context) bool {
 		return false
 	default:
 		slog.Info("installing an update by itself", "version", v)
-		hold := &update.Hold{Busy: busyUnderWay()}
+		hold := autoHold()
 		installByItself(u, update.WithHold(ctx, hold))
 		return !hold.PutOff()
 	}
@@ -207,5 +250,5 @@ func (u *Firmware) autoInstall(ctx context.Context) bool {
 // autoDue is whether to look for an update and install it now: switched on, inside the night's hours,
 // not tried already tonight, and the device not in use.
 func autoDue(on bool, now time.Time, tried string, busy bool) bool {
-	return on && !busy && now.Hour() >= autoFrom && now.Hour() < autoTo && tried != now.Format("2006-01-02")
+	return on && !busy && inNight(now) && tried != now.Format("2006-01-02")
 }

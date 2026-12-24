@@ -43,6 +43,7 @@ func (f *Firmware) Run(ctx context.Context) error {
 		// update stops being on trial. The same wait serves both: a device that has been up this long has
 		// a network to ask over and a binary worth keeping.
 		update.Commit()
+		confirmTried()
 		f.Check(ctx)
 	}
 

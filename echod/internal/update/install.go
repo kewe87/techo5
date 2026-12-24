@@ -46,11 +46,25 @@ func Installing() bool {
 //
 // An install started by itself (WithHold) gives up with ErrPutOff when the device is in use as the new
 // version is about to be switched to, and holds the restart back (WaitingStep) while it is in use then.
+// With a switch already waiting for its restart (PendingSwitch) nothing is installed and m is not looked
+// at: what is left is the restart.
 func Install(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
+	if err := putInPlace(ctx, m, progress, phase); err != nil {
+		return err
+	}
+	return restartIntoSwitch(ctx, phase)
+}
+
+// putInPlace downloads the release and puts it where the next restart takes it. It holds the install
+// lock, and the store's, only for that.
+func putInPlace(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
 	if !installing.TryLock() {
 		return ErrInstalling
 	}
 	defer installing.Unlock()
+	if PendingSwitch() {
+		return nil
+	}
 
 	// A slot device writes the store: not while a move to 6.18 holds it, and never without the update
 	// lock, which the slotctl children inherit. Before the download, so a refused update fetches nothing.
@@ -84,8 +98,7 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 
 	// A slot install replaces the whole rootfs, so getting into it is the device's reboot. A binary
 	// swap only needs this process replaced, which the supervisor does without the device going down.
-	reboot := slotSystem()
-	if reboot {
+	if slotSystem() {
 		// A Dot 4 on 6.18 with image slots never takes the tree path: slotctl install refuses there, and echod
 		// does not even try (INSTALLER-618 10.2).
 		install := installRootfs
@@ -131,34 +144,8 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 		if err := swap(staged, m.Version); err != nil {
 			return err
 		}
+		swapped.Store(true)
 	}
-
-	// What follows the countdown is named for what actually happens: a slot device reboots into the
-	// new rootfs, while a binary swap only has this process replaced, and a screen that called both a
-	// reboot would be saying the wrong thing on one of them.
-	last := restartStep(reboot)
-	// The install lock is held through the countdown, so a second press in this window is refused
-	// rather than starting the download over. It also gives whoever is standing at the device a
-	// visible three seconds before it goes away.
-	for {
-		for seconds := 3; seconds >= 1; seconds-- {
-			report(phase, fmt.Sprintf("%s-in-%d", last, seconds))
-			time.Sleep(countdownTick)
-		}
-		if !held(ctx) {
-			break
-		}
-		report(phase, WaitingStep)
-		if err := waitUntilFree(ctx); err != nil {
-			return err
-		}
-	}
-	report(phase, last)
-
-	if reboot {
-		return installReboot()
-	}
-	Restart("update to " + m.Version)
 	return nil
 }
 
