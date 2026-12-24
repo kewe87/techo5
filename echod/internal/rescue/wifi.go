@@ -328,11 +328,11 @@ func unescape(s string) string {
 	return b.String()
 }
 
-// statusOf reads wpa_cli's status: key=value lines.
+// statusOf reads wpa_cli's status: key=value lines. A network's name may end in a space.
 func statusOf(out string) map[string]string {
 	m := map[string]string{}
 	for line := range strings.Lines(out) {
-		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+		if k, v, ok := strings.Cut(strings.TrimRight(line, "\r\n"), "="); ok {
 			m[k] = v
 		}
 	}

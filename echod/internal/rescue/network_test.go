@@ -32,8 +32,10 @@ type air struct {
 	networks map[string]string // name to key, in hex as the supplicant has them
 	running  map[string]*fakeProc
 	calls    []string
-	joined   string // the network the station is on
-	leased   bool
+	started  []string // the arguments of everything that was started
+	joined   string   // the network the station is on
+	ip       string   // the station's address; it stays when the lease client is stopped, as it does on the device
+	noDHCP   map[string]bool
 	say      func(string) // the access point's output
 	apConf   string
 	apFails  bool
@@ -60,8 +62,6 @@ func (p *fakeProc) Stop() {
 			p.a.joined = ""
 		case "wpa_supplicant " + ap:
 			p.a.say = nil
-		case "udhcpc " + station:
-			p.a.leased = false
 		}
 	})
 }
@@ -80,6 +80,10 @@ func (a *air) Run(_ context.Context, name string, args ...string) (string, error
 	switch name {
 	case "killall":
 		return "", errors.New("no process killed")
+	case "ifconfig":
+		if len(args) == 2 && args[0] == station && args[1] == "0.0.0.0" {
+			a.ip = ""
+		}
 	case "iptables-legacy":
 		if slices.Contains(args, "-C") {
 			return "", errors.New("no such rule")
@@ -95,8 +99,8 @@ func (a *air) Run(_ context.Context, name string, args ...string) (string, error
 				return "wpa_state=SCANNING\n", nil
 			}
 			out := "ssid=" + a.joined + "\nwpa_state=COMPLETED\n"
-			if a.leased {
-				out += "ip_address=192.0.2.7\n"
+			if a.ip != "" {
+				out += "ip_address=" + a.ip + "\n"
 			}
 			return out, nil
 		case "scan_results":
@@ -123,6 +127,7 @@ func (a *air) Start(name string, args []string, line func(string)) (Proc, error)
 	}
 	p := &fakeProc{a: a, key: key, done: make(chan struct{})}
 	a.running[key] = p
+	a.started = append(a.started, args...)
 	switch key {
 	case "wpa_supplicant " + station:
 		if a.running["wpa_supplicant "+ap] != nil {
@@ -150,7 +155,9 @@ func (a *air) Start(name string, args []string, line func(string)) (Proc, error)
 			go line(ap + ": AP-ENABLED ")
 		}
 	case "udhcpc " + station:
-		a.leased = a.joined != "" && (!a.deaf || !slices.Contains(args, "-B"))
+		if a.joined != "" && !a.noDHCP[a.joined] && (!a.deaf || !slices.Contains(args, "-B")) {
+			a.ip = "192.0.2.7"
+		}
 	}
 	return p, nil
 }
@@ -189,6 +196,11 @@ func wifiDevice(t *testing.T, saved ...Network) (*Connection, *air, *bytes.Buffe
 	t.Cleanup(func() { slog.SetDefault(was) })
 	c.JoinFor, c.APFor, c.APStart, c.Poll = 200*time.Millisecond, 300*time.Millisecond, 200*time.Millisecond, 2*time.Millisecond
 	c.Serve = func(ctx context.Context) error { <-ctx.Done(); return nil }
+	c.Announce = func(ctx context.Context, _, name string, tell func([]string)) error {
+		tell([]string{name, sharedName})
+		<-ctx.Done()
+		return nil
+	}
 	return c, a, out
 }
 
@@ -353,6 +365,76 @@ func TestJoinANetworkFromThePage(t *testing.T) {
 	}
 }
 
+// A network that gives no address is not one the device is on, whatever address it still has from the last one;
+// and it is not kept, or the device would be lost on it in normal operation.
+func TestNetworkWithoutAnAddress(t *testing.T) {
+	home, dry := Network{"Example Home", sampleKey(1)}, Network{"Dry", sampleKey(2)}
+	c, a, _ := wifiDevice(t, home)
+	a.add(home)
+	a.add(dry)
+	a.noDHCP = map[string]bool{dry.SSID: true}
+	a.ip = "198.51.100.9" // from an earlier run of this program
+	online := make(chan bool, 10)
+	c.Online = func() { online <- true }
+	file := filepath.Join(c.Guard.p.Data, dataWifi)
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, c)
+	waitFor(t, "the known network", netIs(c, NetHome))
+	if s := c.Status(); s.Address != "192.0.2.7" {
+		t.Errorf("the address is %s, not the one it was given", s.Address)
+	}
+	if err := c.Join(dry); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the other network to fail", func() bool { return c.Status().Failed != "" })
+	if s := c.Status(); s.State == NetHome || s.Failed != dry.SSID {
+		t.Errorf("status %+v", s)
+	}
+	if now, _ := os.ReadFile(file); !bytes.Equal(now, before) {
+		t.Error("a network without an address was kept")
+	}
+	if len(online) != 1 {
+		t.Errorf("it was online %d times", len(online))
+	}
+}
+
+// The page has names on a network, and the router is told the first.
+func TestNamesOnANetwork(t *testing.T) {
+	home := Network{"Example Home", sampleKey(1)}
+	c, a, _ := wifiDevice(t, home)
+	a.add(home)
+	start(t, c)
+	waitFor(t, "the names", func() bool { return slices.Equal(c.Status().Names, []string{"rescue-mode-beef", "rescue-mode"}) })
+	if !a.called("-I INPUT -i wlan0 -p udp --dport 5353") {
+		t.Errorf("calls %q", a.calls)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !slices.Contains(a.started, "hostname:rescue-mode-beef") {
+		t.Errorf("the lease client was started with %q", a.started)
+	}
+}
+
+// A name that ends in a space is one of its own.
+func TestNetworkNameWithASpaceAtItsEnd(t *testing.T) {
+	odd := Network{"Odd one ", sampleKey(2)}
+	c, a, _ := wifiDevice(t)
+	a.add(odd)
+	start(t, c)
+	waitFor(t, "the device's own network", netIs(c, NetAP))
+	if err := c.Join(odd); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the network", netIs(c, NetHome))
+	waitFor(t, "it to be kept", func() bool { return len(knownNetworks(c.Guard.p)) == 1 })
+	if s := c.Status(); s.SSID != odd.SSID || s.Failed != "" {
+		t.Errorf("status %+v", s)
+	}
+}
+
 // No password: no network of its own, and never an open one.
 func TestNoOpenNetwork(t *testing.T) {
 	c, a, _ := wifiDevice(t)
@@ -513,9 +595,13 @@ func TestLog(t *testing.T) {
 	l.Name("Example Home")
 	fmt.Fprintf(l, "joined with %s about\n", sampleKey(1))
 	file := filepath.Join(t.TempDir(), "last_kmsg")
-	put(t, file, []byte("ssid Example Home key "+sampleKey(1)+" from 02:aa:bb:cc:dd:ee\n"))
+	put(t, file, []byte("ssid Example Home key "+sampleKey(1)+" from 02:aa:bb:cc:dd:ee\n"+
+		"[wlan] SSID[Next Door] RSSI -61\n<6>wlan0: associate with 02:aa:bb:cc:dd:ef (SSID='Upstairs' freq=2437)\nfound ESSID: Down, stairs\nthe BSSID stays a word\n"))
 	got := l.Report("head", nil, []string{file, "/nowhere"})
-	for _, s := range []string{sampleKey(1), "Example Home", "02:aa:bb:cc:dd:ee"} {
+	if !strings.Contains(got, "RSSI -61") || !strings.Contains(got, "freq=2437") || !strings.Contains(got, "stays a word") {
+		t.Errorf("too much was taken out: %q", got)
+	}
+	for _, s := range []string{sampleKey(1), "Example Home", "02:aa:bb:cc:dd:ee", "Next Door", "Upstairs", "Down", "stairs"} {
 		if strings.Contains(got, s) {
 			t.Errorf("%q is in the report", s)
 		}

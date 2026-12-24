@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,8 +51,14 @@ func (l *Log) Secret(values ...string) {
 func (l *Log) Name(v string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.names = append(l.names, v)
+	if !slices.Contains(l.names, v) {
+		l.names = append(l.names, v)
+	}
 }
+
+// foreignSSID is a network's name as a Wi-Fi driver prints it in the kernel's log: in quotes or brackets, or up
+// to the end of the line. The start before may have seen networks this one does not.
+var foreignSSID = regexp.MustCompile(`(?i)\b(e?ssid)\b(\s*[:=]?\s*)("[^"\n]*"|'[^'\n]*'|\[[^\]\n]*\]|\([^)\n]*\)|<[^>\n]*>|\S[^\n]*)`)
 
 func (l *Log) clean(s string) string {
 	for _, v := range l.secrets {
@@ -93,7 +101,7 @@ func (l *Log) Report(head string, more map[string]string, files []string) string
 	}
 	for _, f := range files {
 		if text, err := tail(f, logRead); err == nil {
-			b.WriteString("\n=== " + f + "\n" + text)
+			b.WriteString("\n=== " + f + "\n" + foreignSSID.ReplaceAllString(text, "$1$2<network>"))
 		}
 	}
 	return r.Text(l.clean(b.String()))

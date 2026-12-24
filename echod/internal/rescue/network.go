@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ type NetStatus struct {
 	State   NetState
 	SSID    string
 	Address string
+	Names   []string // what the page is called on this network, without .local (mdns.go)
 	Clients int
 	Found   []Found
 	// Failed is the name of the network a person gave that could not be joined.
@@ -58,6 +60,12 @@ type Connection struct {
 	// Serve answers DHCP and DNS on the device's own network until ctx ends.
 	Serve func(ctx context.Context) error
 
+	// Announce answers for the page's names on the network that was joined, until ctx ends.
+	Announce func(ctx context.Context, address, name string, tell func([]string)) error
+
+	// Online is called each time a network was joined.
+	Online func()
+
 	JoinFor, APFor, APStart, Poll time.Duration
 
 	mu     sync.Mutex
@@ -71,7 +79,7 @@ type Connection struct {
 func NewConnection(h Host, g *Guard, l *Log, password string) *Connection {
 	return &Connection{
 		Host: h, Guard: g, Log: l, Password: password, Name: ReadName(g.p),
-		Light: func(Light) {}, Busy: func() bool { return false }, Serve: serveClients,
+		Light: func(Light) {}, Busy: func() bool { return false }, Serve: serveClients, Announce: announce, Online: func() {},
 		JoinFor: 3 * time.Minute, APFor: 10 * time.Minute, APStart: 20 * time.Second, Poll: time.Second,
 		want: make(chan Network, 1),
 	}
@@ -158,11 +166,15 @@ func (c *Connection) known() []saved {
 }
 
 // clear ends the supplicants and lease clients that are running, of this run or of one that crashed. Nothing
-// else in this system starts any.
+// else in this system starts any. The address goes as well: a lease client that is stopped leaves it, and on
+// the next network it would pass for one that was given there.
 func (c *Connection) clear(ctx context.Context) {
 	c.stop()
 	for _, name := range []string{"udhcpc", "wpa_supplicant"} {
 		_, _ = c.Host.Run(ctx, "killall", name)
+	}
+	if _, err := c.Host.Run(ctx, "ifconfig", station, "0.0.0.0"); err != nil {
+		slog.Warn("wifi: the address of the last network could not be taken off", "err", err)
 	}
 }
 
@@ -204,7 +216,7 @@ func (c *Connection) ask(ctx context.Context, cmd string) string {
 // which are in reach, for the page to offer.
 func (c *Connection) join(ctx context.Context, networks []saved, given *Network) (bool, error) {
 	c.Light(LightSearch)
-	c.update(func(s *NetStatus) { s.State, s.SSID, s.Address = NetSearch, "", "" })
+	c.update(func(s *NetStatus) { s.State, s.SSID, s.Address, s.Names = NetSearch, "", "", nil })
 	c.clear(ctx)
 	if !exists(filepath.Join(c.Guard.p.Net, station)) {
 		return false, fmt.Errorf("rescue: there is no %s", station)
@@ -239,6 +251,9 @@ func (c *Connection) join(ctx context.Context, networks []saved, given *Network)
 			c.ask(ctx, "scan")
 		}
 		if list := scanned(c.ask(ctx, "scan_results")); len(list) > 0 {
+			for _, f := range list { // the neighbors' too: the kernel's log may have them
+				c.Log.Name(f.SSID)
+			}
 			c.update(func(s *NetStatus) { s.Found = list })
 		}
 		at := statusOf(c.ask(ctx, "status"))
@@ -292,6 +307,7 @@ func (c *Connection) joined(at map[string]string, given *Network) {
 	} else if err := c.Guard.copyNetworks(); err != nil {
 		slog.Warn("wifi: the store's copy of the networks could not be written", "err", err)
 	}
+	c.Online()
 }
 
 // leaseScript is what udhcpc runs with each answer: the address, the route and the name servers.
@@ -316,7 +332,7 @@ func (c *Connection) lease(everyone bool) (Proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"-f", "-i", station, "-s", script, "-t", "8", "-T", "3", "-A", "5", "-x", "hostname:rescue-mode"}
+	args := []string{"-f", "-i", station, "-s", script, "-t", "8", "-T", "3", "-A", "5", "-x", "hostname:" + c.hostName()}
 	if everyone {
 		args = append(args, "-B")
 	}
@@ -325,6 +341,22 @@ func (c *Connection) lease(everyone bool) (Proc, error) {
 
 // stay watches the network it is on, until it has been gone for JoinFor or a person gives another.
 func (c *Connection) stay(ctx context.Context) *Network {
+	c.openPort(ctx, "-i", station, "-p", "udp", "--dport", strconv.Itoa(mdnsPort))
+	address, cancel, done := "", func() {}, make(chan struct{})
+	close(done)
+	answerFor := func(now string) {
+		if now == address {
+			return
+		}
+		cancel()
+		<-done
+		var nctx context.Context
+		nctx, cancel = context.WithCancel(ctx)
+		address, done = now, make(chan struct{})
+		go func() { defer close(done); c.named(nctx, now) }()
+	}
+	defer func() { cancel(); <-done }()
+	answerFor(c.Status().Address)
 	last := time.Now()
 	for ctx.Err() == nil {
 		select {
@@ -337,6 +369,7 @@ func (c *Connection) stay(ctx context.Context) *Network {
 		if at := statusOf(c.ask(ctx, "status")); at["wpa_state"] == "COMPLETED" && at["ip_address"] != "" {
 			last = time.Now()
 			c.update(func(s *NetStatus) { s.Address = at["ip_address"] })
+			answerFor(at["ip_address"])
 		} else if time.Since(last) > c.JoinFor {
 			slog.Warn("wifi: the network is gone")
 			return nil
@@ -367,8 +400,7 @@ func (c *Connection) own(ctx context.Context, again bool) (*Network, error) {
 		// A crash comes back to this system, and without this network there may be no way to it at all.
 		slog.Warn("wifi: this kernel lacks the driver's access point fix; a Wi-Fi 6 phone may crash it")
 	}
-	mac, _ := os.ReadFile(filepath.Join(p.Net, station, "address"))
-	name := apName(c.Name, string(mac))
+	name := apName(c.Name, c.mac())
 	ctrl, err := c.Guard.RunDir("ap")
 	if err != nil {
 		return nil, err
