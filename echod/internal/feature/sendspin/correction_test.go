@@ -1,6 +1,7 @@
 package sendspin
 
 import (
+	"context"
 	"log/slog"
 	"math/rand/v2"
 	"slices"
@@ -222,6 +223,48 @@ func TestRepeatingAFrameLeavesTheQueueInPlace(t *testing.T) {
 	}
 	if o.corrected != 100 {
 		t.Errorf("%d frames repeated, want one in each of the 100 periods", o.corrected)
+	}
+}
+
+type lines struct {
+	slog.Handler
+	msgs *[]string
+}
+
+func (l lines) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelInfo }
+
+func (l lines) Handle(_ context.Context, r slog.Record) error {
+	*l.msgs = append(*l.msgs, r.Message)
+	return nil
+}
+
+func TestTheCorrectionLineComesOnceAMinute(t *testing.T) {
+	var msgs []string
+	old := slog.Default()
+	slog.SetDefault(slog.New(lines{msgs: &msgs}))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	o := listening(t)
+	const period = 480
+	from := uint64(1000)
+	o.now = func() int64 { return microsFor(int64(from) - tailFrames - int64(o.frame)) }
+	buf := frames(period)
+	at := int64(0) // where the next chunk goes, in frames after the anchor
+	for ; from < 1000+3*60*speaker.Rate; from += period {
+		if at < int64(from)-1000+speaker.Rate {
+			o.write(microsFor(at), frames(10*speaker.Rate))
+			at += 10 * speaker.Rate
+		}
+		o.Render(from, buf)
+	}
+	n := 0
+	for _, m := range msgs {
+		if m == "sendspin correction" {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d correction lines in three minutes, want 3", n)
 	}
 }
 

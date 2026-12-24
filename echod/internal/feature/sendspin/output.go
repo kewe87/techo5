@@ -105,7 +105,7 @@ type out struct {
 	drift     float64
 	corrected int64
 
-	// nextReport is the frame the next correction line is due at, one a second.
+	// nextReport is the frame the next correction line is due at, one a minute.
 	nextReport uint64
 
 	// now stands in for the clock, so a test can hold the server's time still.
@@ -381,10 +381,12 @@ func (o *out) correct(from uint64, room []int16) {
 	off := float64(int64(from) - tail - want)
 	o.drift += (off - o.drift) * driftGain
 
-	// What the correction is actually looking at, once a second: off should sit near zero and stay
+	// What the correction is actually looking at, once a minute: off should sit near zero and stay
 	// there. Where it does not, these say whether the room, the anchor or the server clock is moving.
+	// Not more often: the diagnostics report keeps only the last lines of the log, and this one every
+	// second pushed what went wrong out of it. A snap and a re-anchor have lines of their own.
 	if from >= o.nextReport {
-		o.nextReport = from + speaker.Rate
+		o.nextReport = from + 60*speaker.Rate
 		slog.Info("sendspin correction", "off_ms", int64(off)*1000/speaker.Rate,
 			"drift_ms", int64(o.drift)*1000/speaker.Rate, "from", from, "want", want,
 			"anchor_frame", o.frame, "corrected", o.corrected, "tail_ms", tail*1000/speaker.Rate,
