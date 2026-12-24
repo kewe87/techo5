@@ -132,11 +132,16 @@ Each is one line on the consent screen, word for word:
 | `device.state` | Knows whether the microphones are muted, the volume, whether the speaker is muted, the screen, night, Do not disturb and quiet hours, and whether Home Assistant and Wi-Fi are connected, with the signal's strength. | `device.status`; the `device.state` event (stage 4, requires `device1`) |
 | `alarms.read` | Sees the alarms and timers set on this device. | `alarms.list`; the `alarms` event (stage 4, requires `device1`) |
 | `library.read` | **Reads the files in the folders of your network libraries that you choose for it: *Your game collection (.nes, .gba, .chd); System firmware files*.** | `library.status`, `library.list`, `library.stat`, `library.open`, `library.close`, `library.forget`; `library.state` events and `files.sock` (requires `library1`; not on the Dots) |
+| `camera.view` | **Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.** | `camera.list`, `camera.open`, `camera.still`, `camera.close`; the `camera.state` event (requires `camera1`; the Shows and the Spot; refused on the Dots) |
 
 `commands`, `settings` and `entities` are declared in `addon.json` exactly when their capability is
 listed, and so are `ha_read`, `ha_call`, `libraries` and `assistant` (below). The `screen.hold`, `panel`,
-`turn.shader`, `voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read` and `assistant` lines are drawn in bold,
+`turn.shader`, `voice.transcripts`, `answer.entities`, `answer.control`, `mic.listen`, `wake.detect`, `ha.read`, `ha.call`, `library.read`, `camera.view` and `assistant` lines are drawn in bold,
 as running as root is, and every capability's consent line is in every screen language's catalog.
+
+An update that adds only commands, entities, `ha_read` entries or capabilities not in bold can be installed
+from Home Assistant. The whole list must fit in its release summary, 255 characters. Anything else new
+needs the setup page.
 
 ### Commands
 
@@ -182,7 +187,7 @@ What to expect when the assistant calls:
 | Time, realtime voice | 10 seconds. Then the model is told it is still running, and waits up to 60 more in the background. A late answer is told with the next thing said in the same conversation. |
 | Time, direct voice | 30 seconds. |
 | At once | One call at a time for each add-on. A second one is refused until the first is answered or its time is up. |
-| The screen | You may open your page (`screen.open`) for 5 seconds, or once the spoken reply is over. You may not hold the screen. |
+| The screen | You may open your page (`screen.open`) or take the panel (`panel.take`) for 5 seconds, or once the spoken reply is over. You may not hold the screen. |
 | Not connected | The assistant does not see the commands. |
 | The tool's name | `addon_<id>_<command>`, at most 64 characters. |
 
@@ -251,7 +256,7 @@ device's page. `techo5-addon-fake` prints the page its `addon.json` asks for whe
 (`light.example`) or one attribute of an entity (`weather.example:temperature`). Whole domains and
 wildcards are not allowed. `access_token`, `entity_picture` and `entity_picture_local` are never read,
 because they carry a token. `ha_call` lists the actions it may ask Home Assistant to run (`light.turn_on`), at most 16, with
-no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again. For `ha_read` alone, Install from Home Assistant agrees to the new entities (the update's release summary lists them first), unless the add-on has `ha_call` actions: an action may act on any entity the add-on reads, so for such an add-on a new entity to read always needs the setup page, as does an update that adds an `ha_call` action or anything else.
+no wildcard. The catalog entry repeats both, and an update that adds to either asks for the box again. Install from Home Assistant agrees to new `ha_read` entries (the update's release summary lists them first), unless the add-on has `ha_call` actions: an action may act on any entity the add-on reads, so for such an add-on a new entity to read always needs the setup page, as does any new `ha_call` action.
 
 ```json
 "capabilities": ["ha.read", "ha.call"],
@@ -283,7 +288,7 @@ message.
 ## Framing
 
 Each message, either way, is a 4-byte big-endian length and then that many bytes of UTF-8 JSON, at most
-64 KB. Messages are read strictly: a key that isn't known, a key given twice or in another case, keys
+64 KB. Only the answer to a `camera.still` is longer, up to 353,624 bytes. Messages are read strictly: a key that isn't known, a key given twice or in another case, keys
 that aren't lowercase ASCII letters, digits and underscores (with dots between, as in `weather.now`), more than 256 keys in an object, nesting
 deeper than 32 (a scene nests two for each level of its blocks), or anything after the value refuses
 the message.
@@ -1014,8 +1019,8 @@ With `panel` (which requires `panel1` beside `api1` and `screen1` in the catalog
 server (such as `cage` on DRM/KMS or `Xorg` on `/dev/fb0`) full screen while TECHO5 mixes its sound
 and handles every way out:
 
-- `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, or one
-  of its Home Assistant commands or `switch` entities (an `answer.entities` does not allow it, nor take
+- `panel.take` (`{}`) is allowed within 5 seconds of a tap on the add-on's tile, card or page, one
+  of its Home Assistant commands or `switch` entities, or a command the voice assistant calls (an `answer.entities` does not allow it, nor take
   such a request away), and uses up that request once `panel.take`
   succeeds. When a command arrives during a voice turn on the device, answer the command first so the
   device can speak its reply; a `panel.take` answered `busy` (`voice`) while the turn is still active
@@ -2044,6 +2049,110 @@ ops, and `Event.Decode` reads `addonapi.EventRadioState` into `addonapi.RadioSta
 (omitted on `-family dot`, where every `radio.*` op answers `unavailable`). From the keyboard,
 `radio list`, `radio play NAME`, `radio stop`, `radio pause`, `radio resume`, `radio title TEXT` and
 `radio artist TEXT` change the fake radio's state and send `radio.state`.
+
+## Cameras (`camera1`)
+
+An add-on with `camera.view` shows cameras in the device's own viewer. It lists the cameras you ticked
+for it, opens one, switches to another, takes a still of the one on the screen, and closes it.
+
+The owner ticks each camera on the add-on's card on the setup page. Every camera on the device's list
+is offered: its own, Reolink, go2rtc and Home Assistant's. None is ticked at first. The add-on gets a
+camera's name and an ID that stays the same. It never gets an address, a login or an entity ID.
+
+A version that uses it requires `camera1` beside `api1`, and names no Dot:
+
+```json
+{"version": "0.1.0", "requires": ["api1", "camera1"], "api": 1,
+ "capabilities": ["commands", "camera.view"], "...": "the rest as for any version"}
+```
+
+### camera.list
+
+Takes `{}`. The list is empty until the owner ticks a camera.
+
+```json
+{"cameras": [{"id": "cam-5f0c1d2e3a4b5c6d", "name": "Front door"}]}
+```
+
+### camera.open
+
+`{"camera": "cam-5f0c1d2e3a4b5c6d"}` shows that camera until somebody closes it. There is no time limit.
+Add `"seconds"`, from 5 to 86400, to have the view close by itself.
+
+A view opens only in answer to a person: within 5 seconds of one of the add-on's commands, switches or
+texts, or a tap on its tile, card or page. As for [`screen.open`](#screenopen-screenclose), a command
+that comes during a voice turn keeps that time open until the turn ends, a command counts whoever runs
+it, a Home Assistant automation too, and each time somebody asks allows one view. The add-on's page can
+come up with it.
+
+While the add-on's own view is up, `camera.open` switches it to another camera, and nobody has to ask.
+
+The view starts without sound. At night it lights a screen the night put out, and the night only dims it
+while it is up.
+
+| Answer | When |
+| --- | --- |
+| `busy` | nobody asked, another camera view is up, an add-on holds the screen, the screen is turned off, or the device needs it (a call, an alarm, a keypad) |
+| `not_found` | the camera is not ticked for the add-on, or is no longer on the device's list |
+| `unavailable` | the device's own camera is muted or covered, or this is a Dot |
+| `rate_limited` | past 5 at once, then one a second |
+
+### camera.still
+
+Takes `{}`. Answers the picture on the screen now, at the size it is shown, at most 256 KB, in base64:
+
+```json
+{"camera": "cam-5f0c1d2e3a4b5c6d", "width": 853, "height": 480, "jpeg": "/9j/4AAQ..."}
+```
+
+It works only while the add-on's own view is up, at most once a second. It is `unavailable` while the
+camera has no live picture, or the device's own camera is muted or covered, and `busy` while something
+covers the view, such as a call, or the screen is off. TECHO5 writes nothing to flash for it.
+
+### camera.close
+
+Takes `{}`. Closes the add-on's own view, and no other. It answers ok when none is up.
+
+### camera.state
+
+Sent when the add-on's view goes up, changes camera or ends:
+
+```json
+{"open": true, "camera": "cam-5f0c1d2e3a4b5c6d"}
+{"open": false, "camera": "cam-5f0c1d2e3a4b5c6d", "why": "closed"}
+```
+
+| `why` | Means |
+| --- | --- |
+| `closed` | somebody closed it at the device |
+| `time` | the `seconds` it was given are up |
+| `replaced` | another camera, a doorbell or a notification's picture took its place |
+| `addon` | the add-on closed it |
+| `stopped` | the owner took the camera's tick away |
+
+### What the owner always has
+
+- The add-on's name and *tap to close* are on the view the whole time. A tap closes it at once, and nothing asked before
+  the tap brings it back. On a Show
+  a swipe up or down does too.
+- "Go home" closes it by voice.
+- A doorbell, a notification's picture or a camera somebody opens takes its place. A call or an alarm is
+  shown over it.
+- It closes when the add-on stops, is removed or loses its last connection.
+
+### Catalog review rule for `camera.view`
+
+An add-on that sends pictures anywhere says so, and to whom, in its catalog description and its README.
+One that does so from a command the voice assistant calls says it in `assistant`'s `sends` as well.
+
+In Go, `Client.CameraList`, `Client.CameraOpen`, `Client.CameraStill` and `Client.CameraClose` call the
+ops, and `Event.Decode` reads `addonapi.EventCameraState` into `addonapi.CameraState`.
+
+### Testing cameras with the fake daemon
+
+`techo5-addon-fake` has three cameras, all ticked, with plain colored pictures. From the keyboard,
+`camera close`, `camera replace` and `camera untick` end the view and send `camera.state`. With
+`-family dot` every `camera.*` op answers `unavailable`.
 
 ## Looks (`look1`)
 

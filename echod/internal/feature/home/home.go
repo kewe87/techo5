@@ -231,6 +231,13 @@ type Feature struct {
 	// endedID and endedWhy are the last notification's view that went other than by running out, and
 	// how (PictureEnded).
 	endedID, endedWhy string
+	// addonEnded is the number of the last add-on's view that went other than by running out, and
+	// addonEndedWhy why (camera_addon.go).
+	addonEnded    uint64
+	addonEndedWhy string
+	// addonClosed is when each add-on's view was last closed other than by the add-on: only somebody
+	// asking since brings one back.
+	addonClosed map[string]time.Time
 	// camGen numbers the camera views whose frames are fetched (CameraView.gen), and camCancel ends what
 	// the one up fetches with.
 	camGen    uint64

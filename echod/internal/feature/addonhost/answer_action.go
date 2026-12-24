@@ -3,7 +3,7 @@ package addonhost
 import esphome "github.com/ygelfand/go-esphome-device"
 
 // answerAction is the show_entities action. Every device takes it, so a script that calls all of them
-// does not fail on one; a Dot, or a build without add-ons, does nothing with it.
+// does not fail on one; a Dot does nothing with it.
 type answerAction struct {
 	show func(entities, turn string, seconds int) error
 }

@@ -699,6 +699,14 @@ func (k addonSink) bringUpFor(id string, hold, answer bool) {
 	if answers {
 		d.addonAnswersLocked(id, turn, time.Now())
 	}
+	d.mu.Unlock()
+	d.addonAskedAtNight()
+}
+
+// addonAskedAtNight lights the screen at night for what somebody asked an add-on for, its page or a camera:
+// from the night light as a long press does, and from the dark as a tap does.
+func (d *Display) addonAskedAtNight() {
+	d.mu.Lock()
 	glow := d.nightGlow
 	dark := d.nightDark && !d.on
 	// Somebody asked for it: the night waits as long after this as after a touch.
@@ -724,7 +732,7 @@ func (d *Display) addonLightNight() {
 	}
 	d.nightDark = false
 	d.mu.Unlock()
-	slog.Info("screen: lit at night for an add-on's page somebody asked for")
+	slog.Info("screen: lit at night for what somebody asked an add-on for")
 	d.apply(true, d.ceilingOrDefault(), false)
 }
 

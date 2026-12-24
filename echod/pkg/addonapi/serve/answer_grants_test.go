@@ -238,11 +238,11 @@ func TestAnAnswerKeepsNoOldCommandForAHold(t *testing.T) {
 	}
 }
 
-// assistantRig is an add-on told of answers whose command "next" the voice assistant may call, with its
-// page set and every command answered.
-func assistantRig(t *testing.T) (*rig, *addonapi.Client, *sink) {
+// assistantRig is answerRig with the command "next" given to the voice assistant. call is the assistant
+// calling it, which the add-on answers.
+func assistantRig(t *testing.T) (r *rig, c *addonapi.Client, k *sink, call func()) {
 	t.Helper()
-	r := newRig(t, func(dir string) Grant {
+	r = newRig(t, func(dir string) Grant {
 		g := everything(dir)
 		g.Caps = []string{addonapi.CapCommands, addonapi.CapAssistant, addonapi.CapScreen, addonapi.CapScreenHold, addonapi.CapPanel,
 			addonapi.CapVoiceEvents, addonapi.CapAnswerEntities, addonapi.CapAnswerControl}
@@ -250,10 +250,11 @@ func assistantRig(t *testing.T) (*rig, *addonapi.Client, *sink) {
 		return g
 	})
 	r.freeze()
-	k := &sink{}
+	k = &sink{}
 	r.s.SetScreen(k)
 	r.s.SetPanel(&fakePanel{audioDone: make(chan struct{})})
-	c := r.dial()
+	r.s.AnswerControl = func(context.Context, addonapi.AnswerCall) error { return nil }
+	c = r.dial()
 	if err := c.SetScene(ctx(t), addonapi.OnPage, page); err != nil {
 		t.Fatal(err)
 	}
@@ -265,82 +266,123 @@ func assistantRig(t *testing.T) (*rig, *addonapi.Client, *sink) {
 			}
 		}
 	}()
-	return r, c, k
-}
-
-func assist(t *testing.T, r *rig) {
-	t.Helper()
-	if _, err := r.s.Assistant(ctx(t), "meals", "next", nil); err != nil {
-		t.Fatal(err)
+	call = func() {
+		t.Helper()
+		if _, err := r.s.Assistant(ctx(t), "meals", "next", nil); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return r, c, k, call
 }
 
-var voiceAnswer = addonapi.AnswerEntities{Ask: 1, Voice: true, Entities: []string{"light.example"}}
-
-// The page a command of the assistant's opens is an ordinary one, also after an answer of the turn.
-func TestAnAssistantsCommandAfterAnAnswerOpensNoAnswerPage(t *testing.T) {
-	r, c, k := assistantRig(t)
+// The page a command of the voice assistant's opens is an ordinary one, also after an answer of the same
+// conversation.
+func TestAnAssistantsCommandOpensNoAnswersPage(t *testing.T) {
+	r, c, k, call := assistantRig(t)
 	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
-	r.s.Answer(voiceAnswer)
-	assist(t, r)
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Voice: true, Entities: []string{"light.example"}})
+	call()
 	if err := c.OpenScreen(ctx(t)); err != nil {
 		t.Fatal(err)
 	}
-	if o, a := k.count("open meals"), k.count("open-answer meals"); o != 1 || a != 0 {
-		t.Errorf("opened %d pages and %d answer pages, want 1 and 0", o, a)
+	if open, answer := k.count("open meals"), k.count("open-answer meals"); open != 1 || answer != 0 {
+		t.Errorf("opened %d times as a page and %d as an answer's", open, answer)
 	}
 }
 
-// After a command of the assistant's the panel may be taken, and the screen not held.
-func TestAnAssistantsCommandAllowsThePanelAndNoHold(t *testing.T) {
-	for _, answered := range []bool{false, true} {
-		r, c, _ := assistantRig(t)
-		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
-		if answered {
-			r.s.Answer(voiceAnswer)
-		}
-		assist(t, r)
-		if err := c.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
-			t.Errorf("answered %v: screen.hold: %v, want busy", answered, err)
-		}
-		r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
-		if _, err := c.PanelTake(ctx(t)); err != nil {
-			t.Errorf("answered %v: panel.take: %v", answered, err)
-			continue
-		}
-		_ = c.PanelRelease(context.Background())
+// A command of the voice assistant's allows a panel and never a hold, with an answer before it or not.
+func TestAnAssistantsCommandAllowsAPanelAndNoHold(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		answered bool
+	}{
+		{"the command alone", false},
+		{"an answer, then the command", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, client, _, call := assistantRig(t)
+			if c.answered {
+				r.s.Answer(addonapi.AnswerEntities{Ask: 1, Entities: []string{"light.example"}})
+			}
+			call()
+			if err := client.HoldScreen(ctx(t)); code(err) != addonapi.CodeBusy {
+				t.Errorf("screen.hold: %v, want busy", err)
+			}
+			if _, err := client.PanelTake(ctx(t)); err != nil {
+				t.Errorf("panel.take: %v", err)
+			} else {
+				_ = client.PanelRelease(context.Background())
+			}
+		})
 	}
 }
 
-// A command of the assistant's is no touch.
+// A command of the voice assistant's is no touch: an answer's entities stay as they are.
 func TestAnAssistantsCommandIsNoTouch(t *testing.T) {
-	r, c, _ := assistantRig(t)
-	r.s.AnswerControl = func(context.Context, addonapi.AnswerCall) error { return nil }
-	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
-	r.s.Answer(voiceAnswer)
-	assist(t, r)
+	r, c, _, call := assistantRig(t)
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Entities: []string{"light.example"}})
+	call()
 	err := c.AnswerCall(ctx(t), addonapi.AnswerCall{Ask: 1, Entity: "light.example", Action: "turn_on"})
 	if code(err) != addonapi.CodeBusy {
 		t.Errorf("answer.call: %v, want busy", err)
 	}
 }
 
-// An answer that comes after the command opens its own page, and leaves the panel to the command.
-func TestAnAnswerAfterAnAssistantsCommand(t *testing.T) {
-	r, c, k := assistantRig(t)
+// An answer after the assistant's command, in the same turn, opens an answer's page and takes no panel
+// from the command.
+func TestAnAnswerAfterTheAssistantsCommand(t *testing.T) {
+	r, c, k, call := assistantRig(t)
 	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
-	assist(t, r)
-	r.s.Answer(voiceAnswer)
+	call()
+	r.s.Answer(addonapi.AnswerEntities{Ask: 1, Voice: true, Entities: []string{"light.example"}})
 	if err := c.OpenScreen(ctx(t)); err != nil {
 		t.Fatal(err)
 	}
-	if n := k.count("open-answer meals"); n != 1 {
-		t.Errorf("answer pages opened: %d, want 1", n)
+	if open, answer := k.count("open meals"), k.count("open-answer meals"); open != 0 || answer != 1 {
+		t.Errorf("opened %d times as a page and %d as an answer's", open, answer)
 	}
 	r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
 	if _, err := c.PanelTake(ctx(t)); err != nil {
 		t.Errorf("panel.take: %v", err)
-		return
 	}
-	_ = c.PanelRelease(context.Background())
+}
+
+// A command of the voice assistant's brings back none of Home Assistant's for screen.hold: only one given
+// in the turn itself is still good, during it and once it ended.
+func TestAnAssistantsCommandKeepsNoOldCommandForAHold(t *testing.T) {
+	later := addonapi.ScreenOpenWindow + time.Second
+	for _, c := range []struct {
+		name            string
+		inTurn, turnEnd bool
+		want            bool
+	}{
+		{"a command before the turn", false, false, false},
+		{"a command before the turn, once it ended", false, true, false},
+		{"a command in the turn", true, false, true},
+		{"a command in the turn, once it ended", true, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, client, _, call := assistantRig(t)
+			if !c.inTurn {
+				r.s.homeAsked("meals")
+				r.advance(later)
+			}
+			r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceThinking})
+			if c.inTurn {
+				r.s.homeAsked("meals")
+				r.advance(later)
+			}
+			call()
+			if c.turnEnd {
+				r.s.Voice(addonapi.VoiceEvent{State: addonapi.VoiceIdle})
+			}
+			err := client.HoldScreen(ctx(t))
+			if c.want && err != nil {
+				t.Errorf("screen.hold: %v", err)
+			}
+			if !c.want && code(err) != addonapi.CodeBusy {
+				t.Errorf("screen.hold: %v, want busy", err)
+			}
+		})
+	}
 }
