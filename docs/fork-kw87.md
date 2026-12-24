@@ -23,6 +23,49 @@ original and running its add-ons keep working.
 | **Echo Show 8 2nd gen** (`athena`, A8H3N2) | **Tested, and runs great.** The releases are for this device |
 | Every other device TECHO5 runs on (the other Shows, the Spot, the Dots, the Echo, the Input, ThinkSmart View, Skylight, the Panel app) | **Experimental.** Compiles and passes the automatic tests; never run on a device by us, and no release files. Take [the original](https://github.com/HuskerMinion/techo5) |
 
+## Switching from the original
+
+An Echo Show 8 2nd gen that runs TECHO5 already, the original or an older release of this edition, can be switched
+over its USB cable. It cannot get here by itself: a unit takes updates only from the repository its daemon was built
+for, and only with that repository's signature.
+
+Plug the running unit into a computer with Python 3 (Windows, Linux or macOS), and from a copy of this repository:
+
+```
+python3 tools/switch-athena.py --dry-run
+python3 tools/switch-athena.py
+```
+
+`--dry-run` checks the unit and the release and writes nothing to the unit. The real run asks once. It then copies
+the unit's `state.json` into `backups/<serial>/` on the computer (keep that private), has the unit download the
+release's root filesystem over its Wi-Fi, installs it only if its sha256 is the one in the signed release manifest,
+into the slot that isn't running (`slotctl install`), restarts, and waits until the new slot is good, which takes five
+minutes. Settings stay. From then on the unit takes its updates from this repository.
+
+It stops before writing anything when the unit is not an athena, when the slot it runs is not `good` yet, when a
+restart is waiting, or when userdata has no room. A release built on an older TECHO5 than the unit runs may not
+understand its settings, and is only installed if you type `OLDER` (or pass `--force`).
+
+| Switch | What it does |
+|---|---|
+| `--release <tag>` | That release, not the latest |
+| `--from-pc` | The computer downloads the file and hands it to the unit on your network, for a unit that cannot reach GitHub. A firewall on the computer has to let Python be reached |
+| `--no-watch` | Does not wait for the new slot to be good |
+| `--serial <serial>` | Which unit, with several plugged in |
+| `--force` | Does not ask |
+
+**Going back.** `python3 tools/switch-athena.py --back` boots the other slot, if it is good, and restarts. **The release
+you came from stays there only until the unit installs its next update**, which goes into that slot. Settings saved by
+the newer release may not all be understood by the older one.
+
+A new slot is on trial as after any update: if it cannot start, the unit goes back by itself after three tries. When the
+release carries another kernel than the unit runs, the unit writes it once the slot is good and restarts a second time
+([kernel updates](install-athena.md#kernel-updates)).
+
+> **Not tried on a device yet.** The script has only run against a simulated unit, and going back to the original's
+> firmware with `slotctl` has not been tried on a unit. The USB cable stays a root shell, where `slotctl status` shows
+> what is in both slots.
+
 ## At a glance
 
 ![A talk: the home screen, the ring listens, thinks and answers, the weather page comes up and the ring shrinks into the corner and stays](images/pages/talk.gif)
