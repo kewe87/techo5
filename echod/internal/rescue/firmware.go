@@ -1,0 +1,237 @@
+//go:build linux
+
+package rescue
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/update"
+)
+
+// Firmware reaches the device in two ways, both held to the release key: the person at the page uploads a
+// release's manifest, its signature and one of the files it names, or the device fetches them from the
+// address built in. Either way what is taken is a file the signed manifest names, by its hash and size.
+
+// releaseKey is the key a manifest is believed with, the updater's own; a variable for the tests.
+var releaseKey = update.ReleaseKey()
+
+// What can be wrong with an upload, for the page to say in its own words.
+var (
+	errManifest = errors.New("rescue: the manifest is not a signed one")
+	errFile     = errors.New("rescue: the file is not one the manifest has for this device")
+	errRoom     = errors.New("rescue: there is not enough room")
+)
+
+// bootAsset is the name a release publishes this board's boot image under, among the manifest's assets.
+func bootAsset(board string) string { return "techo5-dot-boot-" + board + ".img" }
+
+// The two kinds of firmware.
+const (
+	KindSystem = "system" // a root filesystem, for a slot
+	KindBoot   = "boot"   // a boot image, for TECHO5's partition
+)
+
+// Firmware is a file that has been checked and waits to be installed.
+type Firmware struct {
+	Kind    string
+	Version string
+	Sum     string
+	Size    int64
+
+	// Older is whether it ranks below a system installed on the device, and Expired whether its manifest is
+	// past its date: both are allowed here, and said.
+	Older, Expired bool
+
+	file string
+}
+
+// wanted are the files of a manifest this device can install, by hash.
+func wanted(m update.Manifest) map[string]Firmware {
+	out := map[string]Firmware{}
+	for _, b := range m.Assets {
+		out[b.SHA256] = Firmware{Kind: KindBoot, Version: m.Version, Sum: b.SHA256, Size: b.Size}
+	}
+	if b, ok := m.Rootfs[update.RootfsKey()]; ok && len(b.SHA256) == 64 && b.Size > 0 {
+		out[b.SHA256] = Firmware{Kind: KindSystem, Version: m.Version, Sum: b.SHA256, Size: b.Size}
+	}
+	return out
+}
+
+// maxSystem bounds a root filesystem's tarball whatever its manifest says.
+const maxSystem = 512 << 20
+
+// stageName is where an upload is collected.
+const stageName = incoming + "/rescue-upload"
+
+// Take reads the file a signed manifest covers from r and keeps it to be installed. Nothing of it is in memory
+// but the piece being written, and no more is read than the largest file the manifest has for this device.
+func (g *Guard) Take(manifest, sig []byte, r io.Reader) (Firmware, error) {
+	m, err := update.ReadSigned(releaseKey, manifest, sig)
+	if err != nil {
+		return Firmware{}, fmt.Errorf("%w: %w", errManifest, err)
+	}
+	want := wanted(m)
+	store := exists(filepath.Join(g.p.Store, storeMarker))
+	var most int64
+	for hash, fw := range want {
+		limit := int64(maxImage)
+		if fw.Kind == KindSystem {
+			if !store {
+				delete(want, hash) // it would have nowhere to go; a boot image can wait in memory
+				continue
+			}
+			limit = maxSystem
+		}
+		if fw.Size <= limit {
+			most = max(most, fw.Size)
+		}
+	}
+	if most == 0 {
+		return Firmware{}, fmt.Errorf("%w: %s names none this device can take now", errFile, m.Version)
+	}
+	f, file, err := g.Stage(stageName, true)
+	if err != nil {
+		return Firmware{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(&roomWriter{w: f, dir: filepath.Dir(file)}, h), io.LimitReader(r, most+1))
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		g.Unstage(file)
+		return Firmware{}, fmt.Errorf("rescue: receiving the file: %w", err)
+	}
+	fw, ok := want[hexSum(h)]
+	if !ok || n != fw.Size {
+		g.Unstage(file)
+		return Firmware{}, fmt.Errorf("%w: %s names no file with its contents", errFile, m.Version)
+	}
+	fw.file = file
+	return g.ready(fw, m)
+}
+
+// roomWriter stops before the filesystem at dir is full.
+type roomWriter struct {
+	w     io.Writer
+	dir   string
+	since int64
+	seen  bool
+}
+
+func (r *roomWriter) Write(p []byte) (int, error) {
+	if r.since += int64(len(p)); !r.seen || r.since > 4<<20 {
+		if freeAt(r.dir) < slotMargin+int64(len(p)) {
+			return 0, errRoom
+		}
+		r.since, r.seen = 0, true
+	}
+	return r.w.Write(p)
+}
+
+// ready is the last look at a file whose hash is right: a boot image has to be one for this board, and what
+// the page has to say of the release is found out.
+func (g *Guard) ready(fw Firmware, m update.Manifest) (Firmware, error) {
+	if fw.Kind == KindBoot {
+		im, _, err := imageIn(fw.file)
+		if err == nil {
+			err = g.bootFits(fw.file, im)
+		}
+		if err == nil && im.Size != fw.Size {
+			err = fmt.Errorf("%w: it is %d bytes long and says %d", errNoImage, fw.Size, im.Size)
+		}
+		if err != nil {
+			g.Unstage(fw.file)
+			return Firmware{}, err
+		}
+	}
+	fw.Expired = m.Expired(time.Now())
+	if slots, err := Slots(g.p); err == nil {
+		for _, s := range slots {
+			if v := versionIn(s.Release); v != "" && s.State == "good" && update.Older(fw.Version, v) {
+				fw.Older = true
+			}
+		}
+	}
+	return fw, nil
+}
+
+var versionRE = regexp.MustCompile(`v?\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z.]+)?(_[0-9A-Za-z.-]+)?`)
+
+// versionIn is the version in a system's release line.
+func versionIn(release string) string { return versionRE.FindString(release) }
+
+// fetchRelease is a variable so a test needs no release address.
+var fetchRelease = update.FetchRelease
+
+// Fetch gets the newest release's file of a kind from the address built in, through the updater: its client,
+// its checks, its resumed downloads.
+func (g *Guard) Fetch(ctx context.Context, kind string, progress func(float32)) (Firmware, error) {
+	m, err := fetchRelease(ctx, releaseKey)
+	if err != nil {
+		return Firmware{}, err
+	}
+	b, ok := m.Rootfs[update.RootfsKey()]
+	if kind == KindBoot {
+		b, ok = m.Asset(bootAsset(g.p.Board))
+	}
+	if !ok {
+		return Firmware{}, fmt.Errorf("rescue: %s has no %s for this device", m.Version, kind)
+	}
+	fw, ok := wanted(m)[b.SHA256]
+	if limit := int64(maxSystem); !ok || fw.Size > limit || kind == KindBoot && fw.Size > maxImage {
+		return Firmware{}, fmt.Errorf("rescue: %s's %s is not usable", m.Version, kind)
+	}
+	if have := freeAt(g.p.Store); have < fw.Size+slotMargin {
+		return Firmware{}, fmt.Errorf("%w: %d MB free, the download needs %d", errRoom, have>>20, (fw.Size+slotMargin)>>20)
+	}
+	to, err := g.Handover(incoming + "/rescue-" + kind)
+	if err != nil {
+		return Firmware{}, err
+	}
+	if err := update.Download(ctx, b, to, progress); err != nil {
+		return Firmware{}, err
+	}
+	fw.file = to
+	return g.ready(fw, m)
+}
+
+// Install puts firmware that Take or Fetch checked in its place, and says what was done as a key of the
+// page's words. The file is gone afterwards.
+func (g *Guard) Install(ctx context.Context, fw Firmware) (done string, err error) {
+	defer g.Unstage(fw.file)
+	if fw.Kind == KindSystem {
+		if _, err := g.InstallRootfs(ctx, fw.file, fw.Sum); err != nil {
+			return "", err
+		}
+		return "done_system", nil
+	}
+	memory, err := g.InstallBoot(fw.file, fw.Sum)
+	if err != nil {
+		return "", err
+	}
+	if memory {
+		return "done_boot_memory", nil
+	}
+	return "done_boot", nil
+}
+
+// Sweep removes what an earlier run left half received.
+func (g *Guard) Sweep() {
+	for _, name := range []string{"rescue-upload", "rescue-prev"} {
+		g.Unstage(filepath.Join(g.p.Store, incoming, name))
+		g.Unstage(filepath.Join(g.p.Run, incoming, name))
+	}
+}
+
+// short is a hash as people compare it.
+func short(sum string) string { return strings.ToUpper(sum[:min(len(sum), 8)]) }
