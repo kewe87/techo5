@@ -150,8 +150,15 @@ while Fire OS is kept, so there's nothing to go back to. Their guides say so.
   30 minutes. An attempt that did not work is made again after 6 hours at the earliest.
 
 Either way it waits while the device is in use: something playing or ringing, a voice request, call or
-announcement, somebody listening on the baby monitor, a timer running, an alarm due within 15 minutes, or the
-screen touched in the last 30 minutes.
+announcement, somebody listening on the baby monitor or watching the device's camera (its video stream or camera
+page, not Home Assistant's camera view), a timer that ends within the hour, an alarm due within 15 minutes, or
+the screen touched in the last 30 minutes. It looks again while it installs: use that begins during the download
+puts the update off, and use that begins later holds the restart back until the device is free. Pressing
+**Install** does not wait. A recorder that pulls the camera stream all the time holds updates off for as long as
+it does.
+
+A release that didn't come up and was rolled back is not installed by itself again. A newer one is.
+
 Leave **Update channel** on *stable* unless you want test builds.
 
 ### Who can play sound on it

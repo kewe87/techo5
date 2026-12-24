@@ -12,16 +12,16 @@ func quietDevice(t *testing.T) {
 	t.Helper()
 	look, playing, sound, group := deviceLook, trackPlaying, soundComingOut, groupHeardAt
 	ann, inst, first, touched := announcing, installRunning, firstRunPending, lastTouch
-	baby := babyListening
+	baby, camera := babyListening, cameraWatched
 	t.Cleanup(func() {
 		deviceLook, trackPlaying, soundComingOut, groupHeardAt = look, playing, sound, group
 		announcing, installRunning, firstRunPending, lastTouch = ann, inst, first, touched
-		babyListening = baby
+		babyListening, cameraWatched = baby, camera
 	})
 	no := func() bool { return false }
 	deviceLook = func(time.Time) busy.Snapshot { return busy.Snapshot{} }
 	trackPlaying, soundComingOut, announcing, installRunning, firstRunPending = no, no, no, no, no
-	babyListening = no
+	babyListening, cameraWatched = no, no
 	groupHeardAt = func() time.Time { return time.Time{} }
 	lastTouch = func(time.Time) time.Time { return time.Time{} }
 }
@@ -38,7 +38,8 @@ func uses(now time.Time) map[string]func() {
 		"a call or Drop In":          look(busy.Snapshot{Call: true}),
 		"an announcement playing":    look(busy.Snapshot{Sound: true}),
 		"the wake light":             look(busy.Snapshot{Light: true}),
-		"a timer running":            look(busy.Snapshot{NextTimer: now.Add(3 * time.Hour)}),
+		"a timer ending soon":        look(busy.Snapshot{NextTimer: now.Add(timerAhead)}),
+		"the camera watched":         func() { cameraWatched = yes },
 		"an alarm due shortly":       look(busy.Snapshot{NextAlarm: now.Add(alarmAhead)}),
 		"a track playing":            func() { trackPlaying = yes },
 		"sound from another source":  func() { soundComingOut = yes },
@@ -73,7 +74,8 @@ func TestWhatIsPastOrFarOffDoesNotHoldOffAnUpdate(t *testing.T) {
 	now := time.Date(2026, 9, 30, 3, 0, 0, 0, time.Local)
 	quietDevice(t)
 	deviceLook = func(time.Time) busy.Snapshot {
-		return busy.Snapshot{NextAlarm: now.Add(alarmAhead + time.Second)}
+		// The timer too: one an add-on keeps running for hours must not hold updates off for good.
+		return busy.Snapshot{NextAlarm: now.Add(alarmAhead + time.Second), NextTimer: now.Add(timerAhead + time.Second)}
 	}
 	groupHeardAt = func() time.Time { return now.Add(-groupHeardWithin) }
 	lastTouch = func(time.Time) time.Time { return now.Add(-touchedWithin) }

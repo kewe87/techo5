@@ -23,10 +23,17 @@ type Update struct {
 	// AutoTime is when AutoInstall installs.
 	AutoTime InstallTime `json:"auto_time,omitempty"`
 
-	// HeldBack is the release a rollback (Home Assistant's Roll back button) went back from. Installing
-	// updates by themselves leaves it, and anything no newer, alone, so the same release is not put back
-	// the next night; one newer than it is installed as usual. Pressing Install still installs it.
+	// HeldBack is the release a rollback went back from: Home Assistant's Roll back button, or the
+	// device's own when the release did not stay up. Installing updates by themselves leaves it, and
+	// anything no newer, alone, so the same release is not put back; one newer than it is installed as
+	// usual. Pressing Install still installs it.
 	HeldBack string `json:"held_back,omitempty"`
+
+	// Tried is the release the last install switched to, and TriedBoot the boot it did so in. A later
+	// boot that runs an older one is that release not having stayed up: a rootfs slot goes back without
+	// leaving any other word of it.
+	Tried     string `json:"tried,omitempty"`
+	TriedBoot string `json:"tried_boot,omitempty"`
 
 	// Source is a folder on the owner's own network that holds a release's files as downloaded, for a
 	// device kept off the internet. Empty means GitHub, as always. With one set the device reads nothing
@@ -123,4 +130,9 @@ func (w UpdateWriter) LastVersion(v string) error {
 
 func (w UpdateWriter) HeldBack(v string) error {
 	return w.st.Update(func(c *Config) { c.Update.HeldBack = v })
+}
+
+// Tried records the release an install switched to and the boot it did so in; "" for none.
+func (w UpdateWriter) Tried(version, boot string) error {
+	return w.st.Update(func(c *Config) { c.Update.Tried, c.Update.TriedBoot = version, boot })
 }

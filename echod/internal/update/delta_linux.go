@@ -320,6 +320,9 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 	// The proved tree takes the other slot's place: its state file first, then the old tree aside and
 	// the new one in, then the old one removed. A power cut at any point leaves no state file on the
 	// slot, which nothing boots, and the next start sweeps what is left (sweepHalfBuilt).
+	if err := PutOffIfHeld(ctx); err != nil {
+		return err
+	}
 	if err := swapIn(ctx, sp, buildDir); err != nil {
 		return err
 	}
