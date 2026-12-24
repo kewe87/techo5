@@ -306,10 +306,15 @@ func (o *out) Render(from uint64, buf []int16) {
 
 	// The card has passed these, and an underrun can ask for the same frames twice, so dropping has to
 	// be idempotent rather than a consume.
+	//
+	// room is the queue from one frame before its new head, still the same memory, for correct to repeat
+	// a frame into. It is nil when nothing left the front, or everything did.
+	var room []int16
 	if from > o.base && len(o.pcm) > 0 {
 		if gone := int((from - o.base) * speaker.Channels); gone >= len(o.pcm) {
 			o.pcm = o.pcm[:0]
 		} else {
+			room = o.pcm[gone-speaker.Channels:]
 			o.pcm = o.pcm[gone:]
 		}
 	}
@@ -320,7 +325,7 @@ func (o *out) Render(from uint64, buf []int16) {
 	if o.held || !o.ready || from < o.base {
 		return
 	}
-	o.correct(from)
+	o.correct(from, room)
 	n := min(len(buf), len(o.pcm))
 	if o.gain == o.target {
 		gain := o.gain * o.level
@@ -344,8 +349,8 @@ func (o *out) Render(from uint64, buf []int16) {
 	}
 }
 
-// correct holds the room to the server clock. Wants mu, and pcm's head at from.
-func (o *out) correct(from uint64) {
+// correct holds the room to the server clock. Wants mu, pcm's head at from, and room as Render has it.
+func (o *out) correct(from uint64, room []int16) {
 	if !o.anchored || len(o.pcm) < 2*speaker.Channels {
 		return
 	}
@@ -412,8 +417,17 @@ func (o *out) correct(from uint64) {
 	case o.drift > driftBand:
 		// Early: say the first frame twice, and move the anchor with it so what arrives next lands in
 		// step with what is already queued.
-		o.pcm = append(o.pcm, o.pcm[:speaker.Channels]...)
-		copy(o.pcm[speaker.Channels:], o.pcm[:len(o.pcm)-speaker.Channels])
+		//
+		// The frame goes into the place a played one left free. Moving everything queued along instead is
+		// megabytes under mu on the audio thread, as taking from the front was (#801). With no such place
+		// it still has to be moved, which takes the same frames being asked for twice or the like.
+		if room != nil {
+			copy(room, o.pcm[:speaker.Channels])
+			o.pcm = room
+		} else {
+			o.pcm = append(o.pcm, o.pcm[:speaker.Channels]...)
+			copy(o.pcm[speaker.Channels:], o.pcm[:len(o.pcm)-speaker.Channels])
+		}
 		o.frame++
 		o.drift--
 		o.corrected++
