@@ -111,6 +111,10 @@ type out struct {
 	// now stands in for the clock, so a test can hold the server's time still.
 	now func() int64
 
+	// heardAt is when the server last sent audio louder than silence, zero before it has and again once
+	// what was queued is dropped (reset) or the server says it paused or stopped (unheard): see audibleAt.
+	heardAt time.Time
+
 	late    atomic.Int64
 	dropped atomic.Int64
 }
@@ -215,12 +219,18 @@ func (o *out) close() {
 
 // write places a decoded chunk at the frame its timestamp asks for.
 func (o *out) write(at int64, samples []int16) {
+	loud := media.Audible(samples)
+
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
 	if !o.ready {
 		o.dropped.Add(1)
 		return
+	}
+	// Noted on arrival, also for a chunk dropped below: it came over the link, whenever it plays.
+	if loud {
+		o.heardAt = time.Now()
 	}
 
 	frame := o.frameFor(at) + uint64(o.delay)
@@ -474,6 +484,26 @@ func (o *out) reset() {
 	o.base = 0
 	o.anchored = false
 	o.drift = 0
+	o.heardAt = time.Time{}
+}
+
+// audibleAt is when the server last sent audio louder than silence to a stream that is playing: zero with
+// no stream open, or with the output stood down for something else on the speaker.
+func (o *out) audibleAt() time.Time {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.ready || o.held {
+		return time.Time{}
+	}
+	return o.heardAt
+}
+
+// unheard forgets what was heard, for a server that says it paused or stopped and may keep its stream
+// open. Audio that does arrive afterwards counts again.
+func (o *out) unheard() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.heardAt = time.Time{}
 }
 
 func (o *out) misses() (late, dropped int64) { return o.late.Load(), o.dropped.Load() }

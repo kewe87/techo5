@@ -40,6 +40,28 @@ func TestOnlyAudioHeardLatelyHoldsTheWatchersOff(t *testing.T) {
 	}
 }
 
+// A group's stream is not one of media's tracks, and holds the watchers off on the same measure. Paused,
+// stopped or without a server it reports no time at all.
+func TestAGroupStreamHoldsTheWatchersOffWhileItIsHeard(t *testing.T) {
+	was := groupStreams
+	t.Cleanup(func() { groupStreams = was })
+
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"playing, audio just arrived", time.Now(), true},
+		{"paused, stopped or not connected", time.Time{}, false},
+		{"nothing audible for too long", time.Now().Add(-heardWithin), false},
+	} {
+		groupStreams = []func() time.Time{func() time.Time { return tc.at }}
+		if got := receiving(); got != tc.want {
+			t.Errorf("%s: receiving() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // A clock set back puts the last audio after now: that is not audio heard lately.
 func TestHeardLatelyIgnoresAClockSetBack(t *testing.T) {
 	now := time.Now()

@@ -39,6 +39,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 		"screen.face":       "Can be chosen as the home screen, shown instead of the clock when nothing else is on the screen.",
 		"screen.standin":    "Can show its page in place of TECHO5's forecast page, if you choose it.",
 		"library.read":      "Reads the files in the folders of your network libraries that you choose for it: Your game collection; Saved games.",
+		"camera.view":       "Shows the cameras you choose on this screen, and takes still pictures from them while they are shown.",
 		"voice.events":      "Knows when somebody talks to this device (listening, thinking, answering), never what is said.",
 		"voice.transcripts": "Gets the words of everything said to this device, and its answers, as text: what anyone near it says to it reaches this add-on's code.",
 		"answer.entities":   "Is told which Home Assistant entities an answer is about, whichever they are, the rooms they are in, and the state they are in for two minutes: lights, locks, temperatures and the like, never cameras, people or calendars, and never what was said.",

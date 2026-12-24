@@ -77,7 +77,7 @@ func askLines(v catalog.Version, files []catalog.File, asRoot bool, text, file f
 		if !slices.Contains(v.Capabilities, c) {
 			continue
 		}
-		out = append(out, Ask{text(capabilityLine(c, v)), slices.Contains(boldCapabilities, c)})
+		out = append(out, Ask{text(capabilityLine(c, v)), !addons.OrdinaryCapability(c)})
 		// What the assistant's commands send out and to whom, as the author wrote it and the catalog's
 		// review checked it.
 		if c == addonapi.CapAssistant && v.Assistant != nil {

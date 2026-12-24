@@ -2,15 +2,8 @@
 
 package addonhost
 
-import (
-	"github.com/HuskerMinion/techo5/echod/internal/component"
-	"github.com/HuskerMinion/techo5/echod/internal/feature/addons"
-)
+import "github.com/HuskerMinion/techo5/echod/internal/component"
 
 func init() {
-	show := func(string, string, int) error { return nil } // a build without add-ons takes it and does nothing
-	if addons.Here {
-		show = Get().answers.show
-	}
-	component.Register(component.Network, &answerAction{show: show}, component.Order(99))
+	component.Register(component.Network, &answerAction{show: Get().answers.show}, component.Order(99))
 }

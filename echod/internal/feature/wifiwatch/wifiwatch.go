@@ -32,6 +32,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/sendspin"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -89,7 +90,7 @@ type Watch struct {
 	network      func(context.Context) (ssid string, joined bool)
 	renew        func()
 	held         func() bool // whether a setup or the hotspot holds the link (wifi.Held)
-	streaming    func() bool // whether a phone or computer is streaming to the device now (receiving)
+	streaming    func() bool // whether a phone, computer or server is streaming to the device now (receiving)
 	hasAddress   func() bool
 	restartDHCP  func()
 
@@ -169,14 +170,27 @@ func New() *Watch {
 	return w
 }
 
-// receiving is whether a track a sender on the network plays here (AirPlay, Spotify Connect, DLNA) is
-// playing now, and sent something audible lately (heardWithin). One paused is not: a sender that paused
-// sends nothing, and says nothing about the link. Nor is one whose sender holds the session open on
-// silence, as a receiver can after its sender's link has gone.
+// receiving is whether something on the network plays here now and sent something audible lately
+// (heardWithin): a track from a sender (AirPlay, Spotify Connect, DLNA) or a group's stream
+// (groupStreams). One paused is not: a sender that paused sends nothing, and says nothing about the link.
+// Nor is one whose sender holds the session open on silence, as a receiver can after its sender's link has
+// gone.
 func receiving() bool {
+	now := time.Now()
+	for _, audibleAt := range groupStreams {
+		if heardLately(audibleAt(), now) {
+			return true
+		}
+	}
 	p := media.Get()
 	playing, _ := p.Playing()
-	return playing && overNetwork(p.Receiving()) && heardLately(p.ReceivedAudibleAt(), time.Now())
+	return playing && overNetwork(p.Receiving()) && heardLately(p.ReceivedAudibleAt(), now)
+}
+
+// groupStreams are the players of a synchronized group, whose audio is not one of media's received
+// tracks: each says when its server last sent audio louder than silence, zero while it plays nothing.
+var groupStreams = []func() time.Time{
+	func() time.Time { return sendspin.Get().ReceivedAudibleAt() },
 }
 
 // heardWithin is how recently a received track has to have sent something audible to count: longer than
