@@ -264,7 +264,12 @@ func TestOwnNetworkHasThePage(t *testing.T) {
 	if up, down := <-steps, <-steps; up != "up" || down != "down true" {
 		t.Errorf("the page went %q, %q", up, down)
 	}
-	if strings.Contains(out.String(), "as well") {
+	logged := func(text string) bool {
+		c.Log.mu.Lock()
+		defer c.Log.mu.Unlock()
+		return strings.Contains(out.String(), text)
+	}
+	if logged("as well") {
 		t.Error("it logged a failure")
 	}
 
@@ -272,9 +277,7 @@ func TestOwnNetworkHasThePage(t *testing.T) {
 	c.Page = func(context.Context) (func(), error) { return nil, errors.New("no such device") }
 	start(t, c)
 	waitFor(t, "the device's own network", netIs(c, NetAP))
-	c.Log.mu.Lock()
-	defer c.Log.mu.Unlock()
-	if !strings.Contains(out.String(), "no such device") {
+	if !logged("no such device") {
 		t.Error("the log does not say so")
 	}
 }
