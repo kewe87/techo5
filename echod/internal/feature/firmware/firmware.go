@@ -46,6 +46,9 @@ type Firmware struct {
 	status  *esphome.TextSensor
 	events  *esphome.Event
 	auto    *esphome.Switch
+	// autoWhen is when auto installs, and rescheduled wakes Run after either changed (auto.go).
+	autoWhen    *esphome.Select
+	rescheduled chan struct{}
 
 	// rollback and other are on a device that boots from slots only (rollback.go).
 	rollback *esphome.Button
@@ -160,7 +163,7 @@ func Get() *Firmware {
 }
 
 func build() *Firmware {
-	u := &Firmware{}
+	u := &Firmware{rescheduled: make(chan struct{}, 1)}
 	u.buildAuto()
 	u.buildRollback()
 	u.buildImage()
@@ -632,9 +635,9 @@ func (u *Firmware) Name() string { return "firmware" }
 func (u *Firmware) Entities() []esphome.Entity {
 	if !update.Published() {
 		// A panel follows no channel of its own (its app updates it): no Stable or Dev to choose.
-		return []esphome.Entity{u.entity, u.look, u.status, u.events, u.auto}
+		return []esphome.Entity{u.entity, u.look, u.status, u.events, u.auto, u.autoWhen}
 	}
-	entities := []esphome.Entity{u.entity, u.channel, u.look, u.status, u.events, u.auto}
+	entities := []esphome.Entity{u.entity, u.channel, u.look, u.status, u.events, u.auto, u.autoWhen}
 	if _, ok := update.OtherSlot(); ok {
 		entities = append(entities, u.rollback, u.other)
 	}

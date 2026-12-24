@@ -16,9 +16,12 @@ type Update struct {
 	// happened, so a version that changed while nothing was listening is still reported later.
 	LastVersion string `json:"last_version"`
 
-	// AutoInstall installs an update the channel offers by itself, overnight while nothing is playing,
+	// AutoInstall installs an update the channel offers by itself, while the device is not in use,
 	// for a device nobody is going to press Install on: one with no Home Assistant, far away.
 	AutoInstall bool `json:"auto_install,omitempty"`
+
+	// AutoTime is when AutoInstall installs.
+	AutoTime InstallTime `json:"auto_time,omitempty"`
 
 	// HeldBack is the release a rollback (Home Assistant's Roll back button) went back from. Installing
 	// updates by themselves leaves it, and anything no newer, alone, so the same release is not put back
@@ -62,6 +65,29 @@ func NormalizeSource(s string) (string, error) {
 	return u.String(), nil
 }
 
+// InstallTime is when updates that install by themselves do so. Any value but InstallWhenIdle is
+// overnight, which is what settings saved before there was a choice say.
+type InstallTime string
+
+const (
+	// InstallOvernight is between 2 and 5 in the morning.
+	InstallOvernight InstallTime = ""
+
+	// InstallWhenIdle is at any time of day, once the device has not been used for a while.
+	InstallWhenIdle InstallTime = "when_idle"
+)
+
+// Label is how the setting is shown.
+func (t InstallTime) Label() string {
+	if t == InstallWhenIdle {
+		return "When idle"
+	}
+	return "Overnight"
+}
+
+// InstallTimes is every choice, in the order offered.
+func InstallTimes() []InstallTime { return []InstallTime{InstallOvernight, InstallWhenIdle} }
+
 const DefaultChannel = "stable"
 
 func defaultUpdate() Update {
@@ -85,6 +111,10 @@ func (w UpdateWriter) Source(v string) error {
 
 func (w UpdateWriter) AutoInstall(v bool) error {
 	return w.st.Update(func(c *Config) { c.Update.AutoInstall = v })
+}
+
+func (w UpdateWriter) AutoTime(v InstallTime) error {
+	return w.st.Update(func(c *Config) { c.Update.AutoTime = v })
 }
 
 func (w UpdateWriter) LastVersion(v string) error {

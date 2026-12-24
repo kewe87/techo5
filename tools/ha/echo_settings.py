@@ -194,6 +194,7 @@ SECTIONS = [
         ('0/button/Check for updates', 'Check for updates', False),
         ('0/select/Update channel', 'Update channel (this device only)', False),
         ('0/switch/Install updates automatically', 'Install updates automatically (this device only)', False),
+        ('0/select/Automatic update time', 'Automatic update time (this device only)', False),
         ('0/number/Metrics interval', 'Metrics interval', True),
         ('0/number/Minimum CPU cores', 'Minimum CPU cores (this device only)', False),
         ('0/button/Purge cache', 'Purge cache', False),
@@ -465,7 +466,8 @@ LABELS = {
     'Install updates automatically': [
         'Instalar actualizaciones automáticamente',
         'Instal·lar actualitzacions automàticament'],
-    'Metrics interval': ['Intervalo de métricas', 'Interval de mètriques'],
+    'Automatic update time': ['Hora de las actualizaciones automáticas', 'Hora de les actualitzacions automàtiques'],
+    'Metrics interval':['Intervalo de métricas', 'Interval de mètriques'],
     'Minimum CPU cores': ['Núcleos de CPU mínimos', 'Nuclis de CPU mínims'],
     'Purge cache': ['Vaciar la caché', 'Buidar la memòria cau'],
     'Restart this device': ['Reiniciar este dispositivo', 'Reiniciar este dispositiu'],

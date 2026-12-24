@@ -57,7 +57,7 @@ var readOnly = []string{
 	"settings_lock", "bluetooth_pairing", "bluetooth_phone_pairing", "bluetooth_forget", "bluetooth_forget_phones",
 	"bluetooth_secure_connections",
 	// What it runs.
-	"check_for_updates", "update_automatically", "update_channel", "restart", "purge_cache",
+	"check_for_updates", "update_automatically", "update_automatically_when", "update_channel", "restart", "purge_cache",
 	// The tailnet, and setting up from afar.
 	"tailscale", "setup_remote", "setup_let_in", "setup_tailnet_only",
 	// Whether the setup page is served over HTTPS (#976): the web port's own door.

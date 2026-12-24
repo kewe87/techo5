@@ -67,7 +67,8 @@ The steps:
   network you trust.
 - **Updates:** turns **Install updates automatically** on, or leaves it off. An update that is
   waiting installs that night, between 2 and 5 AM, and nothing installs by itself until first run is
-  finished.
+  finished. Under **Updates** on the setup page, or with **Automatic update time** in Home Assistant, it
+  can instead be **When idle**: see [Updates](getting-started.md#updates).
 
 A device that was already set up before first run came in never shows it: a Show whose welcome card
 was put away, or any device Home Assistant has had.
