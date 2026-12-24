@@ -8,14 +8,12 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
-	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
-	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
 // Installing by itself (config.Update.AutoInstall), for a device nobody is going to press Install on:
 // one with no Home Assistant, in another home. Overnight, when an update's restart and the minute
-// without the device are least noticed, and only while it is quiet: nothing playing, nothing ringing.
+// without the device are least noticed, and only while nobody is using it (use.go).
 // A build that does not come up is rolled back by the slot trial as any update is.
 
 const (
@@ -55,6 +53,7 @@ func (u *Firmware) AutoInstall() bool { return config.Get().Update.AutoInstall }
 
 // autoLoop installs overnight. One try a night: a download that fails is tried again the next.
 func (u *Firmware) autoLoop(ctx context.Context) {
+	defer watchTouch()()
 	t := time.NewTicker(autoLook)
 	defer t.Stop()
 	var tried string // the night last tried, as a date
@@ -65,34 +64,46 @@ func (u *Firmware) autoLoop(ctx context.Context) {
 		case <-t.C:
 		}
 		now := time.Now()
-		playing, _ := media.Get().Playing()
-		// First run still pending is somebody partway through setting the device up (feature/firstrun):
-		// it waits until they are done, so nothing restarts under them.
-		busy := playing || ring.IsSounding() || update.Installing() || config.Get().FirstRunPending()
-		if !autoDue(config.Get().Update.AutoInstall, now, tried, busy) {
+		if !autoDue(config.Get().Update.AutoInstall, now, tried, inUse(now)) {
 			continue
 		}
 		tried = now.Format("2006-01-02")
-		if !update.Published() {
-			// A panel's app looks and installs in one go (askApp), and installs nothing that is not newer.
-			slog.Info("asking the app to install an update by itself, overnight")
-			u.Install(ctx)
-			continue
-		}
-		u.Check(ctx)
-		if v := u.Offered(); v != "" {
-			if heldBack(v) {
-				slog.Info("not installing the release rolled back from by itself; waiting for a newer one", "version", v)
-				continue
-			}
-			slog.Info("installing an update by itself, overnight", "version", v)
-			u.Install(ctx)
+		if !u.autoInstall(ctx) {
+			tried = "" // put off, not tried
 		}
 	}
 }
 
+// installByItself is Install as installing by itself asks for it (a stand-in in tests).
+var installByItself = (*Firmware).Install
+
+// autoInstall looks for an update and installs it. It reports false when the install was put off
+// because the device came into use while it looked.
+func (u *Firmware) autoInstall(ctx context.Context) bool {
+	if !update.Published() {
+		// A panel's app looks and installs in one go (askApp), and installs nothing that is not newer.
+		slog.Info("asking the app to install an update by itself")
+		installByItself(u, ctx)
+		return true
+	}
+	u.Check(ctx)
+	v := u.Offered()
+	switch {
+	case v == "":
+	case heldBack(v):
+		slog.Info("not installing the release rolled back from by itself; waiting for a newer one", "version", v)
+	case inUse(time.Now()):
+		slog.Info("the device came into use; the update waits", "version", v)
+		return false
+	default:
+		slog.Info("installing an update by itself", "version", v)
+		installByItself(u, ctx)
+	}
+	return true
+}
+
 // autoDue is whether to look for an update and install it now: switched on, inside the night's hours,
-// not tried already tonight, and nothing playing or ringing.
+// not tried already tonight, and the device not in use.
 func autoDue(on bool, now time.Time, tried string, busy bool) bool {
 	return on && !busy && now.Hour() >= autoFrom && now.Hour() < autoTo && tried != now.Format("2006-01-02")
 }

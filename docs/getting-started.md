@@ -142,8 +142,9 @@ Most devices keep the old version, and go back to it by themselves if the new on
 notice a problem later, press **Roll back** in Home Assistant. Some Dots only have room for one version
 while Fire OS is kept, so there's nothing to go back to. Their guides say so.
 
-**Install updates automatically** installs new releases between 2 and 5 AM, when nothing is playing. It's off
-until you turn it on. Leave **Update channel** on *stable* unless you want test builds.
+**Install updates automatically** installs new releases between 2 and 5 AM, while the device is not in use:
+nothing playing or ringing, no voice request, call or announcement, no timer running, no alarm due within 15
+minutes, and the screen not touched for 30 minutes. It's off until you turn it on. Leave **Update channel** on *stable* unless you want test builds.
 
 ### Who can play sound on it
 
