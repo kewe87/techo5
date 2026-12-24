@@ -47,6 +47,7 @@ func newFakeHost() *fakeHost {
 	return &fakeHost{
 		files: map[string][]byte{
 			ipForward:                            []byte("0\n"),
+			acceptRedirects:                      []byte("0\n"),
 			"/etc/resolv.conf":                   []byte("nameserver 192.0.2.53\nnameserver 100.100.100.100\n"),
 			"/etc/passwd":                        []byte("root:x:0:0:root:/root:/bin/sh\ntecho5-dns:x:90:90:techo5-dns:/var/empty:/sbin/nologin\n"),
 			"/etc/group":                         []byte("root:x:0:root\ninet:x:3003:avahi,techo5-dns\n"),
@@ -208,6 +209,10 @@ func (f *fakeHost) write(path string, b []byte, mode os.FileMode) error {
 			f.files["/sys/class/net/"+p2pAP] = nil
 		}
 		return nil
+	}
+	if _, there := f.files[acceptRedirects]; there && path == ipForward && strings.TrimSpace(string(b)) != strings.TrimSpace(string(f.files[path])) {
+		// The kernel sets the one with the other.
+		f.files[acceptRedirects] = map[bool][]byte{true: []byte("1\n"), false: []byte("0\n")}[strings.TrimSpace(string(b)) == "0"]
 	}
 	f.files[path] = append([]byte(nil), b...)
 	f.modes[path] = mode

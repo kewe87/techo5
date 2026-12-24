@@ -142,6 +142,9 @@ func (s *session) open(ctx context.Context) error {
 		if err := h.write(forwardWas, was, 0o600); err != nil {
 			return err
 		}
+		if err := keepRedirects(h); err != nil {
+			return err
+		}
 		s.forward = was
 		if err := h.write(ipForward, []byte("1\n"), 0o644); err != nil {
 			return err
@@ -421,9 +424,31 @@ func (s *session) teardown() {
 		}
 		if s.forward != nil {
 			_ = s.h.write(ipForward, s.forward, 0o644)
+			putBackRedirects(s.h)
 		}
 		undo(s.h, s.pl.ap, s.forward != nil && strings.TrimSpace(string(s.forward)) == "0")
 	})
+}
+
+// keepRedirects notes what accept_redirects is, before the change of ip_forward that sets it too: what an
+// earlier hotspot kept that could not be taken down whole, else as it is now. A kernel without it is fine.
+func keepRedirects(h host) error {
+	if was, err := h.read(redirectsWas); err == nil && len(strings.TrimSpace(string(was))) == 1 {
+		return nil
+	}
+	was, err := h.read(acceptRedirects)
+	if err != nil {
+		return nil
+	}
+	return h.write(redirectsWas, []byte(strings.TrimSpace(string(was))+"\n"), 0o600)
+}
+
+// putBackRedirects sets accept_redirects to what was kept, once ip_forward is back. Where nothing was kept it
+// stays as the kernel has it.
+func putBackRedirects(h host) {
+	if was, err := h.read(redirectsWas); err == nil && len(strings.TrimSpace(string(was))) == 1 && h.exists(acceptRedirects) {
+		_ = h.write(acceptRedirects, was, 0o644)
+	}
 }
 
 // step runs one command of a teardown with its own time.
@@ -500,5 +525,6 @@ func cleanup(h host, ap string) {
 		was = []byte("0\n")
 	}
 	_ = h.write(ipForward, was, 0o644)
+	putBackRedirects(h)
 	undo(h, ap, strings.TrimSpace(string(was)) == "0")
 }
