@@ -178,7 +178,7 @@ func (w *idleWait) due(now time.Time, offered string) bool {
 var installByItself = (*Firmware).Install
 
 // autoInstall looks for an update and installs it. It reports false when the install was put off
-// because the device came into use while it looked.
+// because the device came into use while it looked or while it downloaded.
 func (u *Firmware) autoInstall(ctx context.Context) bool {
 	if !update.Published() {
 		// A panel's app looks and installs in one go (askApp), and installs nothing that is not newer.
@@ -197,7 +197,9 @@ func (u *Firmware) autoInstall(ctx context.Context) bool {
 		return false
 	default:
 		slog.Info("installing an update by itself", "version", v)
-		installByItself(u, ctx)
+		hold := &update.Hold{Busy: busyUnderWay()}
+		installByItself(u, update.WithHold(ctx, hold))
+		return !hold.PutOff()
 	}
 	return true
 }

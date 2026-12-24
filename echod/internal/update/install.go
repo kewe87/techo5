@@ -43,6 +43,9 @@ func Installing() bool {
 // phase, when not nil, is called with each named step once the download has finished — installing
 // what arrived, the three-second countdown, and then the restart or the reboot itself — so a display
 // can show them rather than a bar stuck at 100%.
+//
+// An install started by itself (WithHold) gives up with ErrPutOff when the device is in use as the new
+// version is about to be switched to, and holds the restart back (WaitingStep) while it is in use then.
 func Install(ctx context.Context, m Manifest, progress func(float32), phase func(string)) error {
 	if !installing.TryLock() {
 		return ErrInstalling
@@ -98,7 +101,7 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 			return err
 		}
 
-		staged := filepath.Join(layout.StateDir, "echod.incoming")
+		staged := filepath.Join(stagingDir, "echod.incoming")
 		defer os.Remove(staged)
 		// What an earlier try fetched of another release only takes up room, and has to go before the
 		// room is measured, or a nearly full partition refuses every release after it.
@@ -108,7 +111,7 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 		// state partition and is then copied into /system beside the binary it replaces, so the space has
 		// to be there twice over — and finding that out after sixteen megabytes have been written is
 		// finding it out with the device's storage already full.
-		if err := room(layout.StateDir, b.Size-partial(staged, b)); err != nil {
+		if err := room(stagingDir, b.Size-partial(staged, b)); err != nil {
 			return err
 		}
 		if err := room(mount, b.Size); err != nil {
@@ -116,6 +119,9 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 		}
 
 		if err := download(ctx, b, staged, progress); err != nil {
+			return err
+		}
+		if err := PutOffIfHeld(ctx); err != nil {
 			return err
 		}
 		// The download reaching its end is not the end of the install: what arrived still has to be
@@ -134,18 +140,35 @@ func Install(ctx context.Context, m Manifest, progress func(float32), phase func
 	// The install lock is held through the countdown, so a second press in this window is refused
 	// rather than starting the download over. It also gives whoever is standing at the device a
 	// visible three seconds before it goes away.
-	for seconds := 3; seconds >= 1; seconds-- {
-		report(phase, fmt.Sprintf("%s-in-%d", last, seconds))
-		time.Sleep(time.Second)
+	for {
+		for seconds := 3; seconds >= 1; seconds-- {
+			report(phase, fmt.Sprintf("%s-in-%d", last, seconds))
+			time.Sleep(countdownTick)
+		}
+		if !held(ctx) {
+			break
+		}
+		report(phase, WaitingStep)
+		if err := waitUntilFree(ctx); err != nil {
+			return err
+		}
 	}
 	report(phase, last)
 
 	if reboot {
-		return rebootIntoSlot()
+		return installReboot()
 	}
 	Restart("update to " + m.Version)
 	return nil
 }
+
+// Stand-ins for the tests: where a binary swap's download is staged, the countdown's second, and the
+// reboot into the new slot.
+var (
+	stagingDir    = layout.StateDir
+	countdownTick = time.Second
+	installReboot = rebootIntoSlot
+)
 
 // report passes a named step to the display, if one is listening.
 func report(phase func(string), name string) {

@@ -158,9 +158,9 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 		if err == nil {
 			return nil
 		}
-		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) {
+		if ctx.Err() != nil || errors.Is(err, errSwitchFailed) || errors.Is(err, errOtherBoard) || errors.Is(err, ErrPutOff) {
 			// After the switch was asked for, slotctl's state is what it is: no tarball over it. And the
-			// tarball of a release that is not for this device is not for it either.
+			// tarball of a release that is not for this device is not for it either, nor one put off.
 			return err
 		}
 		if errors.Is(err, errNoDelta) {
@@ -249,6 +249,10 @@ func installRootfs(ctx context.Context, m Manifest, progress func(float32), phas
 	// the layout too, in case the active slot or its mounts changed during the fetch.
 	if ramDir != "" && (plan != planOtherSlot || !ramRootfsLayoutOK()) {
 		return errors.New("update: RAM-staged rootfs requires separate A/B slots with no switch pending")
+	}
+	// The download stays for the next try (sweepRootfs).
+	if err := PutOffIfHeld(ctx); err != nil {
+		return err
 	}
 	if plan == planInPlace {
 		err := installInPlace(ctx, to, unpacked, phase)

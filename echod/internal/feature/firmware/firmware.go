@@ -83,12 +83,18 @@ type Firmware struct {
 
 	// busy counts the Install calls running, which re-read the channel before the download starts.
 	busy atomic.Int32
+
+	// hold is that of the install started by itself that is running, and waiting is set while it holds
+	// its restart back (update.Hold).
+	hold    atomic.Pointer[update.Hold]
+	waiting atomic.Bool
 }
 
 // Installing says whether an install is running, and how far its download has got (0 to 1); Failed
 // why the last one did not install, empty when it did or none was tried.
 func (u *Firmware) Installing() (bool, float32) {
-	if u.busy.Load() == 0 && !update.Installing() {
+	// One waiting to restart is not shown as installing, so that Install is there to press.
+	if u.waiting.Load() || u.busy.Load() == 0 && !update.Installing() {
 		return false, 0
 	}
 	u.mu.Lock()
@@ -142,7 +148,7 @@ func (u *Firmware) SetProgressListener(listener func(bool, float32, string, stri
 	u.mu.Lock()
 	u.progressListener = listener
 
-	active := u.busy.Load() > 0 || update.Installing()
+	active := !u.waiting.Load() && (u.busy.Load() > 0 || update.Installing())
 	at, phase, target, message := u.at, u.phase, u.target, u.failed
 	u.mu.Unlock()
 
@@ -421,6 +427,14 @@ func (u *Firmware) Install(ctx context.Context) {
 		askApp(true) // a panel's app installs a newer build if its release server has one
 		return
 	}
+	// An install somebody asked for does not leave one started by itself waiting for the device to be
+	// free: it goes on now.
+	if hold := update.HoldIn(ctx); hold != nil {
+		u.hold.Store(hold)
+		defer u.hold.CompareAndSwap(hold, nil)
+	} else if running := u.hold.Load(); running != nil {
+		running.Release()
+	}
 	u.busy.Add(1)
 	defer u.busy.Add(-1)
 
@@ -459,12 +473,33 @@ func (u *Firmware) Install(ctx context.Context) {
 		return
 	}
 	working := updateRing(config.Get())
-	defer working.Done()
+	defer func() { working.Done() }()
 
 	u.progress(found, 0)
-	err = update.Install(ctx, found,
+	err = installUpdate(ctx, found,
 		func(at float32) { u.progress(found, at) },
-		func(phase string) { u.phaseReport(found, phase) })
+		func(phase string) {
+			if phase == update.WaitingStep {
+				working.Done()
+				u.await(found)
+				return
+			}
+			if u.waiting.CompareAndSwap(true, false) {
+				working = updateRing(config.Get())
+			}
+			// The countdown: the new version is in place, and the next start is it.
+			if strings.HasSuffix(phase, "-in-3") {
+				noteSwitched(found.Version)
+			}
+			u.phaseReport(found, phase)
+		})
+	u.waiting.Store(false)
+
+	if errors.Is(err, update.ErrPutOff) {
+		slog.Info("the device came into use; the update waits", "version", found.Version)
+		u.still(found)
+		return
+	}
 
 	// Home Assistant learns nothing from the command it sent — the update entity has no way to say an
 	// install failed, and the card just goes back to offering it. So the failure has to arrive as state,
@@ -510,6 +545,32 @@ func (u *Firmware) Install(ctx context.Context) {
 	// update.Install ran the countdown and asked for the restart (or, on a slot device, the reboot)
 	// itself, with the install lock held throughout. All that is left is to let the progress
 	// listener's last phase stand.
+}
+
+// installUpdate is update.Install (a stand-in in tests).
+var installUpdate = update.Install
+
+// await is an install holding its restart back while the device is in use. Nothing shows it as under
+// way meanwhile: the dialog would cover what is being used, and the Install button, on the card, the
+// screen and the setup page, is how somebody has it go on now.
+func (u *Firmware) await(found update.Manifest) {
+	slog.Info("the update is in place; the restart waits until the device is free", "version", found.Version)
+	u.waiting.Store(true)
+	u.still(found)
+}
+
+// still is nothing happening as far as anybody watching is told: the dialog goes, and the card offers
+// the release again.
+func (u *Firmware) still(found update.Manifest) {
+	u.mu.Lock()
+	u.at, u.phase = 0, ""
+	listener := u.progressListener
+	u.mu.Unlock()
+
+	if listener != nil {
+		listener(false, 0, "", found.Version, "")
+	}
+	u.publish(found)
 }
 
 // phaseReport is a named step of the install with no progress of its own — the countdown before it

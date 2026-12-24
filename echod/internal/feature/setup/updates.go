@@ -75,9 +75,11 @@ func updatesSection(w http.ResponseWriter, token string) {
 	idle := fw.AutoInstallTime() == config.InstallWhenIdle
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="auto" value="yes"%s style="width:auto"> %s</label></p>
 	 <p><label for="when">%s</label>
-	 <select id="when" name="when"><option value="overnight"%s>%s</option><option value="when_idle"%s>%s</option></select></p>
+	 <select id="when" name="when" aria-describedby="when-note"><option value="overnight"%s>%s</option><option value="when_idle"%s>%s</option></select></p>
+	 <p class="note" id="when-note">%s</p>
 	 <p><button type="submit">%s</button></p></form>`, checked, tr("web_updates_auto"), tr("web_updates_auto_when"),
-		selected(!idle), tr("web_updates_auto_overnight"), selected(idle), tr("web_updates_auto_idle"), tr("web_save"))
+		selected(!idle), tr("web_updates_auto_overnight"), selected(idle), tr("web_updates_auto_idle"),
+		tr("web_updates_auto_note"), tr("web_save"))
 	sectionClose(w)
 }
 
