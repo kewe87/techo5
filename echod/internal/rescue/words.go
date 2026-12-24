@@ -1,0 +1,212 @@
+//go:build linux
+
+package rescue
+
+// The page's words, in English and German. They are here rather than among the daemon's catalogs
+// (internal/locale), which would bring every language's file into a program that has to stay small.
+const (
+	en = iota
+	de
+)
+
+// say is a key's words in a language, or the key where there are none, which a test keeps from happening.
+func say(lang int, key string) string {
+	if w, ok := words[key]; ok {
+		return w[lang]
+	}
+	return key
+}
+
+var words = map[string][2]string{
+	"title": {"TECHO5 rescue system", "TECHO5-Rettungssystem"},
+	"intro": {
+		"This is a small second system on the device. It is here to get TECHO5 running again, and it changes nothing by itself.",
+		"Das ist ein kleines zweites System auf dem Gerät. Es hilft, TECHO5 wieder zum Laufen zu bringen, und ändert von sich aus nichts.",
+	},
+	"state": {"State", "Zustand"},
+
+	string(ReasonAsked): {
+		"The rescue system was asked for from TECHO5.",
+		"Das Rettungssystem wurde aus TECHO5 heraus angefordert.",
+	},
+	string(ReasonTries): {
+		"TECHO5 did not start properly several times in a row.",
+		"TECHO5 ist mehrmals hintereinander nicht richtig gestartet.",
+	},
+	string(ReasonNoImage): {
+		"TECHO5's boot image is missing or damaged.",
+		"Das Boot-Image von TECHO5 fehlt oder ist beschädigt.",
+	},
+	string(ReasonUnread): {
+		"TECHO5's boot partition cannot be read.",
+		"Die Boot-Partition von TECHO5 lässt sich nicht lesen.",
+	},
+	string(ReasonNoPrev): {
+		"A new boot image did not start, and there is no earlier one to go back to.",
+		"Ein neues Boot-Image ist nicht gestartet, und es gibt kein früheres, zu dem das Gerät zurückkehren kann.",
+	},
+	string(ReasonMisc): {
+		"The device could not read how its last starts went.",
+		"Das Gerät konnte nicht lesen, wie die letzten Starts verlaufen sind.",
+	},
+	string(ReasonWrite): {
+		"The device could not be handed back to TECHO5: writing to its storage failed.",
+		"Das Gerät konnte nicht an TECHO5 zurückgegeben werden: Das Schreiben in den Speicher ist fehlgeschlagen.",
+	},
+
+	"sign_in":       {"Sign in", "Anmelden"},
+	"sign_out":      {"Sign out", "Abmelden"},
+	"sign_in_first": {"Please sign in first.", "Bitte zuerst anmelden."},
+	"password":      {"Rescue password", "Rettungspasswort"},
+	"password_where": {
+		"It is the same password as for the device's own Wi-Fi network. TECHO5 shows it, and it was given out when the rescue system was installed.",
+		"Es ist dasselbe Passwort wie für das eigene WLAN des Geräts. TECHO5 zeigt es an, und es wurde beim Einrichten des Rettungssystems ausgegeben.",
+	},
+	"no_password": {
+		"This rescue system was built without a password, so this page can change nothing. SSH and the USB console still work.",
+		"Dieses Rettungssystem wurde ohne Passwort gebaut, deshalb kann diese Seite nichts ändern. SSH und die USB-Konsole funktionieren weiterhin.",
+	},
+	"err_password": {"That password is not right.", "Das Passwort stimmt nicht."},
+	"err_wait":     {"Too many attempts. Please wait a little and try again.", "Zu viele Versuche. Bitte kurz warten und dann erneut versuchen."},
+	"err_token":    {"The page was out of date. Please try again.", "Die Seite war veraltet. Bitte noch einmal versuchen."},
+	"busy":         {"Something is still running. Please wait for it to finish.", "Es läuft noch etwas. Bitte warten, bis es fertig ist."},
+	"plug":         {"Please leave the device plugged in. This page updates by itself.", "Bitte das Gerät eingesteckt lassen. Die Seite aktualisiert sich von selbst."},
+
+	"boot_image":  {"Boot image", "Boot-Image"},
+	"image_ok":    {"whole", "vollständig"},
+	"image_trial": {"new, on trial", "neu, auf Probe"},
+	"image_none":  {"missing or damaged", "fehlt oder beschädigt"},
+	"slot":        {"System", "System"},
+	"slot_good":   {"works", "funktioniert"},
+	"slot_trial":  {"new, on trial", "neu, auf Probe"},
+	"slot_bad":    {"did not start", "nicht gestartet"},
+	"slot_none":   {"none", "keines"},
+	"slot_active": {"starts next", "startet als nächstes"},
+	"store_none":  {"the storage for systems cannot be read", "der Speicher für Systeme ist nicht lesbar"},
+	"network":     {"Network", "Netzwerk"},
+	"net_search":  {"looking for a known Wi-Fi network", "sucht ein bekanntes WLAN"},
+	"net_home":    {"on Wi-Fi", "im WLAN"},
+	"net_ap":      {"the device's own Wi-Fi network is open", "das eigene WLAN des Geräts ist offen"},
+	"net_none":    {"no Wi-Fi", "kein WLAN"},
+
+	"restart":    {"Back to TECHO5", "Zurück zu TECHO5"},
+	"restart_go": {"Restart into TECHO5", "TECHO5 starten"},
+	"restart_text": {
+		"Restarts the device and gives TECHO5 a fresh set of tries. If it does not start, the device comes back here.",
+		"Startet das Gerät neu und gibt TECHO5 wieder alle Versuche. Startet es nicht, kommt das Gerät hierher zurück.",
+	},
+	"restart_no_image": {
+		"Not possible yet: the boot image has to be repaired first.",
+		"Noch nicht möglich: Zuerst muss das Boot-Image repariert werden.",
+	},
+	"restarting": {
+		"The device is restarting. If TECHO5 starts, this page is gone for good.",
+		"Das Gerät startet neu. Startet TECHO5, ist diese Seite danach nicht mehr erreichbar.",
+	},
+
+	"firmware": {"Install firmware", "Firmware installieren"},
+	"firmware_text": {
+		"Only signed TECHO5 releases are taken. You are asked once more before anything is installed.",
+		"Angenommen werden nur signierte TECHO5-Versionen. Vor dem Installieren wird noch einmal gefragt.",
+	},
+	"fetch_system": {"Download the newest system", "Neuestes System laden"},
+	"fetch_boot":   {"Download the newest boot image", "Neuestes Boot-Image laden"},
+	"fetch_offline": {
+		"Downloading needs the internet: connect the device to your Wi-Fi first, or upload the files here.",
+		"Zum Laden ist das Internet nötig: Das Gerät zuerst mit deinem WLAN verbinden oder die Dateien hier hochladen.",
+	},
+	"upload_manifest": {"The release's manifest.json", "manifest.json der Version"},
+	"upload_sig":      {"Its signature, manifest.json.sig", "Die Signatur dazu, manifest.json.sig"},
+	"upload_file":     {"The system (.tar.gz) or the boot image (.img)", "Das System (.tar.gz) oder das Boot-Image (.img)"},
+	"upload_go":       {"Upload and check", "Hochladen und prüfen"},
+
+	"ready":         {"Ready to install", "Bereit zum Installieren"},
+	"ready_kind":    {"What", "Was"},
+	"ready_version": {"Version", "Version"},
+	"ready_size":    {"Size", "Größe"},
+	"ready_sum":     {"Checksum", "Prüfsumme"},
+	"ready_older": {
+		"This version is older than the one on the device. Settings a newer version made may not fit it.",
+		"Diese Version ist älter als die auf dem Gerät. Einstellungen einer neueren Version passen möglicherweise nicht dazu.",
+	},
+	"ready_expired": {
+		"This release is past its date: it is an old one, and newer ones have probably fixed problems in it.",
+		"Diese Version ist abgelaufen: Sie ist alt, und neuere haben wahrscheinlich Fehler darin behoben.",
+	},
+	"ready_system": {
+		"It replaces one of the two systems and starts next. The other one stays, and if only one works, it is that one.",
+		"Es ersetzt eines der beiden Systeme und startet als nächstes. Das andere bleibt, und wenn nur eines funktioniert, dann dieses.",
+	},
+	"ready_boot": {
+		"The boot image on the device is kept. If the new one does not start, the device goes back to it by itself.",
+		"Das bisherige Boot-Image wird aufgehoben. Startet das neue nicht, kehrt das Gerät von selbst dazu zurück.",
+	},
+	"ready_go":    {"Install", "Installieren"},
+	"ready_no":    {"Do not install", "Nicht installieren"},
+	"kind_system": {"System", "System"},
+	"kind_boot":   {"Boot image", "Boot-Image"},
+
+	"prev":      {"Previous boot image", "Vorheriges Boot-Image"},
+	"prev_text": {"Puts back the boot image from before the last change:", "Spielt das Boot-Image von vor der letzten Änderung zurück:"},
+	"prev_go":   {"Put it back", "Zurückspielen"},
+	"prev_none": {"None is kept on this device.", "Auf diesem Gerät ist keines aufgehoben."},
+	"prev_same": {"It is the one in use.", "Es ist das gerade benutzte."},
+
+	"slots":      {"Systems", "Systeme"},
+	"slots_text": {"The device holds up to two systems. Choose which one starts next.", "Auf dem Gerät liegen bis zu zwei Systeme. Wähle, welches als nächstes startet."},
+	"slots_go":   {"Switch to system", "Wechseln zu System"},
+
+	"wifi": {"Wi-Fi", "WLAN"},
+	"wifi_text": {
+		"The device leaves the network it is on now. If the new one does not work, it opens its own again.",
+		"Das Gerät verlässt dafür sein jetziges Netzwerk. Klappt das neue nicht, öffnet es wieder sein eigenes.",
+	},
+	"wifi_name":   {"Network", "Netzwerk"},
+	"wifi_pick":   {"Choose", "Auswählen"},
+	"wifi_open":   {"open", "offen"},
+	"wifi_other":  {"Or another network's name", "Oder Name eines anderen Netzwerks"},
+	"wifi_key":    {"Wi-Fi password", "WLAN-Passwort"},
+	"wifi_go":     {"Connect", "Verbinden"},
+	"wifi_failed": {"This network could not be joined:", "Mit diesem Netzwerk hat es nicht geklappt:"},
+	"joining": {
+		"The device is changing networks. Connect your phone or computer to that network too, and open the device's new address there. If it does not work, the device's own network is back in a few minutes.",
+		"Das Gerät wechselt das Netzwerk. Verbinde auch dein Handy oder deinen Computer damit und öffne dort die neue Adresse des Geräts. Klappt es nicht, ist das eigene Netzwerk des Geräts in ein paar Minuten wieder da.",
+	},
+
+	"log": {"Log", "Protokoll"},
+	"log_text": {
+		"For a problem report. Passwords and the names of your networks are taken out.",
+		"Für eine Fehlermeldung. Passwörter und die Namen deiner Netzwerke sind entfernt.",
+	},
+	"log_go": {"Download the log", "Protokoll herunterladen"},
+
+	"job_upload":  {"Receiving and checking the file.", "Die Datei wird empfangen und geprüft."},
+	"job_fetch":   {"Downloading.", "Wird geladen."},
+	"job_install": {"Installing. This takes a few minutes.", "Wird installiert. Das dauert ein paar Minuten."},
+	"job_restore": {"Putting the boot image back.", "Das Boot-Image wird zurückgespielt."},
+	"job_slot":    {"Changing the system.", "Das System wird gewechselt."},
+
+	"staged":           {"The file is right and can be installed.", "Die Datei ist in Ordnung und kann installiert werden."},
+	"done_system":      {"The system is installed. Restart into TECHO5 to use it.", "Das System ist installiert. Starte TECHO5, um es zu benutzen."},
+	"done_boot":        {"The boot image is installed and on trial. Restart into TECHO5 to use it.", "Das Boot-Image ist installiert und auf Probe. Starte TECHO5, um es zu benutzen."},
+	"done_boot_memory": {"The boot image is installed. The old one could not be kept, because the storage for it cannot be read.", "Das Boot-Image ist installiert. Das alte konnte nicht aufgehoben werden, weil der Speicher dafür nicht lesbar ist."},
+	"done_restore":     {"The previous boot image is back.", "Das vorherige Boot-Image ist wieder da."},
+	"done_slot":        {"Done. That system starts next.", "Erledigt. Dieses System startet als nächstes."},
+
+	"err_manifest": {"The manifest and its signature do not belong to a TECHO5 release. Nothing was changed.", "Manifest und Signatur gehören nicht zu einer TECHO5-Version. Es wurde nichts geändert."},
+	"err_file":     {"This file does not belong to that release, is damaged, or is for another device. Nothing was changed.", "Diese Datei gehört nicht zu dieser Version, ist beschädigt oder für ein anderes Gerät. Es wurde nichts geändert."},
+	"err_board":    {"This boot image is for another device. Nothing was changed.", "Dieses Boot-Image ist für ein anderes Gerät. Es wurde nichts geändert."},
+	"err_image":    {"There is no whole boot image where one is needed.", "Dort, wo ein vollständiges Boot-Image nötig ist, liegt keines."},
+	"err_room":     {"There is not enough room on the device. Nothing was changed.", "Auf dem Gerät ist nicht genug Platz. Es wurde nichts geändert."},
+	"err_store":    {"The device's storage for systems cannot be read.", "Der Speicher für Systeme ist auf dem Gerät nicht lesbar."},
+	"err_readback": {"What was written does not read back right. The storage may be worn out.", "Das Geschriebene ließ sich nicht fehlerfrei zurücklesen. Der Speicher könnte verschlissen sein."},
+	"err_clock":    {"The device does not know the time yet, and without it no download can be trusted. Try again in a minute, or upload the files.", "Das Gerät kennt die Uhrzeit noch nicht, und ohne sie ist keinem Download zu trauen. Versuche es in einer Minute erneut oder lade die Dateien hoch."},
+	"err_gone":     {"There is nothing waiting to be installed any more.", "Es wartet nichts mehr auf die Installation."},
+	"err_wifi":     {"A network needs a name, and its password has at least 8 characters.", "Ein Netzwerk braucht einen Namen, und sein Passwort hat mindestens 8 Zeichen."},
+	"err_upload":   {"The upload did not arrive whole. Please choose all three files again.", "Der Upload ist nicht vollständig angekommen. Bitte alle drei Dateien erneut auswählen."},
+	"err_fetch":    {"The download did not work.", "Das Laden hat nicht geklappt."},
+	"err_install":  {"Installing did not work.", "Das Installieren hat nicht geklappt."},
+	"err_restore":  {"Putting the boot image back did not work.", "Das Zurückspielen hat nicht geklappt."},
+	"err_slot":     {"Changing the system did not work.", "Der Wechsel hat nicht geklappt."},
+	"err_restart":  {"The restart did not work.", "Der Neustart hat nicht geklappt."},
+}
