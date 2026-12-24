@@ -97,7 +97,7 @@ func TestEveryCapabilityHasItsConsentLine(t *testing.T) {
 	if !strings.Contains(body, "<li><strong>What it sends out, in its author's words: Sends the recipe&#39;s name to &lt;Example AI&gt;</strong></li>") {
 		t.Errorf("what it sends out is not said in bold:\n%s", body)
 	}
-	if n := strings.Count(body, "<li><strong>"); n != 13 {
+	if n := strings.Count(body, "<li><strong>"); n != 14 {
 		t.Errorf("%d lines in bold", n)
 	}
 	// A listing without the API says nothing of it.
