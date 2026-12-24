@@ -74,8 +74,14 @@ func askLines(v catalog.Version, files []catalog.File, asRoot bool, text, file f
 	}
 	// A line for each capability of the add-on API the version uses, in the order pkg/addonapi lists them.
 	for _, c := range addonapi.Capabilities {
-		if slices.Contains(v.Capabilities, c) {
-			out = append(out, Ask{text(capabilityLine(c, v)), slices.Contains(boldCapabilities, c)})
+		if !slices.Contains(v.Capabilities, c) {
+			continue
+		}
+		out = append(out, Ask{text(capabilityLine(c, v)), slices.Contains(boldCapabilities, c)})
+		// What the assistant's commands send out and to whom, as the author wrote it and the catalog's
+		// review checked it.
+		if c == addonapi.CapAssistant && v.Assistant != nil {
+			out = append(out, Ask{trf("web_addon_assistant_sends_s", text(addonapi.StripHidden(v.Assistant.Sends))), true})
 		}
 	}
 	return append(out, Ask{Text: trf("web_addons_uses_d_d", v.MemoryMB+v.TmpMB, v.DiskMB)})
