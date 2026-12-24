@@ -60,6 +60,9 @@ type Connection struct {
 	// Serve answers DHCP and DNS on the device's own network until ctx ends.
 	Serve func(ctx context.Context) error
 
+	// Page puts the page on the device's own network, where it asks for no password, until end is called.
+	Page func(ctx context.Context) (end func(), err error)
+
 	// Announce answers for the page's names on the network that was joined, until ctx ends.
 	Announce func(ctx context.Context, address, name string, tell func([]string)) error
 
@@ -80,6 +83,7 @@ func NewConnection(h Host, g *Guard, l *Log, password string) *Connection {
 	return &Connection{
 		Host: h, Guard: g, Log: l, Password: password, Name: ReadName(g.p),
 		Light: func(Light) {}, Busy: func() bool { return false }, Serve: serveClients, Announce: announce, Online: func() {},
+		Page:    func(context.Context) (func(), error) { return func() {}, nil },
 		JoinFor: 3 * time.Minute, APFor: 10 * time.Minute, APStart: 20 * time.Second, Poll: time.Second,
 		want: make(chan Network, 1),
 	}
@@ -435,6 +439,12 @@ func (c *Connection) own(ctx context.Context, again bool) (*Network, error) {
 	}
 	for _, port := range []string{"67", "53"} {
 		c.openPort(ctx, "-i", ap, "-p", "udp", "--dport", port)
+	}
+	// Before the first phone gets an address: a connection stays with the listener that took it.
+	if end, err := c.Page(ctx); err != nil {
+		slog.Warn("wifi: the page asks for the password on the device's own network as well", "err", err)
+	} else {
+		defer end()
 	}
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()

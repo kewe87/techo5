@@ -30,7 +30,8 @@ import (
 
 // Server is the rescue page. What it shows without the device's password is why the device is here and a
 // place to type it; everything else needs a session, and every change a request that came from the page
-// itself (guarded).
+// itself (guarded). On the device's own network, which has the same password, the page starts the session
+// itself (own.go).
 type Server struct {
 	Guard  *Guard
 	Conn   *Connection
@@ -53,6 +54,8 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
+	own      netID              // the device's own network while the page is on it, or 0
+	nets     netID              // how often it was
 	wrong    map[string]*misses // by address (login.go)
 	// The attempts left over all addresses: for those without a wrong one, and for the others.
 	newcomers, guessers limit
@@ -71,6 +74,7 @@ type Server struct {
 type session struct {
 	token string // goes with every change, in the form
 	used  time.Time
+	net   netID // the way it was made, and the only one it is good for
 }
 
 // note is how the last thing ended: a key of the page's words, more of them as a list behind it, and an
@@ -84,7 +88,7 @@ type note struct {
 
 const (
 	sessionFor  = 30 * time.Minute
-	maxSessions = 16
+	maxSessions = 16 // for each way to the page
 
 	cookieName = "techo5_rescue"
 	langCookie = "techo5_lang"
@@ -101,6 +105,7 @@ func NewServer(g *Guard, c *Connection, h Host, l *Log, password string, why Rea
 	}
 	c.Busy = func() bool { return s.running() != "" }
 	c.Light = s.light
+	c.Page = s.openOwn
 	c.Online = func() {
 		safe.Go("rescue clock", func() {
 			_ = s.setClock(context.Background(), true) // and it is asked for again before a download
@@ -367,7 +372,8 @@ func fromHere(r *http.Request, self string) bool {
 
 // --- Signing in.
 
-// sessionOf is the request's session, or nil.
+// sessionOf is the request's session, or nil. One from the device's own network is good there and only while
+// that network is open, and none from elsewhere is good on it.
 func (s *Server) sessionOf(r *http.Request) *session {
 	c, err := r.Cookie(cookieName)
 	if err != nil {
@@ -376,7 +382,7 @@ func (s *Server) sessionOf(r *http.Request) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	have := s.sessions[c.Value]
-	if have == nil {
+	if have == nil || have.net != netOf(r) || have.net != 0 && have.net != s.own {
 		return nil
 	}
 	if s.now().Sub(have.used) > sessionFor {
@@ -394,7 +400,11 @@ func (s *Server) signedIn(f http.HandlerFunc) http.HandlerFunc {
 		have := s.sessionOf(r)
 		if have == nil {
 			w.Header().Set("Connection", "close") // whatever it is sending
-			s.refuse(w, r, http.StatusUnauthorized, "sign_in_first")
+			key := "sign_in_first"
+			if netOf(r) != 0 {
+				key = "err_token" // the answer is a page with a new session
+			}
+			s.refuse(w, r, http.StatusUnauthorized, key)
 			return
 		}
 		f(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, have)))
@@ -776,9 +786,7 @@ func crumbs(dev string) string {
 
 // Serve runs the network and the page until ctx ends. addr is where the page listens, ":80" on the device.
 func (s *Server) Serve(ctx context.Context, addr string) error {
-	// IPv4 only: the Host a request has to name is the address it came in on, and that is the one the ring's
-	// owner is told.
-	l, err := net.Listen("tcp4", addr)
+	l, err := listenPage(ctx, addr, "")
 	if err != nil {
 		return err
 	}
@@ -793,10 +801,7 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 		defer close(network)
 		s.Conn.Run(ctx)
 	}()
-	srv := &http.Server{
-		Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: 16 << 10, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
-	}
+	srv := s.server(0)
 	context.AfterFunc(ctx, func() { srv.Close() })
 	err = srv.Serve(l)
 	cancel()

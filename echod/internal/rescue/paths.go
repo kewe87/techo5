@@ -24,9 +24,12 @@
 // # The password
 //
 // The page's password is also the one of the device's own network. It is made when the rescue system is set up.
-// It and the session that follows go over plain http: no authority gives a certificate for a device without a
+// On the device's own network the page does not ask for it again: nobody gets there without it. On any other
+// it does. Which of the two a request came by is told by the interface, not by its addresses (own.go).
+//
+// The password and the session that follows go over plain http: no authority gives a certificate for a device without a
 // public name, and a browser's warning about a homemade one teaches people to click warnings away. So whoever
-// can listen in on the network can read the password: sign in on a network you trust, or on the device's own,
+// can listen in on the network can read the password: sign in on a network you trust, or use the device's own,
 // which is encrypted. What is installed does not depend on it: firmware is only taken with a valid signature.
 package rescue
 

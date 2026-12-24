@@ -35,6 +35,8 @@ type visit struct {
 	c   *http.Client
 	out *bytes.Buffer
 	air *air
+
+	leave func() // closes the device's own network, for a browser on it (overOwn)
 }
 
 func visitor(t *testing.T, g *Guard) *visit {
@@ -118,6 +120,11 @@ func (v *visit) signIn() {
 // send uploads a release's three files.
 func (v *visit) send(token string, manifest, sig, file []byte) (int, string) {
 	v.t.Helper()
+	return v.sendAs(nil, token, manifest, sig, file)
+}
+
+func (v *visit) sendAs(change func(*http.Request), token string, manifest, sig, file []byte) (int, string) {
+	v.t.Helper()
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
 	_ = w.WriteField("token", token)
@@ -132,7 +139,7 @@ func (v *visit) send(token string, manifest, sig, file []byte) (int, string) {
 		_, _ = p.Write(f.b)
 	}
 	_ = w.Close()
-	return v.do(http.MethodPost, "/upload", w.FormDataContentType(), &b, nil)
+	return v.do(http.MethodPost, "/upload", w.FormDataContentType(), &b, change)
 }
 
 func (v *visit) idle() {
