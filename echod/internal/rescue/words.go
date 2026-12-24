@@ -33,6 +33,10 @@ var words = map[string][2]string{
 		"The firmware did not start properly several times in a row.",
 		"Die Firmware ist mehrmals hintereinander nicht richtig gestartet.",
 	},
+	string(ReasonNoSystem): {
+		"No system was found that can be started. It is missing or damaged, or its storage could not be read just then.",
+		"Kein startbares System gefunden. Es fehlt oder ist beschädigt, oder sein Speicher war gerade nicht lesbar.",
+	},
 	string(ReasonNoImage): {
 		"The firmware's boot image is missing or damaged.",
 		"Das Boot-Image der Firmware fehlt oder ist beschädigt.",

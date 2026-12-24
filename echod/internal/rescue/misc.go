@@ -35,6 +35,11 @@ const (
 
 	// returnAsked is the count TECHO5 writes to ask for the rescue system.
 	returnAsked = 99
+
+	// returnNoSystem is the count TECHO5's init writes when it finds no system it could start: its slots or
+	// the store are missing. It is used up here (Decide): an init that still finds it knows that the rescue
+	// system did not run, and does not hand over again.
+	returnNoSystem = 98
 )
 
 // Misc is what this package reads of the partition.

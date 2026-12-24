@@ -28,6 +28,7 @@ const (
 	ReasonNone      Reason = ""               // it is not: TECHO5 gets another try
 	ReasonAsked     Reason = "why_asked"      // TECHO5 asked for it
 	ReasonTries     Reason = "why_tries"      // the returns are used up
+	ReasonNoSystem  Reason = "why_no_system"  // TECHO5's init found no system it could start
 	ReasonNoImage   Reason = "why_no_image"   // TECHO5's partition holds no whole boot image
 	ReasonUnread    Reason = "why_unread"     // TECHO5's partition cannot be read
 	ReasonNoPrev    Reason = "why_no_prev"    // the image on trial failed and there is none to go back to
@@ -116,6 +117,13 @@ func judge(s state) Reason {
 			return ReasonTrialBack
 		}
 		return ReasonUnread
+	case s.misc.Returns == returnNoSystem:
+		// A kernel that gets as far as the init but not to the store looks like this too, so a boot image on
+		// trial has failed with it.
+		if s.onTrial() && s.prevErr == nil {
+			return ReasonTrialBack
+		}
+		return ReasonNoSystem
 	case s.onTrial() && s.misc.Returns >= maxTrialReturns:
 		if s.prevErr != nil {
 			return ReasonNoPrev
@@ -152,6 +160,13 @@ func Decide(g *Guard) (code int, why Reason, err error) {
 		}
 	}
 	why = judge(s)
+	if s.miscErr == nil && s.misc.Returns == returnNoSystem && why != ReasonTrialBack {
+		// It stays, and only this once: the next time the device is switched on it starts normally again, and
+		// its systems get all their tries. The store may have been out of reach for a moment only.
+		if err := g.clearCounts(); err != nil {
+			return ExitError, why, err
+		}
+	}
 	switch why {
 	case ReasonNone:
 		err = g.PutReturns(s.misc.Returns + 1)
@@ -190,6 +205,13 @@ func Verdict(code int, why Reason, err error) string {
 // failed, so nothing installs it by itself again, and the counts start over. The partition comes first: with
 // a store that takes nothing the rest is left undone, and the device starts all the same.
 func (g *Guard) trialBack(s state) error {
+	if s.misc.Returns == returnNoSystem {
+		// That was the image on trial. From here on it is a failed trial like any other, so the previous image is
+		// not taken for the one that found no system when the power goes before the counts are cleared.
+		if err := g.PutReturns(maxTrialReturns); err != nil {
+			return err
+		}
+	}
 	if err := g.recoveryFrom(filepath.Join(g.p.Store, prevImage), s.prev.Size, s.prevSum); err != nil {
 		return err
 	}

@@ -262,7 +262,7 @@ func (s *Server) firstStep(st state, net NetStatus, stored bool, other string) s
 			return stepBoot
 		}
 		return stepWifi
-	case why == ReasonTries && stored:
+	case (why == ReasonTries || why == ReasonNoSystem) && stored:
 		switch {
 		case online:
 			return stepSystem

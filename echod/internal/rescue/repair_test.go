@@ -86,7 +86,7 @@ func TestCutAfterEveryWrite(t *testing.T) {
 		"put back":             {false, func(g *Guard) error { return g.RestoreBoot() }},
 	}
 	for name, act := range acts {
-		for returns := range 6 {
+		for _, returns := range []int{0, 1, 2, 3, 4, 5, returnNoSystem} {
 			for _, mode := range storeModes {
 				t.Run(fmt.Sprintf("%s/%d/%s", name, returns, mode), func(t *testing.T) {
 					t.Parallel()
@@ -123,7 +123,11 @@ func TestCutAfterEveryWrite(t *testing.T) {
 									break
 								}
 								starts[now]++
-								setMisc(t, g.p, readMisc(t, g.p).Returns, "")
+								count := readMisc(t, g.p).Returns
+								if returns == returnNoSystem {
+									count = returnNoSystem // and it finds none again
+								}
+								setMisc(t, g.p, count, "")
 							}
 							before := inRecovery(t, g.p)
 							code, why, err := Decide(g)
@@ -155,6 +159,31 @@ func TestCutAfterEveryWrite(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A device that finds no system stays here, and tries one normal start each time it is switched on, for as long
+// as that takes. Its systems get their tries then, or its init would not start one that is back.
+func TestNoSystemIsTriedAgain(t *testing.T) {
+	g := setup{returns: returnNoSystem}.device(t)
+	for range 3 {
+		if err := g.PutTries(5); err != nil {
+			t.Fatal(err)
+		}
+		if code, why, err := Decide(g); code != ExitStay || why != ReasonNoSystem || err != nil {
+			t.Fatalf("Decide = %d %q, %v", code, why, err)
+		}
+		if got := Why(g.p); got != ReasonNoSystem {
+			t.Errorf("the page is told %q", got)
+		}
+		if m := readMisc(t, g.p); m != (Misc{}) {
+			t.Errorf("misc = %+v", m)
+		}
+		// Switched off and on.
+		if code, _, err := Decide(g); code != ExitReturn || err != nil {
+			t.Fatalf("switched on again: %d, %v", code, err)
+		}
+		setMisc(t, g.p, returnNoSystem, "")
 	}
 }
 

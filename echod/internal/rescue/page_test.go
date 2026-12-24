@@ -94,6 +94,10 @@ var pageStates = []pageState{
 	{name: "no-previous", why: ReasonNoPrev, set: atHome, main: "fetch_boot"},
 	{name: "no-store", of: setup{noStore: true}, why: ReasonTries, set: atHome, main: "restart_go", shows: []string{"store_none"}},
 
+	{name: "no-system", why: ReasonNoSystem, set: atHome, main: "fetch_system", shows: []string{string(ReasonNoSystem), "first_system"}},
+	{name: "no-system-no-store", of: setup{noStore: true}, why: ReasonNoSystem, set: atHome, main: "restart_go", shows: []string{string(ReasonNoSystem), "store_none"}},
+	{name: "no-system-offline", why: ReasonNoSystem, set: also(onItsOwn, secondSystem("bad")), main: "wifi_go", shows: []string{string(ReasonNoSystem), "first_wifi"}},
+
 	{name: "offline-second-system", why: ReasonTries, set: onItsOwn, main: "slots_go", shows: []string{"first_slot", "fetch_offline", "browser"}, texts: []string{`href="#wifi"`, `id="wifi"`}},
 	{name: "offline", why: ReasonTries, set: also(onItsOwn, secondSystem("bad")), main: "wifi_go", shows: []string{"first_wifi", "slot_bad"}, texts: []string{`id="wifi"`, "Example Cafe"}},
 	{name: "offline-no-image", of: setup{image: damaged}, why: ReasonNoImage, set: onItsOwn, main: "wifi_go"},

@@ -682,7 +682,7 @@ func TestWords(t *testing.T) {
 			t.Errorf("%q is not used", k)
 		}
 	}
-	for _, r := range []Reason{ReasonAsked, ReasonTries, ReasonNoImage, ReasonUnread, ReasonNoPrev, ReasonMisc, ReasonWrite} {
+	for _, r := range []Reason{ReasonAsked, ReasonTries, ReasonNoSystem, ReasonNoImage, ReasonUnread, ReasonNoPrev, ReasonMisc, ReasonWrite} {
 		if _, ok := words[string(r)]; !ok {
 			t.Errorf("no words for %q", r)
 		}

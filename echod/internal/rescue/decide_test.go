@@ -120,6 +120,15 @@ func TestDecide(t *testing.T) {
 		{"far past", setup{returns: 50}, ExitStay, ReasonTries, 50, old, nil},
 		{"asked for", setup{returns: 99}, ExitStay, ReasonAsked, 99, old, nil},
 		{"asked for with a trial", setup{returns: 99, trial: "sum", prev: true}, ExitStay, ReasonAsked, 99, trial, nil},
+		{"no system", setup{returns: 98}, ExitStay, ReasonNoSystem, 0, old, nil},
+		{"no system, no store", setup{returns: 98, noStore: true}, ExitStay, ReasonNoSystem, 0, old, nil},
+		{"no system on trial", setup{returns: 98, trial: "sum", prev: true}, ExitReturn, ReasonTrialBack, 0, old, []string{trial}},
+		{"no system on trial, nothing noted", setup{returns: 98, trial: "\n", prev: true}, ExitReturn, ReasonTrialBack, 0, old, []string{trial}},
+		{"no system on trial, no previous image", setup{returns: 98, trial: "sum"}, ExitStay, ReasonNoSystem, 0, trial, nil},
+		{"no system on trial, previous image broken", setup{returns: 98, trial: "sum", badPrev: true}, ExitStay, ReasonNoSystem, 0, trial, nil},
+		{"no system, the trial is of another image", setup{returns: 98, trial: sum(foreign), prev: true}, ExitStay, ReasonNoSystem, 0, trial, nil},
+		{"no system, and no image any more", setup{returns: 98, image: blank}, ExitStay, ReasonNoImage, 0, "", nil},
+		{"one below", setup{returns: 97}, ExitStay, ReasonTries, 97, old, nil},
 		{"a number too large", setup{overflow: true}, ExitStay, ReasonAsked, returnAsked, old, nil},
 		{"no image", setup{image: blank}, ExitStay, ReasonNoImage, 0, "", nil},
 		{"half an image", setup{image: half}, ExitStay, ReasonNoImage, 0, "", nil},
@@ -227,6 +236,8 @@ func TestDecidePowerCuts(t *testing.T) {
 		"trial": {trial: "sum", prev: true}, "trial failed": {returns: 2, trial: "sum", prev: true},
 		"trial failed, nothing noted": {returns: 2, trial: "\n", prev: true},
 		"trial failed, no store name": {returns: 3, trial: "sum", prev: true},
+		"no system":                   {returns: returnNoSystem},
+		"no system on trial":          {returns: returnNoSystem, trial: "sum", prev: true},
 	} {
 		g := in.device(t)
 		seen := cut(g, 0, false)
@@ -259,6 +270,9 @@ func TestDecidePowerCuts(t *testing.T) {
 					code, why, err := Decide(g)
 					// A return that was counted and never happened is lost, and the last one ends in the rescue system.
 					counted := code == ExitStay && why == ReasonTries && in.returns == maxReturns-1 && in.trial == ""
+					// Half of the last write can be all of the count as well: what stays was used up then, and
+					// this is the next time the device is switched on.
+					counted = counted || in.returns == returnNoSystem && wantCode == ExitStay && torn && n == writes && code == ExitReturn
 					if (code != wantCode && !counted) || err != nil {
 						t.Fatalf("the next run: %d %q, %v, want %d", code, why, err, wantCode)
 					}
