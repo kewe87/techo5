@@ -81,6 +81,7 @@ var keptByRestore = map[string]keptSetting{
 	"person_detection":                 {func(c *config.Config) { c.Presence.Person = true }, func(c config.Config) bool { return c.Presence.Person }},
 	"settings_sharing":                 {func(c *config.Config) { c.Share.On = true }, func(c config.Config) bool { return c.Share.On }},
 	"update_automatically":             {func(c *config.Config) { c.Update.AutoInstall = true }, func(c config.Config) bool { return c.Update.AutoInstall }},
+	"update_automatically_when":        {func(c *config.Config) { c.Update.AutoTime = config.InstallWhenIdle }, func(c config.Config) bool { return c.Update.AutoTime == config.InstallWhenIdle }},
 	"update_channel":                   {func(c *config.Config) { c.Update.Channel = "dev" }, func(c config.Config) bool { return c.Update.Channel == "dev" }},
 	"tailscale":                        {func(c *config.Config) { c.Tailscale.On = true }, func(c config.Config) bool { return c.Tailscale.On }},
 	"setup_tailnet_only":               {func(c *config.Config) { c.SetupPage.TailnetOnly = true }, func(c config.Config) bool { return c.SetupPage.TailnetOnly }},

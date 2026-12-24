@@ -313,6 +313,7 @@ var registered = []string{
 	"timers",
 	"treble",
 	"update_automatically",
+	"update_automatically_when",
 	"update_channel",
 	"update_outcome",
 	"update_status",

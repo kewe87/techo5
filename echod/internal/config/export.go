@@ -527,10 +527,11 @@ func KeepOwn(c *Config, from Config) {
 	// another room does not hide any here, and a restore keeps what was hidden.
 	c.Calendar.Hidden = slices.Clone(from.Calendar.Hidden)
 	c.Update.LastVersion = from.Update.LastVersion
-	// Which builds it takes, and whether it installs them by itself, are this device's: a file is not
-	// to move it to another channel or have it install on its own.
+	// Which builds it takes, and whether and when it installs them by itself, are this device's: a file
+	// is not to move it to another channel or have it install on its own.
 	c.Update.Channel = from.Update.Channel
 	c.Update.AutoInstall = from.Update.AutoInstall
+	c.Update.AutoTime = from.Update.AutoTime
 	// A release held back by Roll back is this device's too: a file from one that rolled back would
 	// keep another from updating, and an older file would undo the hold and reinstall that release.
 	c.Update.HeldBack = from.Update.HeldBack
