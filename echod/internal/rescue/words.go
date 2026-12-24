@@ -17,28 +17,29 @@ func say(lang int, key string) string {
 	return key
 }
 
+// words name no product: this system starts whatever firmware the device has.
 var words = map[string][2]string{
 	"intro": {
-		"This is a small second system on the device. It is here to get TECHO5 running again, and it changes nothing by itself.",
-		"Das ist ein kleines zweites System auf dem Gerät. Es hilft, TECHO5 wieder zum Laufen zu bringen, und ändert von sich aus nichts.",
+		"This is a small second system on the device. It is here to get the firmware running again, and it changes nothing by itself.",
+		"Das ist ein kleines zweites System auf dem Gerät. Es hilft, die Firmware wieder zum Laufen zu bringen, und ändert von sich aus nichts.",
 	},
 	"state": {"State", "Zustand"},
 
 	string(ReasonAsked): {
-		"The rescue system was asked for from TECHO5.",
-		"Das Rettungssystem wurde aus TECHO5 heraus angefordert.",
+		"The rescue system was asked for while the device was running normally.",
+		"Das Rettungssystem wurde im normalen Betrieb angefordert.",
 	},
 	string(ReasonTries): {
-		"TECHO5 did not start properly several times in a row.",
-		"TECHO5 ist mehrmals hintereinander nicht richtig gestartet.",
+		"The firmware did not start properly several times in a row.",
+		"Die Firmware ist mehrmals hintereinander nicht richtig gestartet.",
 	},
 	string(ReasonNoImage): {
-		"TECHO5's boot image is missing or damaged.",
-		"Das Boot-Image von TECHO5 fehlt oder ist beschädigt.",
+		"The firmware's boot image is missing or damaged.",
+		"Das Boot-Image der Firmware fehlt oder ist beschädigt.",
 	},
 	string(ReasonUnread): {
-		"TECHO5's boot partition cannot be read.",
-		"Die Boot-Partition von TECHO5 lässt sich nicht lesen.",
+		"The firmware's boot partition cannot be read.",
+		"Die Boot-Partition der Firmware lässt sich nicht lesen.",
 	},
 	string(ReasonNoPrev): {
 		"A new boot image did not start, and there is no earlier one to go back to.",
@@ -49,8 +50,8 @@ var words = map[string][2]string{
 		"Das Gerät konnte nicht lesen, wie die letzten Starts verlaufen sind.",
 	},
 	string(ReasonWrite): {
-		"The device could not be handed back to TECHO5: writing to its storage failed.",
-		"Das Gerät konnte nicht an TECHO5 zurückgegeben werden: Das Schreiben in den Speicher ist fehlgeschlagen.",
+		"The device could not go back to a normal start: writing to its storage failed.",
+		"Das Gerät konnte nicht zum normalen Start zurückkehren: Das Schreiben in den Speicher ist fehlgeschlagen.",
 	},
 
 	"sign_in":       {"Sign in", "Anmelden"},
@@ -58,8 +59,8 @@ var words = map[string][2]string{
 	"sign_in_first": {"Please sign in first.", "Bitte zuerst anmelden."},
 	"password":      {"Rescue password", "Rettungspasswort"},
 	"password_where": {
-		"It is the same password as for the device's own Wi-Fi network. TECHO5 shows it, and it was given out when the rescue system was installed.",
-		"Es ist dasselbe Passwort wie für das eigene WLAN des Geräts. TECHO5 zeigt es an, und es wurde beim Einrichten des Rettungssystems ausgegeben.",
+		"It is the same password as for the device's own Wi-Fi network. The device shows it while it is running normally, and it was given out when the rescue system was installed.",
+		"Es ist dasselbe Passwort wie für das eigene WLAN des Geräts. Im normalen Betrieb zeigt das Gerät es an, und es wurde beim Einrichten des Rettungssystems ausgegeben.",
 	},
 	"no_password": {
 		"This rescue system was built without a password, so this page can change nothing. SSH and the USB console still work.",
@@ -88,25 +89,25 @@ var words = map[string][2]string{
 	"net_ap":      {"the device's own Wi-Fi network is open", "das eigene WLAN des Geräts ist offen"},
 	"net_none":    {"no Wi-Fi", "kein WLAN"},
 
-	"restart":    {"Back to TECHO5", "Zurück zu TECHO5"},
-	"restart_go": {"Restart into TECHO5", "TECHO5 starten"},
+	"restart":    {"Normal start", "Normaler Start"},
+	"restart_go": {"Start normally", "Normal starten"},
 	"restart_text": {
-		"Restarts the device and gives TECHO5 a fresh set of tries. If it does not start, the device comes back here.",
-		"Startet das Gerät neu und gibt TECHO5 wieder alle Versuche. Startet es nicht, kommt das Gerät hierher zurück.",
+		"Restarts the device and gives the firmware a fresh set of tries. If it does not start, the device comes back here.",
+		"Startet das Gerät neu und gibt der Firmware wieder alle Versuche. Startet sie nicht, kommt das Gerät hierher zurück.",
 	},
 	"restart_no_image": {
 		"Not possible yet: the boot image has to be repaired first.",
 		"Noch nicht möglich: Zuerst muss das Boot-Image repariert werden.",
 	},
 	"restarting": {
-		"The device is restarting. If TECHO5 starts, this page is gone for good.",
-		"Das Gerät startet neu. Startet TECHO5, ist diese Seite danach nicht mehr erreichbar.",
+		"The device is restarting. If it starts normally, this page is gone for good.",
+		"Das Gerät startet neu. Startet es normal, ist diese Seite danach nicht mehr erreichbar.",
 	},
 
 	"firmware": {"Install firmware", "Firmware installieren"},
 	"firmware_text": {
-		"Only signed TECHO5 releases are taken. You are asked once more before anything is installed.",
-		"Angenommen werden nur signierte TECHO5-Versionen. Vor dem Installieren wird noch einmal gefragt.",
+		"Only signed firmware is taken. You are asked once more before anything is installed.",
+		"Angenommen wird nur signierte Firmware. Vor dem Installieren wird noch einmal gefragt.",
 	},
 	"fetch_system": {"Download the newest system", "Neuestes System laden"},
 	"fetch_boot":   {"Download the newest boot image", "Neuestes Boot-Image laden"},
@@ -190,13 +191,13 @@ var words = map[string][2]string{
 	"job_slot":    {"Changing the system.", "Das System wird gewechselt."},
 
 	"staged":           {"The file is right and can be installed.", "Die Datei ist in Ordnung und kann installiert werden."},
-	"done_system":      {"The system is installed. Restart into TECHO5 to use it.", "Das System ist installiert. Starte TECHO5, um es zu benutzen."},
-	"done_boot":        {"The boot image is installed and on trial. Restart into TECHO5 to use it.", "Das Boot-Image ist installiert und auf Probe. Starte TECHO5, um es zu benutzen."},
+	"done_system":      {"The system is installed. Start the device normally to use it.", "Das System ist installiert. Starte das Gerät normal, um es zu benutzen."},
+	"done_boot":        {"The boot image is installed and on trial. Start the device normally to use it.", "Das Boot-Image ist installiert und auf Probe. Starte das Gerät normal, um es zu benutzen."},
 	"done_boot_memory": {"The boot image is installed. The old one could not be kept, because the storage for it cannot be read.", "Das Boot-Image ist installiert. Das alte konnte nicht aufgehoben werden, weil der Speicher dafür nicht lesbar ist."},
 	"done_restore":     {"The previous boot image is back.", "Das vorherige Boot-Image ist wieder da."},
 	"done_slot":        {"Done. That system starts next.", "Erledigt. Dieses System startet als nächstes."},
 
-	"err_manifest": {"The manifest and its signature do not belong to a TECHO5 release. Nothing was changed.", "Manifest und Signatur gehören nicht zu einer TECHO5-Version. Es wurde nichts geändert."},
+	"err_manifest": {"The manifest and its signature do not belong to firmware this device trusts. Nothing was changed.", "Manifest und Signatur gehören nicht zu einer Firmware, der das Gerät vertraut. Es wurde nichts geändert."},
 	"err_file":     {"This file does not belong to that release, is damaged, or is for another device. Nothing was changed.", "Diese Datei gehört nicht zu dieser Version, ist beschädigt oder für ein anderes Gerät. Es wurde nichts geändert."},
 	"err_board":    {"This boot image is for another device. Nothing was changed.", "Dieses Boot-Image ist für ein anderes Gerät. Es wurde nichts geändert."},
 	"err_image":    {"There is no whole boot image where one is needed.", "Dort, wo ein vollständiges Boot-Image nötig ist, liegt keines."},

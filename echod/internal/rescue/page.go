@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -95,6 +96,14 @@ func langOf(r *http.Request) int {
 	return en
 }
 
+// general is an error's or a system's own text without the words that name the product, paths and addresses
+// for the most part. The log has them.
+func general(text string) string {
+	return strings.Join(slices.DeleteFunc(strings.Fields(text), func(word string) bool {
+		return strings.Contains(strings.ToLower(word), "techo5")
+	}), " ")
+}
+
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if l := r.URL.Query().Get("lang"); l == "de" || l == "en" {
 		http.SetCookie(w, &http.Cookie{Name: langCookie, Value: l, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
@@ -146,7 +155,7 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 		}
 		v.add(`<div class="`, class, `" role="status"><p>`, v.t(n.key), `</p>`)
 		if n.detail != "" && have != nil {
-			v.add(`<p class="note">`, esc(n.detail), `</p>`)
+			v.add(`<p class="note">`, esc(general(n.detail)), `</p>`)
 		}
 		v.add(`</div>`)
 	}
@@ -207,8 +216,12 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware) {
 		if x.Active {
 			text += ", " + v.t("slot_active")
 		}
-		if x.Release != "" {
-			text += `<br><span class="note">` + esc(x.Release) + `</span>`
+		release := versionIn(x.Release)
+		if release == "" {
+			release = general(x.Release)
+		}
+		if release != "" {
+			text += `<br><span class="note">` + esc(release) + `</span>`
 		}
 		v.add(`<dt>`, v.t("slot"), " ", strings.ToUpper(x.Name), `</dt><dd>`, text, `</dd>`)
 	}

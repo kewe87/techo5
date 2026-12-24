@@ -592,6 +592,59 @@ func TestWords(t *testing.T) {
 	}
 }
 
+// The page names no product: this system starts whatever firmware the device has. That holds for its words, and
+// for what comes from elsewhere, a system's release line or an error with a path in it.
+func TestPageNamesNoProduct(t *testing.T) {
+	const product = "techo5"
+	for k, w := range words {
+		for _, text := range w {
+			if strings.Contains(strings.ToLower(text), product) {
+				t.Errorf("%s: %q", k, text)
+			}
+		}
+	}
+
+	g := device(t)
+	put(t, filepath.Join(g.p.Store, "slots/a/etc/techo5-release"), []byte("techo5 v1.0.114.1_test-2 radar\n"))
+	put(t, filepath.Join(g.p.Store, "slots/b/etc/techo5-release"), []byte("TECHO5 homemade\n"))
+	v := visitor(t, g)
+	look := func(name string, want ...string) {
+		t.Helper()
+		for _, lang := range []string{"en", "de"} {
+			_, b := v.do(http.MethodGet, "/", "", nil, func(r *http.Request) { r.Header.Set("Accept-Language", lang) })
+			if at := strings.Index(strings.ToLower(b), product); at >= 0 {
+				t.Errorf("%s, %s: ...%s", name, lang, b[max(0, at-60):min(len(b), at+60)])
+			}
+			for _, w := range want {
+				if !strings.Contains(b, w) {
+					t.Errorf("%s, %s: no %q", name, lang, w)
+				}
+			}
+		}
+	}
+	look("signed out")
+	v.signIn()
+	look("signed in", `<span class="note">v1.0.114.1_test-2</span>`, `<span class="note">homemade</span>`)
+
+	v.s.begin("install")
+	look("at work")
+	v.s.end("", fmt.Errorf("open /store/techo5/slots/a: %w", os.ErrPermission))
+	look("a failure", `<p class="note">open permission denied</p>`)
+	if !strings.Contains(v.get("/log"), "/store/techo5/slots/a") {
+		t.Error("the log lacks the path of the failure")
+	}
+
+	key := testSigner(t)
+	m, sig := key.release(t, "v1.0.20", nil, newImage)
+	v.send(v.token(), m, sig, newImage)
+	look("waiting to be installed", "v1.0.20")
+
+	partition(t, g.p.Recovery, partSize, nil)
+	v.s.begin("restart")
+	v.s.end("", g.Again())
+	look("no normal start", "a normal start is not possible")
+}
+
 // Text from outside, a network's name or a system's release line, does not become part of the page.
 func TestPageEscapes(t *testing.T) {
 	g := device(t)

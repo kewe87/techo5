@@ -199,7 +199,7 @@ func (g *Guard) recoveryFrom(file string, size int64, sum string) error {
 // there is no boot image to start.
 func (g *Guard) Again() error {
 	if _, _, err := imageIn(g.p.Recovery); err != nil {
-		return fmt.Errorf("rescue: TECHO5 cannot start: %w", err)
+		return fmt.Errorf("rescue: a normal start is not possible: %w", err)
 	}
 	if err := g.PutTries(0); err != nil {
 		return err
