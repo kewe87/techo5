@@ -164,7 +164,7 @@ func print(t *testing.T, g *Guard) string {
 	return b.String()
 }
 
-var changes = []string{"/logout", "/wifi", "/fetch", "/install", "/discard", "/restore-boot", "/slot", "/restart", "/upload"}
+var changes = []string{"/logout", "/wifi", "/fetch", "/link", "/offer", "/install", "/discard", "/restore-boot", "/slot", "/restart", "/upload"}
 
 // Every route that changes something is in changes: a new one has to be, or this fails.
 func TestEveryChangeIsListed(t *testing.T) {
@@ -524,7 +524,7 @@ func TestLanguage(t *testing.T) {
 // together at run time is put together here as well.
 func TestWords(t *testing.T) {
 	used := map[string]bool{}
-	for _, k := range []string{"slot_good", "slot_trial", "slot_bad", "slot_none", "kind_system", "kind_boot", "ready_system", "ready_boot"} {
+	for _, k := range []string{"slot_good", "slot_trial", "slot_bad", "slot_none", "kind_system", "kind_boot", "ready_system", "ready_boot", "offer_system", "offer_boot"} {
 		used[k] = true
 	}
 	files, err := filepath.Glob("*.go")

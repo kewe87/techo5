@@ -18,11 +18,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/redact"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
@@ -54,6 +56,7 @@ type Server struct {
 	percent  int    // of a download, or -1
 	note     note
 	staged   *Firmware
+	offer    *Offer // a release from a link that has more than one file for this device
 	netLight Light
 }
 
@@ -153,8 +156,9 @@ func (s *Server) end(key string, err error) {
 	was := s.job
 	s.job, s.percent = "", -1
 	if err != nil {
-		slog.Error("rescue: failed", "what", was, "err", err)
-		s.note = note{key: failure(err, was), detail: err.Error(), bad: true}
+		text := redact.URLSecrets(err.Error())
+		slog.Error("rescue: failed", "what", was, "err", text)
+		s.note = note{key: failure(err, was), detail: text, bad: true}
 		s.Ring.Show(LightFault)
 		return
 	}
@@ -177,6 +181,14 @@ func failure(err error, what string) string {
 		{ErrReadBack, "err_readback"},
 		{update.ErrClock, "err_clock"},
 		{errNoImage, "err_image"},
+		{errLink, "err_link_bad"},
+		{errRedirect, "err_link_redirect"},
+		{errAddress, "err_link_address"},
+		{errCertTime, "err_link_time"},
+		{errCert, "err_link_cert"},
+		{errNoRelease, "err_link_none"},
+		{errNoneHere, "err_none_here"},
+		{errReach, "err_link_reach"},
 	} {
 		if errors.Is(err, k.err) {
 			return k.key
@@ -209,7 +221,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /log", s.signedIn(s.downloadLog))
 	mux.HandleFunc("POST /login", s.login)
 	for path, f := range map[string]http.HandlerFunc{
-		"/logout": s.logout, "/wifi": s.wifi, "/fetch": s.fetch, "/install": s.install, "/discard": s.discard,
+		"/logout": s.logout, "/wifi": s.wifi, "/fetch": s.fetch, "/link": s.link, "/offer": s.take, "/install": s.install, "/discard": s.discard,
 		"/restore-boot": s.restoreBoot, "/slot": s.slot, "/restart": s.restart,
 	} {
 		mux.HandleFunc("POST "+path, s.signedIn(s.form(f)))
@@ -504,11 +516,11 @@ func (p *patientReader) Read(b []byte) (int, error) {
 	return p.ReadCloser.Read(b)
 }
 
-// drop forgets firmware that was waiting.
+// drop forgets firmware that was waiting, and a release that was offered.
 func (s *Server) drop() {
 	s.mu.Lock()
 	fw := s.staged
-	s.staged = nil
+	s.staged, s.offer = nil, nil
 	s.mu.Unlock()
 	if fw != nil {
 		s.Guard.Unstage(fw.file)
@@ -526,25 +538,91 @@ func (s *Server) fetch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.run(w, r, "fetch", func(ctx context.Context) (string, error) {
 		s.drop()
+		s.setClock(ctx)
+		return s.stage(s.Guard.Fetch(ctx, kind, s.progress))
+	})
+}
+
+// setClock asks for the time when the device has none, without which no certificate can be checked.
+func (s *Server) setClock(ctx context.Context) {
+	if s.now().Year() >= epoch {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := s.Host.Run(ctx, "ntpd", "-n", "-q", "-p", "pool.ntp.org"); err != nil {
+		slog.Warn("rescue: the clock could not be set", "err", err)
+	}
+}
+
+func (s *Server) progress(p float32) {
+	s.mu.Lock()
+	s.percent = int(p * 100)
+	s.mu.Unlock()
+}
+
+// stage has firmware that was loaded wait to be installed.
+func (s *Server) stage(fw Firmware, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.staged = &fw
+	s.mu.Unlock()
+	return "staged", nil
+}
+
+// link loads a release from the address in the form: at once when it has one file for this device, and
+// otherwise once the person has said which (take).
+func (s *Server) link(w http.ResponseWriter, r *http.Request) {
+	link := r.PostFormValue("url")
+	if _, _, err := manifestAt(link); err != nil {
+		s.refuse(w, r, http.StatusBadRequest, "err_link_bad")
+		return
+	}
+	if s.Conn.Status().State == NetAP {
+		s.refuse(w, r, http.StatusConflict, "fetch_offline")
+		return
+	}
+	s.run(w, r, "link", func(ctx context.Context) (string, error) {
+		s.drop()
+		s.setClock(ctx)
 		if s.now().Year() < epoch {
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			if _, err := s.Host.Run(ctx, "ntpd", "-n", "-q", "-p", "pool.ntp.org"); err != nil {
-				slog.Warn("rescue: the clock could not be set", "err", err)
-			}
+			return "", update.ErrClock
 		}
-		fw, err := s.Guard.Fetch(ctx, kind, func(p float32) {
-			s.mu.Lock()
-			s.percent = int(p * 100)
-			s.mu.Unlock()
-		})
+		o, err := s.Guard.Look(ctx, link)
 		if err != nil {
 			return "", err
 		}
+		if len(o.Kinds) == 1 {
+			return s.stage(s.Guard.TakeOffer(ctx, o, o.Kinds[0], s.progress))
+		}
 		s.mu.Lock()
-		s.staged = &fw
+		s.offer = &o
 		s.mu.Unlock()
-		return "staged", nil
+		return "offered", nil
+	})
+}
+
+// take loads the file of an offered release that the person chose.
+func (s *Server) take(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	o := s.offer
+	s.mu.Unlock()
+	kind := r.PostFormValue("kind")
+	// The page says which release it showed: a second window may have looked at another since.
+	if o == nil || r.PostFormValue("sum") != o.Sum || !slices.Contains(o.Kinds, kind) {
+		s.refuse(w, r, http.StatusConflict, "err_gone")
+		return
+	}
+	s.run(w, r, "link", func(ctx context.Context) (string, error) {
+		done, err := s.stage(s.Guard.TakeOffer(ctx, *o, kind, s.progress))
+		if err == nil { // or it can be tried again
+			s.mu.Lock()
+			s.offer = nil
+			s.mu.Unlock()
+		}
+		return done, err
 	})
 }
 

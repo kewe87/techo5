@@ -115,6 +115,20 @@ var words = map[string][2]string{
 		"Downloading needs the internet: connect the device to your Wi-Fi first, or upload the files here.",
 		"Zum Laden ist das Internet nötig: Das Gerät zuerst mit deinem WLAN verbinden oder die Dateien hier hochladen.",
 	},
+	"link": {"Link to a release", "Link zu einer Version"},
+	"link_text": {
+		"A release's page on GitHub, or the https address of its manifest.json or of one of its files. What is there has to be signed with this device's key.",
+		"Die Seite einer Version auf GitHub oder die https-Adresse ihrer manifest.json oder einer ihrer Dateien. Was dort liegt, muss mit dem Schlüssel dieses Geräts signiert sein.",
+	},
+	"link_go": {"Load from the link", "Vom Link laden"},
+	"offer":   {"What to install?", "Was installieren?"},
+	"offer_text": {
+		"This release has two files for this device. If the firmware starts and then fails, it is usually the system that needs repair.",
+		"Diese Version hat zwei Dateien für dieses Gerät. Startet die Firmware und scheitert dann, muss meistens das System repariert werden.",
+	},
+	"offer_system": {"Load the system", "System laden"},
+	"offer_boot":   {"Load the boot image", "Boot-Image laden"},
+
 	"upload_manifest": {"The release's manifest.json", "manifest.json der Version"},
 	"upload_sig":      {"Its signature, manifest.json.sig", "Die Signatur dazu, manifest.json.sig"},
 	"upload_file":     {"The system (.tar.gz) or the boot image (.img)", "Das System (.tar.gz) oder das Boot-Image (.img)"},
@@ -186,18 +200,20 @@ var words = map[string][2]string{
 
 	"job_upload":  {"Receiving and checking the file.", "Die Datei wird empfangen und geprüft."},
 	"job_fetch":   {"Downloading.", "Wird geladen."},
+	"job_link":    {"Loading from the link.", "Wird vom Link geladen."},
 	"job_install": {"Installing. This takes a few minutes.", "Wird installiert. Das dauert ein paar Minuten."},
 	"job_restore": {"Putting the boot image back.", "Das Boot-Image wird zurückgespielt."},
 	"job_slot":    {"Changing the system.", "Das System wird gewechselt."},
 
 	"staged":           {"The file is right and can be installed.", "Die Datei ist in Ordnung und kann installiert werden."},
+	"offered":          {"The release is signed for this device. Nothing was changed yet.", "Die Version ist gültig signiert. Es wurde noch nichts geändert."},
 	"done_system":      {"The system is installed. Start the device normally to use it.", "Das System ist installiert. Starte das Gerät normal, um es zu benutzen."},
 	"done_boot":        {"The boot image is installed and on trial. Start the device normally to use it.", "Das Boot-Image ist installiert und auf Probe. Starte das Gerät normal, um es zu benutzen."},
 	"done_boot_memory": {"The boot image is installed. The old one could not be kept, because the storage for it cannot be read.", "Das Boot-Image ist installiert. Das alte konnte nicht aufgehoben werden, weil der Speicher dafür nicht lesbar ist."},
 	"done_restore":     {"The previous boot image is back.", "Das vorherige Boot-Image ist wieder da."},
 	"done_slot":        {"Done. That system starts next.", "Erledigt. Dieses System startet als nächstes."},
 
-	"err_manifest": {"The manifest and its signature do not belong to firmware this device trusts. Nothing was changed.", "Manifest und Signatur gehören nicht zu einer Firmware, der das Gerät vertraut. Es wurde nichts geändert."},
+	"err_manifest": {"This firmware is not signed with the key this device trusts. Nothing was changed.", "Diese Firmware ist nicht mit dem Schlüssel dieses Geräts signiert. Es wurde nichts geändert."},
 	"err_file":     {"This file does not belong to that release, is damaged, or is for another device. Nothing was changed.", "Diese Datei gehört nicht zu dieser Version, ist beschädigt oder für ein anderes Gerät. Es wurde nichts geändert."},
 	"err_board":    {"This boot image is for another device. Nothing was changed.", "Dieses Boot-Image ist für ein anderes Gerät. Es wurde nichts geändert."},
 	"err_image":    {"There is no whole boot image where one is needed.", "Dort, wo ein vollständiges Boot-Image nötig ist, liegt keines."},
@@ -209,8 +225,38 @@ var words = map[string][2]string{
 	"err_wifi":     {"A network needs a name, and its password has at least 8 characters.", "Ein Netzwerk braucht einen Namen, und sein Passwort hat mindestens 8 Zeichen."},
 	"err_upload":   {"The upload did not arrive whole. Please choose all three files again.", "Der Upload ist nicht vollständig angekommen. Bitte alle drei Dateien erneut auswählen."},
 	"err_fetch":    {"The download did not work.", "Das Laden hat nicht geklappt."},
-	"err_install":  {"Installing did not work.", "Das Installieren hat nicht geklappt."},
-	"err_restore":  {"Putting the boot image back did not work.", "Das Zurückspielen hat nicht geklappt."},
-	"err_slot":     {"Changing the system did not work.", "Der Wechsel hat nicht geklappt."},
-	"err_restart":  {"The restart did not work.", "Der Neustart hat nicht geklappt."},
+	"err_link":     {"Loading from the link did not work.", "Das Laden vom Link hat nicht geklappt."},
+	"err_link_bad": {
+		"This link cannot be used. It has to start with https:// and have no user name or password in it.",
+		"Dieser Link ist nicht verwendbar. Er muss mit https:// beginnen und darf keine Anmeldedaten enthalten.",
+	},
+	"err_link_reach": {
+		"The server at this link cannot be reached. Check the link and the device's network, and try again.",
+		"Der Server hinter dem Link ist nicht erreichbar. Prüfe den Link und das Netzwerk des Geräts und versuche es erneut.",
+	},
+	"err_link_none": {
+		"There is no release at this link: its manifest.json or manifest.json.sig is missing there.",
+		"Hinter diesem Link liegt keine Version: manifest.json oder manifest.json.sig fehlt dort.",
+	},
+	"err_link_redirect": {
+		"The link leads on to an address without https, or too many times in a row. Nothing was loaded from there.",
+		"Der Link leitet auf eine Adresse ohne https weiter oder zu oft hintereinander. Von dort wurde nichts geladen.",
+	},
+	"err_link_address": {
+		"The link leads to the device itself or to its own network. Nothing was loaded from there.",
+		"Der Link führt zum Gerät selbst oder in sein eigenes Netz. Von dort wurde nichts geladen.",
+	},
+	"err_link_cert": {
+		"The server's certificate is not trusted, so nothing was loaded from it.",
+		"Dem Zertifikat des Servers ist nicht zu trauen, deshalb wurde nichts von ihm geladen.",
+	},
+	"err_link_time": {
+		"The server's certificate is not valid at the device's time. The device's clock may be wrong: try again in a minute, or upload the files.",
+		"Das Zertifikat des Servers gilt zur Uhrzeit des Geräts nicht. Vielleicht geht die Uhr des Geräts falsch: Versuche es in einer Minute erneut oder lade die Dateien hoch.",
+	},
+	"err_none_here": {"This release has no file for this device.", "Diese Version hat keine Datei für dieses Gerät."},
+	"err_install":   {"Installing did not work.", "Das Installieren hat nicht geklappt."},
+	"err_restore":   {"Putting the boot image back did not work.", "Das Zurückspielen hat nicht geklappt."},
+	"err_slot":      {"Changing the system did not work.", "Der Wechsel hat nicht geklappt."},
+	"err_restart":   {"The restart did not work.", "Der Neustart hat nicht geklappt."},
 }

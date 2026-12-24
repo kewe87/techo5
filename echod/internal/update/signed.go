@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"fmt"
+	"net/http"
 )
 
 // What the rescue system (cmd/techo5-rescue) needs of the updater: a release's manifest that did not come
@@ -58,6 +59,10 @@ func FetchRelease(ctx context.Context, key string) (Manifest, error) {
 	}
 	return m, m.notExpired()
 }
+
+// Through is ctx for a Download made with c, for a file from an address the owner gave: its tries, resumes and
+// checks stay the same, and errors and the log have its address without a login and a query.
+func Through(ctx context.Context, c *http.Client) context.Context { return withClient(ctx, c) }
 
 // Older is whether offered ranks below running. Versions that cannot be ranked are not older.
 func Older(offered, running string) bool { return notOlder(offered, running) != nil }

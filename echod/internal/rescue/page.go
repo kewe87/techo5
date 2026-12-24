@@ -129,7 +129,7 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 	v := &view{lang: langOf(r)}
 	have := s.sessionOf(r)
 	s.mu.Lock()
-	job, percent, staged := s.job, s.percent, s.staged
+	job, percent, staged, offer := s.job, s.percent, s.staged, s.offer
 	s.mu.Unlock()
 	nonce := rand.Text()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -170,7 +170,7 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 			}
 			v.add(`</p><p class="note">`, v.t("plug"), `</p></div>`)
 		}
-		s.inside(v, job != "", staged)
+		s.inside(v, job != "", staged, offer)
 	}
 	v.add(`</div></body></html>`)
 	w.WriteHeader(status)
@@ -190,7 +190,7 @@ func (s *Server) outside(v *view) {
 		`<button>`, v.t("sign_in"), `</button></form><p class="note">`, v.t("password_where"), `</p></section></div>`)
 }
 
-func (s *Server) inside(v *view, busy bool, staged *Firmware) {
+func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 	p := s.Guard.p
 	st := look(p)
 	net := s.Conn.Status()
@@ -199,6 +199,16 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware) {
 	v.add(`<div class="cards">`)
 	if staged != nil && !busy {
 		s.waiting4install(v, *staged)
+	}
+	if offer != nil && !busy {
+		v.add(`<section class="wide"><h2>`, v.t("offer"), `</h2><dl>`)
+		v.row("ready_version", esc(offer.Version))
+		v.add(`</dl><p>`, v.t("offer_text"), `</p><div class="btns">`)
+		for _, kind := range offer.Kinds {
+			v.form("/offer", hidden("sum", offer.Sum)+hidden("kind", kind), "offer_"+kind, "")
+		}
+		v.form("/discard", "", "ready_no", "quiet")
+		v.add(`</div></section>`)
 	}
 
 	v.add(`<section><h2>`, v.t("state"), `</h2><p>`, v.t(string(s.Reason)), `</p><dl>`)
@@ -249,15 +259,20 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware) {
 	v.add(`</section>`)
 
 	v.add(`<section class="wide"><h2>`, v.t("firmware"), `</h2><p>`, v.t("firmware_text"), `</p>`)
-	if net.State != NetAP {
-		v.add(`<div class="btns">`)
-		if storeErr == nil {
-			v.form("/fetch", hidden("kind", KindSystem), "fetch_system", "")
-			v.form("/fetch", hidden("kind", KindBoot), "fetch_boot", "quiet")
-		}
-		v.add(`</div>`)
-	} else {
+	off := ""
+	if net.State == NetAP {
 		v.add(`<p class="note">`, v.t("fetch_offline"), `</p>`)
+		off = " disabled"
+	} else if storeErr == nil {
+		v.add(`<div class="btns">`)
+		v.form("/fetch", hidden("kind", KindSystem), "fetch_system", "")
+		v.form("/fetch", hidden("kind", KindBoot), "fetch_boot", "quiet")
+		v.add(`</div>`)
+	}
+	if storeErr == nil { // a download goes there
+		v.add(`<form method="post" action="/link"><input type="hidden" name="token" value="`, esc(v.token), `">`,
+			v.field("link", `<input type="url" name="url" placeholder="https://" maxlength="`+strconv.Itoa(maxLink)+`" autocomplete="off" required`+off+`>`),
+			`<p class="note">`, v.t("link_text"), `</p><button class="quiet"`, off, `>`, v.t("link_go"), `</button></form>`)
 	}
 	v.add(`<form method="post" action="/upload" enctype="multipart/form-data"><input type="hidden" name="token" value="`, esc(v.token), `">`,
 		v.field("upload_manifest", `<input type="file" name="manifest" required>`),

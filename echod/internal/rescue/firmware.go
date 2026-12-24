@@ -17,9 +17,9 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
-// Firmware reaches the device in two ways, both held to the release key: the person at the page uploads a
+// Firmware reaches the device in three ways, all held to the release key: the person at the page uploads a
 // release's manifest, its signature and one of the files it names, or the device fetches them from the
-// address built in. Either way what is taken is a file the signed manifest names, by its hash and size.
+// address built in, or from a link the person gives (link.go). Either way what is taken is a file the signed manifest names, by its hash and size.
 
 // releaseKey is the key a manifest is believed with, the updater's own; a variable for the tests.
 var releaseKey = update.ReleaseKey()
@@ -73,6 +73,14 @@ func wanted(m update.Manifest, board string) map[string]Firmware {
 // maxSystem bounds a root filesystem's tarball whatever its manifest says.
 const maxSystem = 512 << 20
 
+// most is the largest file of this kind that is taken.
+func (fw Firmware) most() int64 {
+	if fw.Kind == KindBoot {
+		return maxImage
+	}
+	return maxSystem
+}
+
 // stageName is where an upload is collected.
 const stageName = incoming + "/rescue-upload"
 
@@ -87,15 +95,11 @@ func (g *Guard) Take(manifest, sig []byte, r io.Reader) (Firmware, error) {
 	store := exists(filepath.Join(g.p.Store, storeMarker))
 	var most int64
 	for hash, fw := range want {
-		limit := int64(maxImage)
-		if fw.Kind == KindSystem {
-			if !store {
-				delete(want, hash) // it would have nowhere to go; a boot image can wait in memory
-				continue
-			}
-			limit = maxSystem
+		if fw.Kind == KindSystem && !store {
+			delete(want, hash) // it would have nowhere to go; a boot image can wait in memory
+			continue
 		}
-		if fw.Size <= limit {
+		if fw.Size <= fw.most() {
 			most = max(most, fw.Size)
 		}
 	}
@@ -189,16 +193,25 @@ func (g *Guard) Fetch(ctx context.Context, kind string, progress func(float32)) 
 	if err != nil {
 		return Firmware{}, err
 	}
+	return g.load(ctx, m, kind, func(raw string) (string, error) { return raw, nil }, progress)
+}
+
+// load downloads a signed manifest's file of a kind, its address put through at first, and looks at it.
+func (g *Guard) load(ctx context.Context, m update.Manifest, kind string, at func(string) (string, error), progress func(float32)) (Firmware, error) {
 	b, ok := m.Rootfs[update.RootfsKey()]
 	if kind == KindBoot {
 		b, ok = m.Asset(bootAsset(g.p.Board))
 	}
 	if !ok {
-		return Firmware{}, fmt.Errorf("rescue: %s has no %s for this device", m.Version, kind)
+		return Firmware{}, fmt.Errorf("%w: %s has no %s", errNoneHere, m.Version, kind)
 	}
 	fw, ok := wanted(m, g.p.Board)[b.SHA256]
-	if limit := int64(maxSystem); !ok || fw.Size > limit || kind == KindBoot && fw.Size > maxImage {
+	if !ok || fw.Size > fw.most() {
 		return Firmware{}, fmt.Errorf("rescue: %s's %s is not usable", m.Version, kind)
+	}
+	var err error
+	if b.URL, err = at(b.URL); err != nil {
+		return Firmware{}, err
 	}
 	if have := freeAt(g.p.Store); have < fw.Size+slotMargin {
 		return Firmware{}, fmt.Errorf("%w: %d MB free, the download needs %d", errRoom, have>>20, (fw.Size+slotMargin)>>20)
