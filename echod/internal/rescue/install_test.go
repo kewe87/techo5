@@ -86,6 +86,36 @@ func TestBootImage(t *testing.T) {
 	}
 }
 
+// The image does not say which board it is for. Then the signed release's name for it decides, and the page and
+// the log say so.
+func TestBootImageThatNamesNoBoard(t *testing.T) {
+	silent := namedImage("", "mt8163", 6, 60000)
+	g := device(t)
+	key := testSigner(t)
+	m, sig := key.releaseFor(t, "biscuit", "v1.0.20", nil, silent)
+	if _, err := g.Take(m, sig, bytes.NewReader(silent)); !errors.Is(err, errFile) {
+		t.Errorf("another board's boot image of the same release: %v", err)
+	}
+	m, sig = key.release(t, "v1.0.20", nil, silent)
+	v := visitor(t, g)
+	v.signIn()
+	if _, b := v.send(v.token(), m, sig, silent); !strings.Contains(b, say(en, "ready_unsure")) || !strings.Contains(b, say(en, "ready_go")) {
+		t.Error("the page does not say that the image names no board")
+	}
+	if !strings.Contains(v.get("/log"), "does not say which board") {
+		t.Error("the log does not say that the image names no board")
+	}
+	fw := *v.s.staged
+	if done, err := g.Install(t.Context(), fw); err != nil || done != "done_boot" || inRecovery(t, g.p) != sum(silent) {
+		t.Errorf("Install = %q, %v", done, err)
+	}
+
+	m, sig = key.release(t, "v1.0.21", nil, newImage)
+	if fw, err := g.Take(m, sig, bytes.NewReader(newImage)); err != nil || fw.Unsure {
+		t.Errorf("an image that names this board: %+v, %v", fw, err)
+	}
+}
+
 // The new image does not read back: the old one is put back, and that is read back too.
 func TestBootImageThatDoesNotReadBack(t *testing.T) {
 	g := device(t)

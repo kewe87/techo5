@@ -56,38 +56,61 @@ func TestImageFits(t *testing.T) {
 		clear(b[576:608])
 		return b
 	}()
-	for _, c := range []struct {
-		name string
-		b    []byte
-		ok   bool
-	}{
-		{"this board", testImage("radar", 1, 50000), true},
-		{"this board's second hardware version", testImage("radar-evt", 1, 50000), true},
-		{"another board", testImage("crumpet", 1, 50000), false},
-		{"a board with a like name", testImage("radarscope", 1, 50000), false},
-		{"no device tree", noTree, false},
-		{"a rescue system's", namedImage(rescueName+"-1", "radar", 1, 50000), false},
-	} {
-		put(t, file, c.b)
+	// Trees that name no board, like the 3.18 kernels', and are known to be another's.
+	knowTree(t, testTree("soc-of-another"), "biscuit")
+	both := namedImage("techo5", "soc-of-another", 1, 50000) // one tree known, one not
+	both = both[:len(both):len(both)]
+	last := bytes.LastIndex(both, []byte("soc-of-another"))
+	copy(both[last:], "soc-of-anybody")
+	clear(both[576:608])
+	fits := func(name string, b []byte) (bool, error) {
+		t.Helper()
+		put(t, file, b)
 		im, _, err := imageIn(file)
 		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
+			t.Fatalf("%s: %v", name, err)
 		}
-		if err := g.bootFits(file, im); (err == nil) != c.ok || err != nil && !errors.Is(err, errBoard) {
-			t.Errorf("%s: %v", c.name, err)
+		return g.bootFits(file, im)
+	}
+	for _, c := range []struct {
+		name     string
+		b        []byte
+		ok, sure bool
+	}{
+		{"this board", testImage("radar", 1, 50000), true, true},
+		{"this board's second hardware version", testImage("radar-evt", 1, 50000), true, true},
+		{"trees that name no board", testImage("mt8163", 1, 50000), true, false},
+		{"no name and trees that name no board", namedImage("", "mt8163", 1, 50000), true, false},
+		{"a word that is like this board", testImage("radarscope", 1, 50000), true, false},
+		{"no device tree", noTree, true, false},
+		{"one tree of another's, one unknown", both, true, false},
+		{"another board by its trees' name", testImage("crumpet", 1, 50000), false, false},
+		{"another board by its name", namedImage("techo5-donut", "mt8163", 1, 50000), false, false},
+		{"another board by known trees", testImage("soc-of-another", 1, 50000), false, false},
+		{"a rescue system's", namedImage(rescueName+"-1", "radar", 1, 50000), false, false},
+	} {
+		sure, err := fits(c.name, c.b)
+		if (err == nil) != c.ok || sure != c.sure || err != nil && !errors.Is(err, errBoard) {
+			t.Errorf("%s: %v, %v", c.name, sure, err)
 		}
 	}
 
-	// A tree that does not name the board is still right when it is the rescue system's own.
+	// A tree that does not name the board is this one's for certain when it is the rescue system's own.
 	partition(t, g.p.Rescue, partSize, namedImage(rescueName+"-1", "mt8163", 3, 50000))
-	put(t, file, testImage("mt8163", 1, 50000))
-	im, _, err := imageIn(file)
-	if err == nil {
-		err = g.bootFits(file, im)
+	if sure, err := fits("own trees", testImage("mt8163", 1, 50000)); err != nil || !sure {
+		t.Errorf("the rescue system's own trees: %v, %v", sure, err)
 	}
-	if err != nil {
-		t.Errorf("the rescue system's own trees: %v", err)
+	// And a kernel to come, with trees unlike the rescue system's, is not refused for that.
+	if sure, err := fits("other trees", testImage("mt8163-next", 1, 50000)); err != nil || sure {
+		t.Errorf("trees unlike the rescue system's: %v, %v", sure, err)
 	}
+}
+
+// knowTree has a tree known as a board's for a test.
+func knowTree(t *testing.T, tree []byte, board string) {
+	t.Helper()
+	knownTrees[sum(tree)] = board
+	t.Cleanup(func() { delete(knownTrees, sum(tree)) })
 }
 
 func FuzzImage(f *testing.F) {
@@ -97,6 +120,6 @@ func FuzzImage(f *testing.F) {
 		if im, err := readImage(bytes.NewReader(b), int64(len(b))); err == nil {
 			_ = im.check(bytes.NewReader(b))
 		}
-		namesBoard(b, "radar")
+		names(rootStrings(b), "radar")
 	})
 }

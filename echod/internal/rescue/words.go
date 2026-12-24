@@ -133,6 +133,10 @@ var words = map[string][2]string{
 		"This release is past its date: it is an old one, and newer ones have probably fixed problems in it.",
 		"Diese Version ist abgelaufen: Sie ist alt, und neuere haben wahrscheinlich Fehler darin behoben.",
 	},
+	"ready_unsure": {
+		"The image does not say itself which device it is for. The signed release has it as the one for this device.",
+		"Das Image sagt selbst nicht, für welches Gerät es ist. Die signierte Version führt es als das für dieses Gerät.",
+	},
 	"ready_system": {
 		"It replaces one of the two systems and starts next. The other one stays, and if only one works, it is that one.",
 		"Es ersetzt eines der beiden Systeme und startet als nächstes. Das andere bleibt, und wenn nur eines funktioniert, dann dieses.",

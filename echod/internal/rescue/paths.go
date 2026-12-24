@@ -46,7 +46,7 @@ type Paths struct {
 	// them, and the kernel's messages of the start before.
 	Logs []string
 
-	// Board is the device's code name, which a boot image has to carry.
+	// Board is the device's code name, under which a release has its boot image.
 	Board string
 }
 

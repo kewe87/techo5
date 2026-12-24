@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -50,13 +51,17 @@ type Firmware struct {
 	// past its date: both are allowed here, and said.
 	Older, Expired bool
 
+	// Unsure is a boot image that does not say itself which board it is for; only the release's name for it does.
+	Unsure bool
+
 	file string
 }
 
-// wanted are the files of a manifest this device can install, by hash.
-func wanted(m update.Manifest) map[string]Firmware {
+// wanted are the files of a manifest this device can install, by hash. A boot image is one only under this
+// board's name: the image itself often does not say which board it is for (Image.fits).
+func wanted(m update.Manifest, board string) map[string]Firmware {
 	out := map[string]Firmware{}
-	for _, b := range m.Assets {
+	if b, ok := m.Asset(bootAsset(board)); ok {
 		out[b.SHA256] = Firmware{Kind: KindBoot, Version: m.Version, Sum: b.SHA256, Size: b.Size}
 	}
 	if b, ok := m.Rootfs[update.RootfsKey()]; ok && len(b.SHA256) == 64 && b.Size > 0 {
@@ -78,7 +83,7 @@ func (g *Guard) Take(manifest, sig []byte, r io.Reader) (Firmware, error) {
 	if err != nil {
 		return Firmware{}, fmt.Errorf("%w: %w", errManifest, err)
 	}
-	want := wanted(m)
+	want := wanted(m, g.p.Board)
 	store := exists(filepath.Join(g.p.Store, storeMarker))
 	var most int64
 	for hash, fw := range want {
@@ -143,8 +148,9 @@ func (r *roomWriter) Write(p []byte) (int, error) {
 func (g *Guard) ready(fw Firmware, m update.Manifest) (Firmware, error) {
 	if fw.Kind == KindBoot {
 		im, _, err := imageIn(fw.file)
+		sure := false
 		if err == nil {
-			err = g.bootFits(fw.file, im)
+			sure, err = g.bootFits(fw.file, im)
 		}
 		if err == nil && im.Size != fw.Size {
 			err = fmt.Errorf("%w: it is %d bytes long and says %d", errNoImage, fw.Size, im.Size)
@@ -152,6 +158,9 @@ func (g *Guard) ready(fw Firmware, m update.Manifest) (Firmware, error) {
 		if err != nil {
 			g.Unstage(fw.file)
 			return Firmware{}, err
+		}
+		if fw.Unsure = !sure; fw.Unsure {
+			slog.Warn("rescue: the boot image does not say which board it is for; the release has it as this one's", "board", g.p.Board, "sha256", fw.Sum)
 		}
 	}
 	fw.Expired = m.Expired(time.Now())
@@ -187,7 +196,7 @@ func (g *Guard) Fetch(ctx context.Context, kind string, progress func(float32)) 
 	if !ok {
 		return Firmware{}, fmt.Errorf("rescue: %s has no %s for this device", m.Version, kind)
 	}
-	fw, ok := wanted(m)[b.SHA256]
+	fw, ok := wanted(m, g.p.Board)[b.SHA256]
 	if limit := int64(maxSystem); !ok || fw.Size > limit || kind == KindBoot && fw.Size > maxImage {
 		return Firmware{}, fmt.Errorf("rescue: %s's %s is not usable", m.Version, kind)
 	}

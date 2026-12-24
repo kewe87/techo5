@@ -318,6 +318,9 @@ func (s *Server) waiting4install(v *view, fw Firmware) {
 	if fw.Expired {
 		v.add(`<p class="warn">`, v.t("ready_expired"), `</p>`)
 	}
+	if fw.Unsure {
+		v.add(`<p class="note">`, v.t("ready_unsure"), `</p>`)
+	}
 	v.add(`<p>`, v.t("ready_"+fw.Kind), `</p><div class="btns">`)
 	v.form("/install", hidden("sum", fw.Sum), "ready_go", "")
 	v.form("/discard", "", "ready_no", "quiet")

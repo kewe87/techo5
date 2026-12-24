@@ -13,6 +13,7 @@ import (
 	"hash"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -145,33 +146,73 @@ func sumOf(r io.ReaderAt, n int64) (string, error) {
 
 func hexSum(h hash.Hash) string { return hex.EncodeToString(h.Sum(nil)) }
 
-// fits says why the image in file is not one for this board, or nil: the device trees appended to its kernel
-// have to name the board, or be the very trees of the rescue system's own kernel, which was built for it.
-func (im Image) fits(file, board, own string) error {
+// boards are the code names of the Echos a kernel is known for, to tell an image that names another one.
+var boards = []string{
+	"athena", "biscuit", "brownie", "cannoli", "checkers", "churro", "cronos", "crown", "crumpet", "cupcake",
+	"donut", "ganache", "laser", "lidar", "radar", "rook", "skylight", "sparrow", "theia",
+}
+
+// knownTrees are device trees that name no board, by their sha256, and whose they are. The 3.18 kernels of
+// the two MT8163 Echos call themselves "MT8163" and nothing else, so an Echo Dot 2nd gen's is only told from
+// this one's by what is in it.
+var knownTrees = map[string]string{
+	"f6dfd53bb3f64fff6a246f481147a8b02926b789d33d965251657bbffa2a4e21": "biscuit",
+	"8544e4057aa95be3a91c7979090f316a4c2650903975201efa412b6d53d3462b": "biscuit",
+}
+
+// fits looks for a sign that the image in file is for another board: its name, or a device tree of its kernel,
+// says so, or all its trees are known as another's. That is an error. Most kernels say nothing either way, and
+// then where the image came from has to do: a signed release has one under this board's name (bootAsset), and
+// one put back was on the device before. sure is false for such an image, for the page to say.
+func (im Image) fits(file, board, own string) (sure bool, err error) {
+	if other := otherBoard(board, im.Name); other != "" {
+		return false, fmt.Errorf("%w (%s) but for %s, by its name", errBoard, board, other)
+	}
 	trees, err := treesOf(file, im)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if len(trees) == 0 {
-		return fmt.Errorf("%w: its kernel carries no device tree, so nothing says which it is for", errBoard)
-	}
+	named, known, strange := "", "", 0
 	for _, t := range trees {
-		if namesBoard(t, board) {
-			return nil
+		root := rootStrings(t)
+		if names(root, board) {
+			return true, nil // it may carry others' as well: the bootloader takes the one that fits
+		}
+		if other := otherBoard(board, root...); other != "" {
+			named = other
+		}
+		sum := sha256.Sum256(t)
+		if b := knownTrees[hex.EncodeToString(sum[:])]; b != "" && b != board {
+			known = b
+			strange++
 		}
 	}
-	if mine, _, err := imageIn(own); err == nil {
-		if have, err := treesOf(own, mine); err == nil && len(have) == len(trees) {
-			same := true
-			for i := range have {
-				same = same && bytes.Equal(have[i], trees[i])
-			}
-			if same {
-				return nil
-			}
+	if named != "" {
+		return false, fmt.Errorf("%w (%s) but for %s, by its device tree", errBoard, board, named)
+	}
+	if strange > 0 && strange == len(trees) {
+		return false, fmt.Errorf("%w (%s): its device trees are those of %s", errBoard, board, known)
+	}
+	// The rescue system's own kernel was built for this board.
+	if mine, _, err := imageIn(own); err == nil && len(trees) > 0 {
+		if have, err := treesOf(own, mine); err == nil && slices.EqualFunc(have, trees, bytes.Equal) {
+			return true, nil
 		}
 	}
-	return fmt.Errorf("%w (%s)", errBoard, board)
+	return false, nil
+}
+
+// otherBoard is a board the texts name when they do not name this one, or "".
+func otherBoard(board string, texts ...string) string {
+	if names(texts, board) {
+		return ""
+	}
+	for _, b := range boards {
+		if names(texts, b) {
+			return b
+		}
+	}
+	return ""
 }
 
 // treesOf are the device trees appended to the kernel of the image in file.
@@ -235,10 +276,9 @@ func treeAt(r *io.SectionReader, off int64) []byte {
 	return t
 }
 
-// namesBoard is whether the root of a device tree gives board, as a word of its own, as the model or among
-// what it is compatible with.
-func namesBoard(tree []byte, board string) bool {
-	for _, v := range rootStrings(tree) {
+// names is whether one of the texts has board as a word of its own.
+func names(texts []string, board string) bool {
+	for _, v := range texts {
 		words := strings.FieldsFunc(strings.ToLower(v), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 		for _, w := range words {
 			if w == board {

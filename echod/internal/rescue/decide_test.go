@@ -96,6 +96,13 @@ func TestDecide(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Whole images that would not be installed: another board's, and one that says nothing. What is in the
+	// partition is started all the same.
+	holds := func(b []byte) func(*testing.T, Paths) {
+		return func(t *testing.T, p Paths) { partition(t, p.Recovery, partSize, b) }
+	}
+	knowTree(t, testTree("soc-of-another"), "biscuit")
+	foreign, known, silent := testImage("crumpet", 4, 60000), testImage("soc-of-another", 4, 60000), namedImage("", "mt8163", 4, 60000)
 	old, trial := sum(oldImage), sum(newImage)
 	for _, c := range []struct {
 		name    string
@@ -116,6 +123,9 @@ func TestDecide(t *testing.T) {
 		{"a number too large", setup{overflow: true}, ExitStay, ReasonAsked, returnAsked, old, nil},
 		{"no image", setup{image: blank}, ExitStay, ReasonNoImage, 0, "", nil},
 		{"half an image", setup{image: half}, ExitStay, ReasonNoImage, 0, "", nil},
+		{"an image that names no board", setup{image: holds(silent)}, ExitReturn, ReasonNone, 1, sum(silent), nil},
+		{"an image that names another board", setup{image: holds(foreign)}, ExitReturn, ReasonNone, 1, sum(foreign), nil},
+		{"an image with another board's trees", setup{image: holds(known)}, ExitReturn, ReasonNone, 1, sum(known), nil},
 		{"no partition", setup{image: gone}, ExitStay, ReasonUnread, 0, "", nil},
 		{"trial, first return", setup{trial: "sum", prev: true}, ExitReturn, ReasonNone, 1, trial, nil},
 		{"trial, second return", setup{returns: 1, trial: "sum", prev: true}, ExitReturn, ReasonNone, 2, trial, nil},

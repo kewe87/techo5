@@ -26,7 +26,7 @@ func (g *Guard) InstallBoot(file, sum string) (memory bool, err error) {
 	if got != sum {
 		return false, fmt.Errorf("rescue: the image read back with sha256 %s, not %s", got, sum)
 	}
-	if err := g.bootFits(file, im); err != nil {
+	if _, err := g.bootFits(file, im); err != nil {
 		return false, err
 	}
 	noStore := !exists(filepath.Join(g.p.Store, storeMarker))
@@ -55,10 +55,10 @@ func (g *Guard) InstallBoot(file, sum string) (memory bool, err error) {
 	return noStore, g.Put(trialFile, []byte(sum+"\n"), 0o644)
 }
 
-// bootFits is every check on an image but its contents.
-func (g *Guard) bootFits(file string, im Image) error {
+// bootFits is every check on an image but its contents. sure is whether it says itself that it is for this board.
+func (g *Guard) bootFits(file string, im Image) (sure bool, err error) {
 	if strings.HasPrefix(im.Name, rescueName) {
-		return fmt.Errorf("%w: it is a rescue system's", errBoard)
+		return false, fmt.Errorf("%w: it is a rescue system's", errBoard)
 	}
 	return im.fits(file, g.p.Board, g.p.Rescue)
 }
@@ -66,13 +66,18 @@ func (g *Guard) bootFits(file string, im Image) error {
 // CheckImage says whether an image would be taken for TECHO5's partition, its signature aside.
 func CheckImage(file string, p Paths) (string, error) {
 	im, sum, err := imageIn(file)
+	sure := false
 	if err == nil {
-		err = NewGuard(p).bootFits(file, im)
+		sure, err = NewGuard(p).bootFits(file, im)
 	}
 	if err != nil {
 		return err.Error(), err
 	}
-	return fmt.Sprintf("a boot image for %s, %q, %d bytes, sha256 %s", p.Board, im.Name, im.Size, sum), nil
+	text := fmt.Sprintf("a boot image, taken for %s, %q, %d bytes, sha256 %s", p.Board, im.Name, im.Size, sum)
+	if !sure {
+		text += "; it does not say itself which board it is for"
+	}
+	return text, nil
 }
 
 // kept is the image that was in the partition: a copy of it that has been read back, or nothing.

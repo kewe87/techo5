@@ -194,6 +194,12 @@ func testSigner(t *testing.T) signer {
 // release is a signed manifest for a system and a boot image; either may be nil.
 func (s signer) release(t *testing.T, version string, system, boot []byte) (manifest, sig []byte) {
 	t.Helper()
+	return s.releaseFor(t, "radar", version, system, boot)
+}
+
+// releaseFor is release with the boot image under another board's name.
+func (s signer) releaseFor(t *testing.T, board, version string, system, boot []byte) (manifest, sig []byte) {
+	t.Helper()
 	b := func(x []byte) update.Binary {
 		return update.Binary{URL: "https://example.com/x", SHA256: sum(x), Size: int64(len(x))}
 	}
@@ -202,7 +208,7 @@ func (s signer) release(t *testing.T, version string, system, boot []byte) (mani
 		m.Rootfs = map[string]update.Binary{update.RootfsKey(): b(system)}
 	}
 	if boot != nil {
-		m.Assets = map[string]update.Binary{bootAsset("radar"): b(boot)}
+		m.Assets = map[string]update.Binary{bootAsset(board): b(boot)}
 	}
 	manifest, err := json.Marshal(m)
 	if err != nil {
