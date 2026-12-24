@@ -1,11 +1,25 @@
 package update
 
 import (
+	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -85,6 +99,54 @@ func TestFetchReleaseAsksOnlyTheChannel(t *testing.T) {
 	}
 	if _, err := FetchRelease(t.Context(), ReleaseKey()); err == nil {
 		t.Error("a manifest signed by another key was believed")
+	}
+}
+
+// LinkTransport connects through what it is given, past any proxy, and believes the image's own roots alone.
+func TestLinkTransport(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	files, dirs := publicRootFiles, publicRootDirs
+	defer func() { publicRootFiles, publicRootDirs = files, dirs }()
+	publicRootDirs = func() []string { return nil }
+	root := func(b []byte) {
+		f := filepath.Join(t.TempDir(), "roots.crt")
+		if err := os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		publicRootFiles = []string{f}
+	}
+	get := func() (dialed []string, err error) {
+		c := &http.Client{Transport: LinkTransport(func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialed = append(dialed, addr)
+			return new(net.Dialer).DialContext(ctx, network, srv.Listener.Addr().String())
+		})}
+		resp, err := c.Get("https://example.com/")
+		if err == nil {
+			resp.Body.Close()
+		}
+		return dialed, err
+	}
+
+	root(srv.Certificate().Raw)
+	if dialed, err := get(); err != nil || len(dialed) != 1 || dialed[0] != "example.com:443" {
+		t.Errorf("a server the image trusts: dialed %q, %v", dialed, err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, c, c, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root(der)
+	var refused *tls.CertificateVerificationError
+	if _, err := get(); !errors.As(err, &refused) {
+		t.Errorf("a server the image does not trust: %v", err)
 	}
 }
 

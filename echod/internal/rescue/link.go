@@ -51,9 +51,9 @@ var (
 
 // Variables for the tests, whose servers are on loopback and have a certificate of their own.
 var (
-	linkRoots   *x509.CertPool // nil is the image's own
-	linkRefused = netguard.Refused
-	linkHost    = func(addr string) string { return addr }
+	linkTransport = update.LinkTransport(linkDial)
+	linkRefused   = netguard.Refused
+	linkHost      = func(addr string) string { return addr }
 )
 
 // ownNet is the network of this system's access point.
@@ -66,10 +66,9 @@ var ownNet = func() *net.IPNet {
 // network it opens itself.
 func offLimits(ip net.IP) bool { return linkRefused(ip) || ownNet.Contains(ip) }
 
-// linkClient is for one release: https at every step, few redirects, no proxy, and no connection to the
-// device itself or its own network, whatever a name resolves to. The rest of the home network may be asked:
-// a release can lie on a computer there.
-func linkClient() *http.Client {
+// linkDial connects to anything but the device itself and its own network, whatever a name resolves to. The
+// rest of the home network may be asked: a release can lie on a computer there.
+func linkDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := &net.Dialer{
 		Timeout: 15 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
@@ -81,17 +80,13 @@ func linkClient() *http.Client {
 			return nil
 		},
 	}
+	return dialer.DialContext(ctx, network, linkHost(addr))
+}
+
+// linkClient asks for a release: https at every step, and few redirects.
+func linkClient() *http.Client {
 	return &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, linkHost(addr))
-			},
-			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: linkRoots},
-			TLSHandshakeTimeout:   15 * time.Second,
-			ResponseHeaderTimeout: smallTimeout,
-			DisableCompression:    true, // a size is that of the file
-			ForceAttemptHTTP2:     true,
-		},
+		Transport: linkTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			req.Header.Del("Referer") // the link may have a token in it
 			why := ""
@@ -162,7 +157,6 @@ func (g *Guard) Look(ctx context.Context, link string) (Offer, error) {
 	}
 	slog.Info("rescue: looking for a release", "at", update.MaskAddress(at.String()))
 	c := linkClient()
-	defer c.CloseIdleConnections()
 	body, err := small(ctx, c, at, maxManifest)
 	if err != nil {
 		return Offer{}, err
@@ -195,9 +189,7 @@ func (g *Guard) Look(ctx context.Context, link string) (Offer, error) {
 
 // TakeOffer downloads what an offer has of a kind, from where its signed manifest says it is.
 func (g *Guard) TakeOffer(ctx context.Context, o Offer, kind string, progress func(float32)) (Firmware, error) {
-	c := linkClient()
-	defer c.CloseIdleConnections()
-	fw, err := g.load(update.Through(ctx, c), o.m, kind, func(raw string) (string, error) {
+	fw, err := g.load(update.Through(ctx, linkClient()), o.m, kind, func(raw string) (string, error) {
 		u, err := o.from.Parse(raw)
 		if err != nil || !usable(u) {
 			return "", fmt.Errorf("%w: the manifest has the file at one without https, or with a login", errRedirect)

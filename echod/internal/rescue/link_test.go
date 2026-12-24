@@ -119,9 +119,9 @@ func newSite(t *testing.T) *site {
 		"late.example:443": late, "down.example:443": down, "inside.example:443": "127.0.0.2:" + port,
 	}
 
-	roots, refused, host := linkRoots, linkRefused, linkHost
-	t.Cleanup(func() { linkRoots, linkRefused, linkHost = roots, refused, host })
-	linkRoots = pool
+	transport, refused, host := linkTransport, linkRefused, linkHost
+	t.Cleanup(func() { linkTransport, linkRefused, linkHost = transport, refused, host })
+	trust(t, pool)
 	linkRefused = func(ip net.IP) bool { return !ip.Equal(net.IPv4(127, 0, 0, 1)) && netguard.Refused(ip) }
 	linkHost = func(addr string) string {
 		if to, ok := hosts[addr]; ok {
@@ -134,6 +134,15 @@ func newSite(t *testing.T) *site {
 		return addr
 	}
 	return s
+}
+
+// trust puts a transport on the test's roots in the place of the updater's, which is on the image's
+// (update.TestLinkTransport). The connections are made by the real linkDial.
+func trust(t *testing.T, roots *x509.CertPool) {
+	t.Helper()
+	tr := &http.Transport{DialContext: linkDial, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}}
+	t.Cleanup(tr.CloseIdleConnections)
+	linkTransport = tr
 }
 
 // publish puts a release at a folder of the site. Its files are named by the address in file, below which the
@@ -359,7 +368,7 @@ func TestLinkRefused(t *testing.T) {
 			s.pages["files.example/manifest.json"] = func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "no", http.StatusBadGateway) }
 		}, "err_link_reach", false},
 		{"a certificate for another name", "https://other.example/manifest.json", good, "err_link_cert", false},
-		{"a certificate nobody trusts", link, func(t *testing.T, s *site) { good(t, s); linkRoots = x509.NewCertPool() }, "err_link_cert", false},
+		{"a certificate nobody trusts", link, func(t *testing.T, s *site) { good(t, s); trust(t, x509.NewCertPool()) }, "err_link_cert", false},
 		{"a certificate that has run out", "https://late.example/manifest.json", good, "err_link_time", false},
 
 		{"nothing there", "https://github.com/o/r/releases/tag/v9", good, "err_link_none", false},

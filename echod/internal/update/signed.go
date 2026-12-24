@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 )
 
@@ -58,6 +59,12 @@ func FetchRelease(ctx context.Context, key string) (Manifest, error) {
 		return Manifest{}, err
 	}
 	return m, m.notExpired()
+}
+
+// LinkTransport is the updater's transport for an address the owner gave: certificates checked against the
+// image's own roots alone, no proxy, and every connection made by dial, which can refuse one.
+func LinkTransport(dial func(ctx context.Context, network, addr string) (net.Conn, error)) http.RoundTripper {
+	return &publicTransport{dial: dial}
 }
 
 // Through is ctx for a Download made with c, for a file from an address the owner gave: its tries, resumes and
