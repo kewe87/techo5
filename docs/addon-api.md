@@ -479,7 +479,7 @@ What the device takes on the add-on's word:
 
 - `source` is free text: it is shown on the screen and is the `now_playing_source` sensor's state as
   given, cleaned like the other names; the device does not check it against the add-on's own name.
-- While the track says `playing`, the device counts as playing music: the nightly automatic update and
+- While the track says `playing`, the device counts as playing music: the automatic update and
   other work that waits for a quiet device wait, as they do for the device's own music. An add-on's audio
   without a track does not count.
 

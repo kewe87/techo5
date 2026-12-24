@@ -37,7 +37,8 @@ Android does for the app instead:
 - **Updates.** The app updates itself, daemon and all, from its own releases. There's no Stable or Dev
   channel and no A/B slots on a panel. The update card in Home Assistant shows the app's version.
   Checking only looks; Install asks the app to install. With **Install updates automatically** on,
-  it installs by itself in the same night hours as an Echo (2 to 5 am), when nothing is playing.
+  it installs by itself when an Echo would ([**Automatic update time**](getting-started.md#updates): overnight,
+  or whenever the panel is idle), while the panel is not in use.
 - **The tablet's own settings.** The panel is the tablet's home screen, so Android's own Settings
   (Wi-Fi, display, apps) can be hard to reach. **Settings → General → Android settings → Open** opens
   them over the panel; press Home or Back to come back. The row is behind the settings lock when it's

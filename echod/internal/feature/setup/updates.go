@@ -16,11 +16,11 @@ import (
 )
 
 // updatesSection is the device's own software: what runs, what is offered, a button to install it, and
-// installing by itself overnight - for a device with no Home Assistant to offer updates on.
+// installing by itself - for a device with no Home Assistant to offer updates on.
 func updatesSection(w http.ResponseWriter, token string) {
 	fw := firmware.Get()
 	installing, _ := fw.Installing()
-	sectionOpen(w, "updates", tr("web_updates_title"), updatesSummary(layout.Version, fw.Offered(), installing, fw.AutoInstall())...)
+	sectionOpen(w, "updates", tr("web_updates_title"), updatesSummary(layout.Version, fw.Offered(), installing, fw.AutoInstall(), fw.AutoInstallTime())...)
 	fmt.Fprintf(w, `<p style="margin:0">%s`, trf("web_updates_running_s", html.EscapeString(layout.Version)))
 	if on, at := fw.Installing(); on {
 		fmt.Fprintf(w, ` %s</p>
@@ -72,14 +72,18 @@ func updatesSection(w http.ResponseWriter, token string) {
 	if fw.AutoInstall() {
 		checked = " checked"
 	}
+	idle := fw.AutoInstallTime() == config.InstallWhenIdle
 	fmt.Fprintf(w, `<p><label><input type="checkbox" name="auto" value="yes"%s style="width:auto"> %s</label></p>
-	 <p><button type="submit">%s</button></p></form>`, checked, tr("web_updates_auto"), tr("web_save"))
+	 <p><label for="when">%s</label>
+	 <select id="when" name="when"><option value="overnight"%s>%s</option><option value="when_idle"%s>%s</option></select></p>
+	 <p><button type="submit">%s</button></p></form>`, checked, tr("web_updates_auto"), tr("web_updates_auto_when"),
+		selected(!idle), tr("web_updates_auto_overnight"), selected(idle), tr("web_updates_auto_idle"), tr("web_save"))
 	sectionClose(w)
 }
 
 // updatesSummary is the line on the shut card: the version running, what is offered or installing, and
-// whether updates install by themselves at night.
-func updatesSummary(version, offered string, installing, auto bool) []string {
+// whether updates install by themselves, and when.
+func updatesSummary(version, offered string, installing, auto bool, when config.InstallTime) []string {
 	out := []string{version}
 	switch {
 	case installing && offered != "":
@@ -89,13 +93,16 @@ func updatesSummary(version, offered string, installing, auto bool) []string {
 	case offered != "":
 		out = append(out, trf("web_updates_sum_ready_s", offered))
 	}
-	if auto {
+	switch {
+	case auto && when == config.InstallWhenIdle:
+		out = append(out, tr("web_updates_sum_auto_idle"))
+	case auto:
 		out = append(out, tr("web_updates_sum_auto"))
 	}
 	return out
 }
 
-func saveUpdates(what string, auto bool) string {
+func saveUpdates(what string, auto bool, when string) string {
 	fw := firmware.Get()
 	switch what {
 	case "update-install":
@@ -112,6 +119,13 @@ func saveUpdates(what string, auto bool) string {
 		}
 	case "update-auto":
 		fw.SetAutoInstall(auto)
+		// A page from before there was a choice sends none, which changes nothing.
+		switch when {
+		case "overnight":
+			fw.SetAutoInstallTime(config.InstallOvernight)
+		case "when_idle":
+			fw.SetAutoInstallTime(config.InstallWhenIdle)
+		}
 	}
 	return ""
 }

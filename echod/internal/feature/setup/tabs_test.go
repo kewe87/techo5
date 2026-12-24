@@ -100,9 +100,21 @@ func TestASaveComesBackToItsTab(t *testing.T) {
 	}
 
 	// A form that shares a section with others comes back to that section.
-	to = post(t, f, c, url.Values{"what": {"update-auto"}, "auto": {"yes"}})
+	to = post(t, f, c, url.Values{"what": {"update-auto"}, "auto": {"yes"}, "when": {"when_idle"}})
 	if to.Query().Get("at") != "updates" || to.Fragment != "sec-updates" {
 		t.Errorf("a form in a shared section was sent back to %s", to)
+	}
+	if got := config.Get().Update.AutoTime; got != config.InstallWhenIdle {
+		t.Errorf("the chosen install time is saved as %q", got)
+	}
+	// A form that sends no time, from a page served before there was a choice, leaves it.
+	post(t, f, c, url.Values{"what": {"update-auto"}, "auto": {"yes"}})
+	if got := config.Get().Update.AutoTime; got != config.InstallWhenIdle {
+		t.Errorf("a form with no install time changed it to %q", got)
+	}
+	post(t, f, c, url.Values{"what": {"update-auto"}, "auto": {"yes"}, "when": {"overnight"}})
+	if got := config.Get().Update.AutoTime; got != config.InstallOvernight {
+		t.Errorf("overnight is saved as %q", got)
 	}
 }
 

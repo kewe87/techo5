@@ -142,8 +142,17 @@ Most devices keep the old version, and go back to it by themselves if the new on
 notice a problem later, press **Roll back** in Home Assistant. Some Dots only have room for one version
 while Fire OS is kept, so there's nothing to go back to. Their guides say so.
 
-**Install updates automatically** installs new releases between 2 and 5 AM, when nothing is playing. It's off
-until you turn it on. Leave **Update channel** on *stable* unless you want test builds.
+**Install updates automatically** installs new releases by itself. It's off until you turn it on.
+**Automatic update time** (in Home Assistant and on the setup page) says when:
+
+- **Overnight** (the default): the device looks once a day, and installs between 2 and 5 AM.
+- **When idle**: the device looks every hour or so, and installs at any time of day once it has gone unused for
+  30 minutes. An attempt that did not work is made again after 6 hours at the earliest.
+
+Either way it waits while the device is in use: something playing or ringing, a voice request, call or
+announcement, somebody listening on the baby monitor, a timer running, an alarm due within 15 minutes, or the
+screen touched in the last 30 minutes.
+Leave **Update channel** on *stable* unless you want test builds.
 
 ### Who can play sound on it
 

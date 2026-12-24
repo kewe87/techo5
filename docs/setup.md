@@ -67,7 +67,8 @@ The steps:
   network you trust.
 - **Updates:** turns **Install updates automatically** on, or leaves it off. An update that is
   waiting installs that night, between 2 and 5 AM, and nothing installs by itself until first run is
-  finished.
+  finished. Under **Updates** on the setup page, or with **Automatic update time** in Home Assistant, it
+  can instead be **When idle**: see [Updates](getting-started.md#updates).
 
 A device that was already set up before first run came in never shows it: a Show whose welcome card
 was put away, or any device Home Assistant has had.
@@ -2228,7 +2229,9 @@ so you bring the file.
 ([#866](https://github.com/HuskerMinion/techo5/issues/866)). Nothing else to do.
 
 **Echo Shows and the Echo Spot** (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) need a file from you.
-So does a Dot that no longer has Fire OS.
+So does a Dot that no longer has Fire OS. Until the engine is on the device, the choice reads
+**Alexa (Amazon, not set up)**. Pick it once the engine is there. Before that the device listens for its
+other wake word instead, or for **Okay Nabu**, and **Wake word problem** says what is missing.
 
 #### Getting the engine onto a Show or Spot
 
