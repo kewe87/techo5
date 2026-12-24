@@ -163,7 +163,8 @@ func TestBootImagePowerCuts(t *testing.T) {
 				g := device(t)
 				setMisc(t, g.p, 0, "")
 				cut(g, n, torn)
-				if _, err := g.InstallBoot(file, sum(newImage)); !errors.Is(err, errPower) {
+				// With the image in place, what is left is notes in the store, and no error stops it there.
+				if _, err := g.InstallBoot(file, sum(newImage)); !errors.Is(err, errPower) && inRecovery(t, g.p) != sum(newImage) {
 					t.Fatalf("InstallBoot = %v", err)
 				}
 				g.fault = nil

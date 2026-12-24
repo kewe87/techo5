@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -332,31 +333,137 @@ func (g *Guard) LockStore() (func(), error) {
 
 // --- Files large enough to be collected a piece at a time: an upload, a copy of the boot partition.
 
-// Stage opens an empty file to collect an upload in: in the store, or in memory when there is no store and
-// memory will do. The path is for reading it back.
-func (g *Guard) Stage(name string, memory bool) (*os.File, string, error) {
+// staged is a file being collected: in the store, or in memory once the store does not take it, whatever is
+// wrong with it, as long as what is collected is no larger than a boot image. A device whose store is full or
+// read-only is one that needs its boot image repaired.
+type staged struct {
+	g      *Guard
+	f      *os.File
+	name   string // below the store, or below the run directory
+	stored bool   // in the store
+	memory bool   // it may go to memory
+	n      int64
+	since  int64 // written since the room was last looked at, or -1
+}
+
+// Stage opens an empty file to collect something in. memory is whether it may be one in memory when the store
+// does not take it.
+func (g *Guard) Stage(name string, memory bool) (*staged, error) {
+	s := &staged{g: g, name: name, stored: true, memory: memory, since: -1}
 	r, err := g.store()
-	dir := g.p.Store
-	if errors.Is(err, ErrNoStore) && memory {
-		if r, err = g.run(); err == nil {
-			dir = g.p.Run
+	if err == nil {
+		err = g.step("stage "+name, nil, func([]byte) error { return s.open(r) })
+		r.Close()
+	}
+	if err != nil && memory {
+		err = s.toMemory(err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// stageInMemory is Stage past the store, because of why.
+func (g *Guard) stageInMemory(name string, why error) (*staged, error) {
+	s := &staged{g: g, name: name, since: -1}
+	if err := s.toMemory(why); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *staged) open(r *os.Root) error {
+	if err := r.MkdirAll(path.Dir(s.name), 0o700); err != nil {
+		return err
+	}
+	if err := r.RemoveAll(s.name); err != nil {
+		return err
+	}
+	f, err := r.OpenFile(s.name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		s.f = f
+	}
+	return err
+}
+
+// Path is for reading the file back.
+func (s *staged) Path() string {
+	if s.stored {
+		return filepath.Join(s.g.p.Store, s.name)
+	}
+	return filepath.Join(s.g.p.Run, s.name)
+}
+
+// toMemory goes on in memory with what was collected so far, because of why.
+func (s *staged) toMemory(why error) error {
+	if !errors.Is(why, ErrNoStore) {
+		slog.Warn("rescue: the store does not take a file; it is kept in memory", "file", s.name, "err", why)
+	}
+	r, err := s.g.run()
+	if err != nil {
+		return errors.Join(why, err)
+	}
+	defer r.Close()
+	was, old := s.f, s.Path()
+	if err := s.open(r); err != nil {
+		return errors.Join(why, err)
+	}
+	s.stored, s.since = false, -1
+	if was == nil {
+		return nil
+	}
+	defer func() {
+		was.Close()
+		s.g.Unstage(old)
+	}()
+	if n, err := io.Copy(s.f, io.NewSectionReader(was, 0, s.n)); err != nil || n != s.n {
+		return errors.Join(why, err)
+	}
+	return nil
+}
+
+func (s *staged) Write(p []byte) (int, error) {
+	err := s.put(p)
+	if err != nil && s.stored && s.memory && s.n+int64(len(p)) <= maxImage {
+		if err = s.toMemory(err); err == nil {
+			err = s.put(p)
 		}
 	}
 	if err != nil {
-		return nil, "", err
+		return 0, err
 	}
-	defer r.Close()
-	if err := r.MkdirAll(path.Dir(name), 0o700); err != nil {
-		return nil, "", err
+	s.n += int64(len(p))
+	return len(p), nil
+}
+
+// put writes one piece, and stops before the filesystem is full.
+func (s *staged) put(p []byte) error {
+	op := "collect"
+	if !s.stored {
+		op = "collect in memory"
 	}
-	if err := r.RemoveAll(name); err != nil {
-		return nil, "", err
+	return s.g.step(op, p, func(p []byte) error {
+		if s.since < 0 || s.since+int64(len(p)) > 4<<20 {
+			if freeAt(filepath.Dir(s.Path())) < slotMargin+int64(len(p)) {
+				return errRoom
+			}
+			s.since = 0
+		}
+		s.since += int64(len(p))
+		_, err := s.f.WriteAt(p, s.n)
+		return err
+	})
+}
+
+// Close ends the collecting. The file is on the flash then, or in memory.
+func (s *staged) Close() error {
+	err := s.f.Sync()
+	if err != nil && s.stored && s.memory && s.n <= maxImage {
+		err = s.toMemory(err)
 	}
-	f, err := r.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, "", err
-	}
-	return f, filepath.Join(dir, name), nil
+	dropCache(s.f)
+	return errors.Join(err, s.f.Close())
 }
 
 // Handover is the path of a file in the store for a writer that is not this package's (the updater's
@@ -386,6 +493,29 @@ func (g *Guard) Handover(name string) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrNotAllowed, name)
 	}
 	return filepath.Join(real, path.Base(name)), nil
+}
+
+// HandoverSmall is Handover for a file no larger than a boot image, which may lie in memory when the store has
+// no room for size bytes or takes no files at all.
+func (g *Guard) HandoverSmall(name string, size int64) (string, error) {
+	if freeAt(g.p.Store) >= size+slotMargin {
+		s, err := g.Stage(name, true) // whether a file can be written there shows only by writing one
+		if err != nil {
+			return "", err
+		}
+		defer g.Unstage(s.Path())
+		return s.Path(), s.Close()
+	}
+	why := errRoom
+	if !g.stored() {
+		why = ErrNoStore
+	}
+	s, err := g.stageInMemory(name, why)
+	if err != nil {
+		return "", err
+	}
+	defer g.Unstage(s.Path())
+	return s.Path(), s.Close()
 }
 
 // Unstage removes a file Stage or Handover named, by its path.

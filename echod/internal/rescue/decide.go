@@ -5,6 +5,7 @@ package rescue
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,6 +80,21 @@ func look(p Paths) state {
 
 var sha256In = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
 
+// onTrial is whether the image in TECHO5's partition is the one on trial. The note of a trial may be left from
+// an image that is not there any more: put back, or replaced by hand. The previous image itself is never on
+// trial, so putting it back always ends one, even when the note cannot be removed.
+func (s state) onTrial() bool {
+	if !s.trial || s.imageErr != nil || s.prevErr == nil && s.sum == s.prevSum {
+		return false
+	}
+	return s.trialSum == "" || s.trialSum == s.sum
+}
+
+// takenBack is whether the previous image is back in TECHO5's partition and the trial's note is still there.
+func (s state) takenBack() bool {
+	return s.trial && s.imageErr == nil && s.prevErr == nil && s.sum == s.prevSum && s.trialSum != s.sum
+}
+
 // judge is the decision itself: ReasonNone to hand back to TECHO5, ReasonTrialBack to put the previous image
 // back and then hand back, anything else to stay.
 func judge(s state) Reason {
@@ -87,17 +103,23 @@ func judge(s state) Reason {
 		return ReasonMisc
 	case s.misc.Returns >= returnAsked:
 		return ReasonAsked
-	case s.trial && s.misc.Returns >= maxTrialReturns:
-		// Before TECHO5's partition is looked at: a power cut while the previous image was being put back
-		// leaves half of one there, and putting it back again is the cure.
+	case errors.Is(s.imageErr, errNoImage):
+		// Half of the image on trial, or half of the previous one when the power went while it was being put
+		// back: there is nothing to try, and putting it back (again) is the cure.
+		if s.trial && s.prevErr == nil {
+			return ReasonTrialBack
+		}
+		return ReasonNoImage
+	case s.imageErr != nil:
+		if s.trial && s.prevErr == nil && s.misc.Returns >= maxTrialReturns {
+			return ReasonTrialBack
+		}
+		return ReasonUnread
+	case s.onTrial() && s.misc.Returns >= maxTrialReturns:
 		if s.prevErr != nil {
 			return ReasonNoPrev
 		}
 		return ReasonTrialBack
-	case errors.Is(s.imageErr, errNoImage):
-		return ReasonNoImage
-	case s.imageErr != nil:
-		return ReasonUnread
 	case s.misc.Returns >= maxReturns:
 		return ReasonTries
 	}
@@ -112,6 +134,17 @@ func judge(s state) Reason {
 // the next start comes back here, and each step leaves something the next run can go on from.
 func Decide(g *Guard) (code int, why Reason, err error) {
 	s := look(g.p)
+	if n := s.misc.Returns; s.miscErr == nil && s.takenBack() && n >= maxTrialReturns && n < returnAsked {
+		// The previous image was put back, and the power went before the rest, or the store took nothing. It
+		// gets its tries once the note is gone, and not before: with a note that stays, the count would start
+		// over for ever.
+		if g.endTrial(s) == nil {
+			if err := g.clearCounts(); err != nil {
+				return ExitError, ReasonWrite, err
+			}
+			s = look(g.p)
+		}
+	}
 	why = judge(s)
 	switch why {
 	case ReasonNone:
@@ -147,36 +180,63 @@ func Verdict(code int, why Reason, err error) string {
 	return "TECHO5 gets another try"
 }
 
-// trialBack ends a failed trial: the image is written down as failed, so nothing installs it by itself
-// again, the previous one is put back, and the count starts over.
+// trialBack ends a failed trial: the previous image is put back, the one that was on trial is written down as
+// failed, so nothing installs it by itself again, and the counts start over. The partition comes first: with
+// a store that takes nothing the rest is left undone, and the device starts all the same.
 func (g *Guard) trialBack(s state) error {
-	failed := s.trialSum
-	if failed == "" && s.sum != s.prevSum {
-		failed = s.sum // the trial's file names none: what is in the partition is it, unless it went back already
+	if err := g.recoveryFrom(filepath.Join(g.p.Store, prevImage), s.prev.Size, s.prevSum); err != nil {
+		return err
 	}
-	if failed != "" && failed != s.prevSum {
-		if err := g.markFailed(failed); err != nil {
-			return err
+	if s.trialSum == "" {
+		s.trialSum = s.sum // the note names none: what was in the partition is it
+	}
+	if s.imageErr != nil && s.misc.Returns < maxTrialReturns {
+		s.trialSum = "" // it was never whole, so it was never tried
+	}
+	if err := g.endTrial(s); err != nil {
+		slog.Warn("rescue: the end of the trial could not be noted", "err", err)
+	}
+	return g.clearCounts()
+}
+
+// endTrial writes the image that was on trial down as failed and removes the trial's note. Its error is that the
+// note is still there.
+func (g *Guard) endTrial(s state) error {
+	if s.trialSum != "" && s.trialSum != s.prevSum {
+		if err := g.markFailed(s.trialSum); err != nil {
+			slog.Warn("rescue: the failed boot image could not be noted", "sha256", s.trialSum, "err", err)
 		}
 	}
-	if s.sum != s.prevSum {
-		if err := g.recoveryFrom(filepath.Join(g.p.Store, prevImage), s.prev.Size, s.prevSum); err != nil {
-			return err
-		}
-	}
-	if err := g.Remove(trialFile); err != nil {
+	return g.Remove(trialFile)
+}
+
+// clearCounts gives what is in TECHO5's partition all its tries, those of its systems included.
+func (g *Guard) clearCounts() error {
+	if err := g.PutTries(0); err != nil {
 		return err
 	}
 	return g.PutReturns(0)
 }
 
-// markFailed adds an image's sha256 to those that failed their trial.
+// markFailed adds an image's sha256 to those that failed their trial, and unmarkFailed takes it out.
 func (g *Guard) markFailed(sum string) error {
 	have := failedImages(g.p)
 	if slices.Contains(have, sum) {
 		return nil
 	}
-	return g.Put(failedFile, []byte(strings.Join(append(have, sum), "\n")+"\n"), 0o644)
+	return g.putFailed(append(have, sum))
+}
+
+func (g *Guard) unmarkFailed(sum string) error {
+	have := failedImages(g.p)
+	if !slices.Contains(have, sum) {
+		return nil
+	}
+	return g.putFailed(slices.DeleteFunc(have, func(s string) bool { return s == sum }))
+}
+
+func (g *Guard) putFailed(sums []string) error {
+	return g.Put(failedFile, []byte(strings.Join(sums, "\n")+"\n"), 0o644)
 }
 
 // failedImages are the sha256 of the images that failed their trial.
@@ -201,10 +261,7 @@ func (g *Guard) Again() error {
 	if _, _, err := imageIn(g.p.Recovery); err != nil {
 		return fmt.Errorf("rescue: a normal start is not possible: %w", err)
 	}
-	if err := g.PutTries(0); err != nil {
-		return err
-	}
-	if err := g.PutReturns(0); err != nil {
+	if err := g.clearCounts(); err != nil {
 		return err
 	}
 	return g.PutMessage()

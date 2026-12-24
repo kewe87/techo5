@@ -137,6 +137,7 @@ func (g *Guard) stored() bool { return exists(filepath.Join(g.p.Store, storeMark
 type held struct {
 	file, sum string
 	size      int64
+	stored    bool // in the store, not in memory
 }
 
 // holds is the most that is held of a file nothing is known of yet.
@@ -149,21 +150,17 @@ func (g *Guard) holds() int64 {
 
 // hold writes a file away as it arrives, and at most one byte more than it may have.
 func (g *Guard) hold(r io.Reader, most int64) (held, error) {
-	f, file, err := g.Stage(stageName, true)
+	s, err := g.Stage(stageName, true)
 	if err != nil {
 		return held{}, err
 	}
-	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(&roomWriter{w: f, dir: filepath.Dir(file)}, h), io.LimitReader(r, most+1))
-	if err == nil {
-		err = f.Sync()
-	}
-	if err != nil {
-		g.Unstage(file)
+	n, err := io.Copy(io.MultiWriter(s, h), io.LimitReader(r, most+1))
+	if err = errors.Join(err, s.Close()); err != nil {
+		g.Unstage(s.Path())
 		return held{}, fmt.Errorf("rescue: receiving the file: %w", err)
 	}
-	return held{file, hexSum(h), n}, nil
+	return held{s.Path(), hexSum(h), n, s.stored}, nil
 }
 
 // match is the file a manifest names with what was received.
@@ -173,26 +170,12 @@ func (g *Guard) match(h held, m update.Manifest, want map[string]Firmware) (Firm
 		g.Unstage(h.file)
 		return Firmware{}, fmt.Errorf("%w: %s names no file with its contents", errFile, m.Version)
 	}
+	if fw.Kind == KindSystem && !h.stored {
+		g.Unstage(h.file)
+		return Firmware{}, fmt.Errorf("%w: it takes no files", ErrNoStore)
+	}
 	fw.file = h.file
 	return g.ready(fw, m)
-}
-
-// roomWriter stops before the filesystem at dir is full.
-type roomWriter struct {
-	w     io.Writer
-	dir   string
-	since int64
-	seen  bool
-}
-
-func (r *roomWriter) Write(p []byte) (int, error) {
-	if r.since += int64(len(p)); !r.seen || r.since > 4<<20 {
-		if freeAt(r.dir) < slotMargin+int64(len(p)) {
-			return 0, errRoom
-		}
-		r.since, r.seen = 0, true
-	}
-	return r.w.Write(p)
 }
 
 // ready is the last look at a file whose hash is right: a boot image has to be one for this board, and what
@@ -261,10 +244,15 @@ func (g *Guard) load(ctx context.Context, m update.Manifest, kind string, at fun
 	if b.URL, err = at(b.URL); err != nil {
 		return Firmware{}, err
 	}
-	if have := freeAt(g.p.Store); have < fw.Size+slotMargin {
-		return Firmware{}, fmt.Errorf("%w: %d MB free, the download needs %d", errRoom, have>>20, (fw.Size+slotMargin)>>20)
+	to := ""
+	if kind == KindBoot {
+		to, err = g.HandoverSmall(incoming+"/rescue-"+kind, fw.Size)
+	} else {
+		if have := freeAt(g.p.Store); have < fw.Size+slotMargin {
+			return Firmware{}, fmt.Errorf("%w: %d MB free, the download needs %d", errRoom, have>>20, (fw.Size+slotMargin)>>20)
+		}
+		to, err = g.Handover(incoming + "/rescue-" + kind)
 	}
-	to, err := g.Handover(incoming + "/rescue-" + kind)
 	if err != nil {
 		return Firmware{}, err
 	}

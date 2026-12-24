@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,11 @@ import (
 // the old. Then it is on trial (Decide). A power cut on the way needs no care of its own: the bootloader's
 // message is empty while this system runs, so the next start is this system again.
 //
-// memory says that the old image could only be kept until the restart, for want of a store.
+// The counts start over before anything else changes. They are the old image's, and with them the next start
+// could take the new one back before it had a try of its own.
+//
+// memory says that there is no earlier image to go back to beyond the restart, or that the trial could not be
+// noted. That is no reason to refuse: a device whose store does not work is one that needs this.
 func (g *Guard) InstallBoot(file, sum string) (memory bool, err error) {
 	im, got, err := imageIn(file)
 	if err != nil {
@@ -29,30 +34,49 @@ func (g *Guard) InstallBoot(file, sum string) (memory bool, err error) {
 	if _, err := g.bootFits(file, im); err != nil {
 		return false, err
 	}
-	noStore := !exists(filepath.Join(g.p.Store, storeMarker))
-	old, err := g.keepBoot()
+	old, err := g.keepBoot(look(g.p))
 	if err != nil {
-		return noStore, fmt.Errorf("rescue: the boot image could not be kept, so nothing was changed: %w", err)
+		return false, fmt.Errorf("rescue: the boot image could not be kept, so nothing was changed: %w", err)
 	}
-	if !noStore {
+	defer g.drop(old)
+	if err := g.clearCounts(); err != nil {
+		return false, err
+	}
+	if g.stored() {
 		// A trial before this one is over: whatever it was, it is not what is in the partition from here on.
 		if err := g.Remove(trialFile); err != nil {
-			return noStore, err
+			slog.Warn("rescue: the note of the trial before could not be removed", "err", err)
 		}
 	}
-	if err := g.recoveryFrom(file, im.Size, sum); err != nil {
-		if old == (kept{}) {
-			return noStore, fmt.Errorf("%w; there was no boot image to put back", err)
-		}
-		if back := g.recoveryFrom(old.file, old.size, old.sum); back != nil {
-			return noStore, fmt.Errorf("%w; putting the old one back failed as well: %w", err, back)
-		}
-		return noStore, fmt.Errorf("%w; the old boot image is back", err)
+	if err := g.replaceBoot(file, im.Size, sum, old); err != nil {
+		return false, err
 	}
-	if noStore {
-		return noStore, nil
+	if !g.stored() {
+		return true, nil
 	}
-	return noStore, g.Put(trialFile, []byte(sum+"\n"), 0o644)
+	// It is given a new chance, so an earlier trial of the same image does not count any more.
+	if err = g.unmarkFailed(sum); err == nil {
+		err = g.Put(trialFile, []byte(sum+"\n"), 0o644)
+	}
+	if err != nil {
+		slog.Warn("rescue: the boot image's trial could not be noted", "err", err)
+	}
+	return err != nil || !old.stays, nil
+}
+
+// replaceBoot writes an image to TECHO5's partition, and what was there back when that fails.
+func (g *Guard) replaceBoot(file string, size int64, sum string, old kept) error {
+	err := g.recoveryFrom(file, size, sum)
+	if err == nil {
+		return nil
+	}
+	if old.file == "" {
+		return fmt.Errorf("%w; there was no boot image to put back", err)
+	}
+	if back := g.recoveryFrom(old.file, old.size, old.sum); back != nil {
+		return fmt.Errorf("%w; putting the old one back failed as well: %w", err, back)
+	}
+	return fmt.Errorf("%w; the old boot image is back", err)
 }
 
 // bootFits is every check on an image but its contents. sure is whether it says itself that it is for this board.
@@ -80,94 +104,137 @@ func CheckImage(file string, p Paths) (string, error) {
 	return text, nil
 }
 
-// kept is the image that was in the partition: a copy of it that has been read back, or nothing.
+// kept is a copy of a boot image that has been read back, or nothing.
 type kept struct {
 	file string
 	size int64
 	sum  string
+
+	// stays is whether it is linux-prev.img, which a restart does not take away. Any other is dropped after use.
+	stays bool
 }
 
-// keepBoot copies the image in TECHO5's partition aside. One already known to be bad (on trial, failed, or
-// not whole) does not take the place of the last good one, which is then what is gone back to.
-func (g *Guard) keepBoot() (kept, error) {
-	prev := filepath.Join(g.p.Store, prevImage)
-	last := func() kept {
-		if im, sum, err := imageIn(prev); err == nil {
-			return kept{prev, im.Size, sum}
-		}
-		return kept{}
+func (g *Guard) drop(k kept) {
+	if k.file != "" && !k.stays {
+		g.Unstage(k.file)
 	}
-	im, sum, err := imageIn(g.p.Recovery)
-	if err != nil {
-		if errors.Is(err, errNoImage) {
-			return last(), nil
-		}
-		return kept{}, err
-	}
-	have := last()
-	if have.sum == sum {
-		return have, nil
-	}
-	if have.sum != "" && (exists(filepath.Join(g.p.Store, trialFile)) || slices.Contains(failedImages(g.p), sum)) {
-		return have, nil
-	}
+}
 
+// bad is whether the image in the partition is known to be one that does not start: on trial still, or failed.
+func (g *Guard) bad(s state) bool {
+	return s.onTrial() || slices.Contains(failedImages(g.p), s.sum)
+}
+
+// keepBoot copies the image in TECHO5's partition aside, as the previous one from here on. One known to be bad
+// never becomes that: the last good one stays, and without one there is only a copy for as long as the
+// partition is being written.
+func (g *Guard) keepBoot(s state) (kept, error) {
+	var last kept
+	if im, sum, err := PrevBoot(g.p); err == nil {
+		last = kept{filepath.Join(g.p.Store, prevImage), im.Size, sum, true}
+	}
+	bad := g.bad(s)
+	switch {
+	case errors.Is(s.imageErr, errNoImage):
+		return last, nil
+	case s.imageErr != nil:
+		return kept{}, s.imageErr
+	case last.sum == s.sum, bad && last.stays:
+		return last, nil
+	}
+	c, err := g.copyBoot(s)
+	if err != nil || bad {
+		return c, err
+	}
+	return g.asPrevious(c), nil
+}
+
+// asPrevious makes a copy of a boot image the previous one, when it is in the store and that takes it.
+func (g *Guard) asPrevious(c kept) kept {
+	name, err := filepath.Rel(g.p.Store, c.file)
+	if err != nil || !filepath.IsLocal(name) {
+		return c // in memory
+	}
+	if err := g.Rename(name, prevImage); err != nil {
+		slog.Warn("rescue: the boot image could not be kept as the previous one", "err", err)
+		return c
+	}
+	c.file, c.stays = filepath.Join(g.p.Store, prevImage), true
+	return c
+}
+
+// copyBoot copies the image in TECHO5's partition: to the store, or to memory when that does not take it, or
+// does not give back what was written.
+func (g *Guard) copyBoot(s state) (kept, error) {
+	const name = incoming + "/rescue-prev"
 	part, err := os.Open(g.p.Recovery)
 	if err != nil {
 		return kept{}, err
 	}
 	defer part.Close()
-	const tmp = incoming + "/rescue-prev"
-	if exists(filepath.Join(g.p.Store, storeMarker)) {
-		if have := freeAt(g.p.Store); have < im.Size+slotMargin/2 {
-			return kept{}, fmt.Errorf("%w: %d MB free", errRoom, have>>20)
+	f, err := g.Stage(name, true)
+	for err == nil {
+		_, err = io.CopyBuffer(f, io.NewSectionReader(part, 0, s.image.Size), make([]byte, writeChunk))
+		if err = errors.Join(err, f.Close()); err != nil {
+			break
 		}
-	}
-	f, file, err := g.Stage(tmp, true)
-	if err != nil {
-		return kept{}, err
-	}
-	defer f.Close()
-	if err := g.step("keep boot image", nil, func([]byte) error {
-		if _, err := io.Copy(f, io.NewSectionReader(part, 0, im.Size)); err != nil {
-			return err
+		if _, sum, bad := imageIn(f.Path()); bad == nil && sum == s.sum {
+			return kept{f.Path(), s.image.Size, s.sum, false}, nil
 		}
-		return f.Sync()
-	}); err != nil {
-		g.Unstage(file)
-		return kept{}, err
+		if !f.stored {
+			err = ErrReadBack
+			break
+		}
+		g.Unstage(f.Path())
+		f, err = g.stageInMemory(name, ErrReadBack)
 	}
-	dropCache(f)
-	if got, err := sumOf(f, im.Size); err != nil || got != sum {
-		g.Unstage(file)
-		return kept{}, errors.Join(err, ErrReadBack)
+	if f != nil {
+		g.Unstage(f.Path())
 	}
-	if !exists(filepath.Join(g.p.Store, storeMarker)) {
-		return kept{file, im.Size, sum}, nil
-	}
-	if err := g.Rename(tmp, prevImage); err != nil {
-		return kept{}, err
-	}
-	return kept{prev, im.Size, sum}, nil
+	return kept{}, err
 }
 
 // PrevBoot is the boot image kept from before the last change, for the page to offer.
 func PrevBoot(p Paths) (Image, string, error) { return imageIn(filepath.Join(p.Store, prevImage)) }
 
-// RestoreBoot puts the previous boot image back into TECHO5's partition. The one it replaces was on trial, or
-// is not wanted, and counts as failed only in the first case.
+// RestoreBoot puts the previous boot image back into TECHO5's partition. What it replaces becomes the previous
+// one in its turn, so this can be undone, unless it is known to be bad; on trial, it counts as failed. The
+// partition gets it back when the other cannot be written.
 func (g *Guard) RestoreBoot() error {
 	prev, sum, err := PrevBoot(g.p)
 	if err != nil {
 		return err
 	}
 	s := look(g.p)
-	if s.trial {
-		s.prev, s.prevSum = prev, sum
-		return g.trialBack(s)
-	}
-	if s.sum == sum {
+	if s.imageErr == nil && s.sum == sum {
 		return nil
 	}
-	return g.recoveryFrom(filepath.Join(g.p.Store, prevImage), prev.Size, sum)
+	var old kept
+	if s.imageErr == nil {
+		if old, err = g.copyBoot(s); err != nil {
+			return fmt.Errorf("rescue: the boot image could not be kept, so nothing was changed: %w", err)
+		}
+	}
+	defer func() { g.drop(old) }()
+	if err := g.clearCounts(); err != nil {
+		return err
+	}
+	if err := g.replaceBoot(filepath.Join(g.p.Store, prevImage), prev.Size, sum, old); err != nil {
+		return err
+	}
+	if old.file != "" && !g.bad(s) {
+		old = g.asPrevious(old)
+	}
+	if !s.trial {
+		return nil
+	}
+	if s.onTrial() {
+		s.trialSum = s.sum
+	} else {
+		s.trialSum = "" // the note is from another image
+	}
+	if err := g.endTrial(s); err != nil {
+		slog.Warn("rescue: the end of the trial could not be noted", "err", err)
+	}
+	return nil
 }
