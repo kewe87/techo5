@@ -6,6 +6,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/announce"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/babymon"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/busy"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/sendspin"
@@ -34,6 +35,7 @@ var (
 	soundComingOut  = func() bool { return speaker.Get().Sounding() }
 	groupHeardAt    = func() time.Time { return sendspin.Get().ReceivedAudibleAt() }
 	announcing      = func() bool { return announce.Get().Recording() }
+	babyListening   = babymon.Listening
 	installRunning  = update.Installing
 	firstRunPending = func() bool { return config.Get().FirstRunPending() }
 )
@@ -78,5 +80,7 @@ func active(now time.Time) bool {
 	}
 	// First run still pending is somebody partway through setting the device up (feature/firstrun):
 	// it waits until they are done, so nothing restarts under them.
-	return trackPlaying() || soundComingOut() || announcing() || installRunning() || firstRunPending()
+	// Somebody listening to the baby monitor would lose the room until the restart is over, and may not
+	// be looking at the page to see it.
+	return trackPlaying() || soundComingOut() || announcing() || babyListening() || installRunning() || firstRunPending()
 }

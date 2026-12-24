@@ -12,13 +12,16 @@ func quietDevice(t *testing.T) {
 	t.Helper()
 	look, playing, sound, group := deviceLook, trackPlaying, soundComingOut, groupHeardAt
 	ann, inst, first, touched := announcing, installRunning, firstRunPending, lastTouch
+	baby := babyListening
 	t.Cleanup(func() {
 		deviceLook, trackPlaying, soundComingOut, groupHeardAt = look, playing, sound, group
 		announcing, installRunning, firstRunPending, lastTouch = ann, inst, first, touched
+		babyListening = baby
 	})
 	no := func() bool { return false }
 	deviceLook = func(time.Time) busy.Snapshot { return busy.Snapshot{} }
 	trackPlaying, soundComingOut, announcing, installRunning, firstRunPending = no, no, no, no, no
+	babyListening = no
 	groupHeardAt = func() time.Time { return time.Time{} }
 	lastTouch = func(time.Time) time.Time { return time.Time{} }
 }
@@ -43,6 +46,7 @@ func uses(now time.Time) map[string]func() {
 		"an announcement recorded":   func() { announcing = yes },
 		"an install running":         func() { installRunning = yes },
 		"first run":                  func() { firstRunPending = yes },
+		"the baby monitor listened":  func() { babyListening = yes },
 		"the screen touched lately":  func() { lastTouch = func(time.Time) time.Time { return now.Add(-29 * time.Minute) } },
 		"a finger on the screen now": func() { lastTouch = func(now time.Time) time.Time { return now } },
 	}
