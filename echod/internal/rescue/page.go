@@ -186,7 +186,7 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 
 // outside is the page for somebody who has not signed in: why the device is here, and the way in.
 func (s *Server) outside(v *view) {
-	v.add(`<div class="cards"><section><h2>`, v.t("state"), `</h2><p>`, v.t(string(s.Reason)), `</p><p class="note">`, v.t("intro"), `</p></section>`,
+	v.add(`<div class="cards"><section><h2>`, v.t("state"), `</h2><p>`, v.t(string(s.why())), `</p><p class="note">`, v.t("intro"), `</p></section>`,
 		`<section><h2>`, v.t("sign_in"), `</h2>`)
 	if s.password == "" {
 		v.add(`<p>`, v.t("no_password"), `</p></section></div>`)
@@ -199,7 +199,7 @@ func (s *Server) outside(v *view) {
 
 func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 	p := s.Guard.p
-	st := look(p)
+	st, writing := s.partitions()
 	net := s.Conn.Status()
 	slots, storeErr := Slots(p)
 
@@ -218,11 +218,14 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 		v.add(`</div></section>`)
 	}
 
-	v.add(`<section><h2>`, v.t("state"), `</h2><p>`, v.t(string(s.Reason)), `</p><dl>`)
+	v.add(`<section><h2>`, v.t("state"), `</h2><p>`, v.t(string(s.why())), `</p><dl>`)
 	image := v.t("image_none")
-	if st.imageErr == nil {
+	switch {
+	case writing:
+		image = v.t("image_writing")
+	case st.imageErr == nil:
 		image = v.t("image_ok")
-		if st.trial {
+		if st.onTrial() {
 			image = v.t("image_trial")
 		}
 		image += ` <span class="note">` + esc(short(st.sum)) + `</span>`
@@ -287,9 +290,9 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 
 	if storeErr == nil {
 		v.add(`<section><h2>`, v.t("prev"), `</h2>`)
-		_, sum, err := PrevBoot(p)
+		sum := st.prevSum
 		switch {
-		case err != nil:
+		case st.prevErr != nil:
 			v.add(`<p>`, v.t("prev_none"), `</p>`)
 		case sum == st.sum:
 			v.add(`<p>`, v.t("prev_same"), `</p>`)

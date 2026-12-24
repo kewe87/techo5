@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -48,11 +49,19 @@ type Server struct {
 
 	trying sync.Mutex // one attempt at a time
 
+	clock  sync.Mutex // one question for the time at a time
+	synced bool       // it was answered
+
+	looking sync.Mutex // one look at the partitions at a time
+
 	mu       sync.Mutex
 	sessions map[string]*session
 	wrong    map[string]*misses
 	job      string // the key of what is running, or ""
 	percent  int    // of a download, or -1
+	writing  bool   // the job writes the boot image
+	seen     *state // what the partitions held after the last change, or nil when that was not looked at
+	changes  int    // how often that may have become wrong
 	note     note
 	staged   *Firmware
 	offer    *Offer // a release from a link that has more than one file for this device
@@ -100,6 +109,11 @@ func NewServer(g *Guard, c *Connection, h Host, l *Log, password string, why Rea
 	}
 	c.Busy = func() bool { return s.running() != "" }
 	c.Light = s.light
+	c.Online = func() {
+		safe.Go("rescue clock", func() {
+			_ = s.setClock(context.Background(), true) // and it is asked for again before a download
+		})
+	}
 	return s
 }
 
@@ -114,12 +128,81 @@ func ReadPassword(p Paths) string {
 	return ""
 }
 
-// Why is why this device stays, looked at again: the init's decide has said it to the init only.
+// reasonFile keeps why the device is here until the restart. This program may crash and start again after it
+// changed what the reason was found in.
+const reasonFile = "reason"
+
+func (g *Guard) keepReason(why Reason) {
+	if _, err := g.PutRun(reasonFile, []byte(why), 0o600); err != nil {
+		slog.Warn("rescue: the reason could not be kept", "err", err)
+	}
+}
+
+// Why is why this device stays: what decide found, or what was done here since, and without either looked at
+// again.
 func Why(p Paths) Reason {
+	if why := firstLine(filepath.Join(p.Run, reasonFile)); strings.HasPrefix(why, "why_") {
+		if _, ok := words[why]; ok {
+			return Reason(why)
+		}
+	}
 	if why := judge(look(p)); why != ReasonNone && why != ReasonTrialBack {
 		return why
 	}
 	return ReasonWrite // decide would have left, and could not
+}
+
+// why is the reason as it stands now.
+func (s *Server) why() Reason {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Reason
+}
+
+// repaired has the page say that something was done about the reason, unless there is still nothing to start.
+func (s *Server) repaired() {
+	if _, _, err := imageIn(s.Guard.p.Recovery); err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.Reason = ReasonFixed
+	s.mu.Unlock()
+	s.Guard.keepReason(ReasonFixed)
+}
+
+// partitions is what the page shows of the boot image and of the one before, and whether that is being written
+// right now, when there is nothing to show. Every look reads both images whole, so one is enough until
+// something here changes them.
+func (s *Server) partitions() (st state, writing bool) {
+	s.looking.Lock()
+	defer s.looking.Unlock()
+	s.mu.Lock()
+	have, writing, changes := s.seen, s.writing, s.changes
+	s.mu.Unlock()
+	if writing {
+		return state{}, true
+	}
+	if have != nil {
+		return *have, false
+	}
+	st = look(s.Guard.p)
+	if !st.trial {
+		st.prev, st.prevSum, st.prevErr = PrevBoot(s.Guard.p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changes == changes {
+		s.seen = &st
+	}
+	return st, s.writing
+}
+
+// writes says that the job writes the boot image from here on.
+func (s *Server) writes() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writing, s.seen = true, nil
+	s.changes++
 }
 
 // light sets the ring to the network's state, unless something is running, which shows its own.
@@ -155,7 +238,8 @@ func (s *Server) end(key string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	was := s.job
-	s.job, s.percent = "", -1
+	s.job, s.percent, s.writing, s.seen = "", -1, false, nil
+	s.changes++
 	if err != nil {
 		text := redact.URLSecrets(err.Error())
 		slog.Error("rescue: failed", "what", was, "err", text)
@@ -184,6 +268,8 @@ func failure(err error, what string) string {
 		{ErrNoStore, "err_store"},
 		{ErrReadBack, "err_readback"},
 		{update.ErrClock, "err_clock"},
+		{errUnsureDate, "err_unsure_date"},
+		{update.ErrExpired, "err_expired"},
 		{errNoImage, "err_image"},
 		{errLink, "err_link_bad"},
 		{errRedirect, "err_link_redirect"},
@@ -196,6 +282,9 @@ func failure(err error, what string) string {
 		{errTwice, "err_twice"},
 	} {
 		if errors.Is(err, k.err) {
+			if k.err == errReach && what == "fetch" {
+				return "err_reach" // there is no link to check
+			}
 			return k.key
 		}
 	}
@@ -432,8 +521,11 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) wifi(w http.ResponseWriter, r *http.Request) {
 	n := Network{SSID: r.PostFormValue("ssid"), Password: r.PostFormValue("key")}
-	if other := strings.TrimSpace(r.PostFormValue("other")); other != "" {
-		n.SSID = other
+	if typed := r.PostFormValue("other"); strings.TrimSpace(typed) != "" {
+		// A phone's keyboard puts a space behind a word, and some networks do have one there.
+		if n.SSID = strings.TrimSpace(typed); slices.ContainsFunc(s.Conn.Status().Found, func(f Found) bool { return f.SSID == typed }) {
+			n.SSID = typed
+		}
 	}
 	if err := n.check(); err != nil {
 		s.refuse(w, r, http.StatusBadRequest, "err_wifi")
@@ -472,28 +564,48 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := io.ReadAll(io.LimitReader(p, 1<<10))
 	if err != nil || p.FormName() != "token" || !tokenRight(r, string(token)) {
-		w.Header().Set("Connection", "close")
+		s.letFinish(w, r)
 		s.refuse(w, r, http.StatusForbidden, "err_token")
 		return
 	}
 	if !s.begin("upload") {
-		w.Header().Set("Connection", "close")
+		s.letFinish(w, r)
 		s.refuse(w, r, http.StatusConflict, "busy")
 		return
 	}
+	if s.receive(parts) != nil {
+		s.letFinish(w, r)
+	}
+	home(w, r)
+}
+
+// receive takes the files in and has what they are wait to be installed.
+func (s *Server) receive(parts *multipart.Reader) (err error) {
+	err = errors.New("rescue: it stopped halfway")
+	defer func() { s.end("staged", err) }()
 	s.drop()
-	done := errors.New("rescue: it stopped halfway")
-	defer func() { s.end("staged", done) }()
 	var fw Firmware
-	if fw, done = s.Guard.receive(parts); done == nil {
+	if fw, err = s.Guard.receive(parts); err == nil {
 		s.mu.Lock()
 		s.staged = &fw
 		s.mu.Unlock()
-	} else {
-		// The rest of a file that is refused is not waited for.
-		w.Header().Set("Connection", "close")
 	}
-	home(w, r)
+	return err
+}
+
+// finishFor is how long the rest of a refused upload is read at the most.
+const finishFor = 2 * time.Minute
+
+// letFinish reads what is left of a refused upload and throws it away. A browser shows no answer before it has
+// sent everything: with the connection closed on it, the person sees that instead of the reason.
+func (s *Server) letFinish(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Connection", "close")
+	buf := make([]byte, 64<<10)
+	for end := time.Now().Add(finishFor); time.Now().Before(end); {
+		if _, err := r.Body.Read(buf); err != nil {
+			return
+		}
+	}
 }
 
 // patientReader gives a slow upload time as long as something arrives, and ends one that has stopped.
@@ -529,21 +641,39 @@ func (s *Server) fetch(w http.ResponseWriter, r *http.Request) {
 	}
 	s.run(w, r, "fetch", func(ctx context.Context) (string, error) {
 		s.drop()
-		s.setClock(ctx)
-		return s.stage(s.Guard.Fetch(ctx, kind, s.progress))
+		unsure := s.setClock(ctx, false)
+		fw, err := s.Guard.Fetch(ctx, kind, s.progress)
+		if errors.Is(err, update.ErrExpired) && unsure != nil {
+			err = fmt.Errorf("%w: %w: %w", errUnsureDate, unsure, err)
+		}
+		return s.stage(fw, err)
 	})
 }
 
-// setClock asks for the time when the device has none, without which no certificate can be checked.
-func (s *Server) setClock(ctx context.Context) {
-	if s.now().Year() >= epoch {
-		return
+// errUnsureDate is a release past its date by a clock nobody confirmed.
+var errUnsureDate = errors.New("rescue: the release is past its date, or the clock is wrong")
+
+// setClock asks for the time, without which no certificate and no release's date can be checked. The device's
+// clock says nothing by itself: without power it stands still, at whatever it was. Once a time server has
+// answered it is asked again only when that is said, for another network. The error is that none answered.
+func (s *Server) setClock(ctx context.Context, again bool) error {
+	s.clock.Lock()
+	defer s.clock.Unlock()
+	if s.synced && !again {
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	patience := 30 * time.Second
+	if s.now().Year() >= epoch && !again {
+		patience = 10 * time.Second // it may well be right, and somebody waits
+	}
+	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	if _, err := s.Host.Run(ctx, "ntpd", "-n", "-q", "-p", "pool.ntp.org"); err != nil {
 		slog.Warn("rescue: the clock could not be set", "err", err)
+		return err
 	}
+	s.synced = true
+	return nil
 }
 
 func (s *Server) progress(p float32) {
@@ -577,7 +707,7 @@ func (s *Server) link(w http.ResponseWriter, r *http.Request) {
 	}
 	s.run(w, r, "link", func(ctx context.Context) (string, error) {
 		s.drop()
-		s.setClock(ctx)
+		_ = s.setClock(ctx, false)
 		if s.now().Year() < epoch {
 			return "", update.ErrClock
 		}
@@ -630,8 +760,19 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.staged = nil
 		s.mu.Unlock()
+		if fw.Kind == KindBoot {
+			s.writes()
+		}
 		slog.Info("rescue: installing", "kind", fw.Kind, "version", fw.Version, "sha256", fw.Sum)
-		return s.Guard.Install(ctx, *fw)
+		done, err := s.Guard.Install(ctx, *fw)
+		if err != nil { // its file is still there
+			s.mu.Lock()
+			s.staged = fw
+			s.mu.Unlock()
+			return "", err
+		}
+		s.repaired()
+		return done, nil
 	})
 }
 
@@ -648,12 +789,25 @@ func (s *Server) discard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) restoreBoot(w http.ResponseWriter, r *http.Request) {
-	s.run(w, r, "restore", func(context.Context) (string, error) { return "done_restore", s.Guard.RestoreBoot() })
+	s.run(w, r, "restore", func(context.Context) (string, error) {
+		s.writes()
+		if err := s.Guard.RestoreBoot(); err != nil {
+			return "", err
+		}
+		s.repaired()
+		return "done_restore", nil
+	})
 }
 
 func (s *Server) slot(w http.ResponseWriter, r *http.Request) {
 	slot := r.PostFormValue("slot")
-	s.run(w, r, "slot", func(context.Context) (string, error) { return "done_slot", s.Guard.Switch(slot) })
+	s.run(w, r, "slot", func(context.Context) (string, error) {
+		if err := s.Guard.Switch(slot); err != nil {
+			return "", err
+		}
+		s.repaired()
+		return "done_slot", nil
+	})
 }
 
 func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
@@ -677,7 +831,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) downloadLog(w http.ResponseWriter, r *http.Request) {
 	st := look(s.Guard.p)
 	head := fmt.Sprintf("reason: %s\nreturns: %d, tries: %d\nboot image: %q %s (%v), on trial: %v\n",
-		s.Reason, st.misc.Returns, st.misc.Tries, st.image.Name, st.sum, st.imageErr, st.trial)
+		s.why(), st.misc.Returns, st.misc.Tries, st.image.Name, st.sum, st.imageErr, st.trial)
 	if slots, err := Slots(s.Guard.p); err == nil {
 		for _, x := range slots {
 			head += fmt.Sprintf("slot %s: %s, active: %v, %s\n", x.Name, x.State, x.Active, x.Release)
@@ -716,7 +870,8 @@ func (s *Server) Serve(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("rescue: the page is up", "address", l.Addr().String(), "reason", string(s.Reason))
+	slog.Info("rescue: the page is up", "address", l.Addr().String(), "reason", string(s.why()))
+	s.Guard.keepReason(s.why())
 	s.Guard.Sweep()
 	s.Conn.openPort(ctx, "-p", "tcp", "--dport", "80")
 	ctx, cancel := context.WithCancel(ctx)

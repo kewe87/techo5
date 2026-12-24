@@ -108,7 +108,7 @@ func (v *visit) token() string {
 
 func (v *visit) signIn() {
 	v.t.Helper()
-	if code, b := v.post("/login", url.Values{"password": {sampleKey(0)}}); code != 200 || !strings.Contains(b, "/restart") {
+	if code, b := v.post("/login", url.Values{"password": {sampleKey(0)}}); code != 200 || !strings.Contains(b, "/logout") {
 		v.t.Fatalf("signing in: %d", code)
 	}
 }
@@ -660,11 +660,26 @@ func TestPageEscapes(t *testing.T) {
 
 func TestSweep(t *testing.T) {
 	g := device(t)
-	put(t, filepath.Join(g.p.Store, stageName), []byte("half"))
-	put(t, filepath.Join(g.p.Store, incoming, "daemon"), []byte("its own"))
-	g.Sweep()
-	if exists(filepath.Join(g.p.Store, stageName)) || !exists(filepath.Join(g.p.Store, incoming, "daemon")) {
-		t.Error("the wrong files were swept")
+	for _, dir := range []string{g.p.Store, g.p.Run} {
+		left := []string{"rescue-upload", "rescue-prev", "rescue-system", "rescue-boot", "rescue-system.0123456789abcdef.part", "rescue-boot.0123456789abcdef.part"}
+		for _, name := range left {
+			put(t, filepath.Join(dir, incoming, name), []byte("half"))
+		}
+		others := []string{"daemon", "daemon.part", "rescue-wifi.conf"}
+		for _, name := range others {
+			put(t, filepath.Join(dir, incoming, name), []byte("its own"))
+		}
+		g.Sweep()
+		for _, name := range left {
+			if exists(filepath.Join(dir, incoming, name)) {
+				t.Errorf("%s is still in %s", name, dir)
+			}
+		}
+		for _, name := range others {
+			if !exists(filepath.Join(dir, incoming, name)) {
+				t.Errorf("%s is gone from %s", name, dir)
+			}
+		}
 	}
 }
 

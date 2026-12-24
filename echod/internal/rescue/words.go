@@ -54,6 +54,11 @@ var words = map[string][2]string{
 		"Das Gerät konnte nicht zum normalen Start zurückkehren: Das Schreiben in den Speicher ist fehlgeschlagen.",
 	},
 
+	string(ReasonFixed): {
+		"Something was repaired. Start the device normally to see whether that was it.",
+		"Es wurde etwas repariert. Starte das Gerät normal, um zu sehen, ob es das war.",
+	},
+
 	"sign_in":       {"Sign in", "Anmelden"},
 	"sign_out":      {"Sign out", "Abmelden"},
 	"sign_in_first": {"Please sign in first.", "Bitte zuerst anmelden."},
@@ -75,7 +80,11 @@ var words = map[string][2]string{
 	"boot_image":  {"Boot image", "Boot-Image"},
 	"image_ok":    {"whole", "vollständig"},
 	"image_trial": {"new, on trial", "neu, auf Probe"},
-	"image_none":  {"missing or damaged", "fehlt oder beschädigt"},
+	"image_none":  {"missing or damaged", "fehlt oder ist beschädigt"},
+	"image_writing": {
+		"is being written, do not unplug the device",
+		"wird geschrieben, Gerät nicht ausstecken",
+	},
 	"slot":        {"System", "System"},
 	"slot_good":   {"works", "funktioniert"},
 	"slot_trial":  {"new, on trial", "neu, auf Probe"},
@@ -214,7 +223,7 @@ var words = map[string][2]string{
 	"offered":          {"The release is signed for this device. Nothing was changed yet.", "Die Version ist gültig signiert. Es wurde noch nichts geändert."},
 	"done_system":      {"The system is installed. Start the device normally to use it.", "Das System ist installiert. Starte das Gerät normal, um es zu benutzen."},
 	"done_boot":        {"The boot image is installed and on trial. Start the device normally to use it.", "Das Boot-Image ist installiert und auf Probe. Starte das Gerät normal, um es zu benutzen."},
-	"done_boot_memory": {"The boot image is installed. The old one could not be kept, because the storage for it cannot be read.", "Das Boot-Image ist installiert. Das alte konnte nicht aufgehoben werden, weil der Speicher dafür nicht lesbar ist."},
+	"done_boot_memory": {"The boot image is installed. There is no earlier one the device could go back to by itself. Start the device normally to use it.", "Das Boot-Image ist installiert. Es gibt kein früheres, zu dem das Gerät von selbst zurückkehren könnte. Starte das Gerät normal, um es zu benutzen."},
 	"done_restore":     {"The previous boot image is back.", "Das vorherige Boot-Image ist wieder da."},
 	"done_slot":        {"Done. That system starts next.", "Erledigt. Dieses System startet als nächstes."},
 
@@ -226,13 +235,25 @@ var words = map[string][2]string{
 	"err_store":    {"The device's storage for systems cannot be read.", "Der Speicher für Systeme ist auf dem Gerät nicht lesbar."},
 	"err_readback": {"What was written does not read back right. The storage may be worn out.", "Das Geschriebene ließ sich nicht fehlerfrei zurücklesen. Der Speicher könnte verschlissen sein."},
 	"err_clock":    {"The device does not know the time yet, and without it no download can be trusted. Try again in a minute, or upload the files.", "Das Gerät kennt die Uhrzeit noch nicht, und ohne sie ist keinem Download zu trauen. Versuche es in einer Minute erneut oder lade die Dateien hoch."},
-	"err_gone":     {"There is nothing waiting to be installed any more.", "Es wartet nichts mehr auf die Installation."},
-	"err_wifi":     {"A network needs a name, and its password has at least 8 characters.", "Ein Netzwerk braucht einen Namen, und sein Passwort hat mindestens 8 Zeichen."},
-	"err_upload":   {"The upload did not arrive whole. Please choose all three files again.", "Der Upload ist nicht vollständig angekommen. Bitte alle drei Dateien erneut auswählen."},
-	"err_missing":  {"The upload is not complete. Choose all three files together. This was missing:", "Der Upload ist nicht vollständig. Bitte alle drei Dateien zusammen auswählen. Das hat gefehlt:"},
-	"err_twice":    {"Two of the files are of the same kind. Choose one manifest, its signature, and one system or boot image.", "Zwei der Dateien sind von derselben Art. Bitte ein Manifest, seine Signatur und ein System oder Boot-Image auswählen."},
-	"err_fetch":    {"The download did not work.", "Das Laden hat nicht geklappt."},
-	"err_link":     {"Loading from the link did not work.", "Das Laden vom Link hat nicht geklappt."},
+	"err_expired": {
+		"The newest release on offer is past its date, so the device does not load it by itself. You can still install it: load it from its link, or upload its files.",
+		"Die neueste angebotene Version ist abgelaufen, deshalb lädt das Gerät sie nicht von selbst. Installieren kannst du sie trotzdem: über ihren Link oder indem du ihre Dateien hochlädst.",
+	},
+	"err_unsure_date": {
+		"By the device's clock the newest release is past its date, but the clock may be wrong: no time server answered. Check the device's network and try again, or upload the files.",
+		"Nach der Uhr des Geräts ist die neueste Version abgelaufen, aber die Uhr geht vielleicht falsch: Kein Zeitserver hat geantwortet. Prüfe das Netzwerk des Geräts und versuche es erneut oder lade die Dateien hoch.",
+	},
+	"err_reach": {
+		"The server with the releases cannot be reached. Check the device's network and try again.",
+		"Der Server mit den Versionen ist nicht erreichbar. Prüfe das Netzwerk des Geräts und versuche es erneut.",
+	},
+	"err_gone":    {"There is nothing waiting to be installed any more.", "Es wartet nichts mehr auf die Installation."},
+	"err_wifi":    {"A network needs a name, and its password has at least 8 characters.", "Ein Netzwerk braucht einen Namen, und sein Passwort hat mindestens 8 Zeichen."},
+	"err_upload":  {"The upload did not arrive whole. Please choose all three files again.", "Der Upload ist nicht vollständig angekommen. Bitte alle drei Dateien erneut auswählen."},
+	"err_missing": {"The upload is not complete. Choose all three files together. This was missing:", "Der Upload ist nicht vollständig. Bitte alle drei Dateien zusammen auswählen. Das hat gefehlt:"},
+	"err_twice":   {"Two of the files are of the same kind. Choose one manifest, its signature, and one system or boot image.", "Zwei der Dateien sind von derselben Art. Bitte ein Manifest, seine Signatur und ein System oder Boot-Image auswählen."},
+	"err_fetch":   {"The download did not work.", "Das Laden hat nicht geklappt."},
+	"err_link":    {"Loading from the link did not work.", "Das Laden vom Link hat nicht geklappt."},
 	"err_link_bad": {
 		"This link cannot be used. It has to start with https:// and have no user name or password in it.",
 		"Dieser Link ist nicht verwendbar. Er muss mit https:// beginnen und darf keine Anmeldedaten enthalten.",

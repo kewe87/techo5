@@ -1,4 +1,7 @@
-//go:build linux
+// Only with the tag of the system the device runs: the updater's files are chosen by it, and a program built
+// without it would refuse every system of a release, or take another device's.
+
+//go:build linux && dot
 
 // Command techo5-rescue is the program of the rescue system an Echo 2nd gen keeps in its second boot partition
 // (internal/rescue). Its init runs it twice:

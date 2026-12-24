@@ -34,6 +34,7 @@ const (
 	ReasonMisc      Reason = "why_misc"       // misc cannot be read
 	ReasonWrite     Reason = "why_write"      // something could not be written, or did not read back
 	ReasonTrialBack Reason = "why_trial_back" // not a reason to stay: the previous image is put back
+	ReasonFixed     Reason = "why_fixed"      // it was one of these, and something was done about it since
 )
 
 // Exit codes of the decide command, for the init.
@@ -133,6 +134,11 @@ func judge(s state) Reason {
 // Every step may be the last before the power goes. The message is written at the very end, so until then
 // the next start comes back here, and each step leaves something the next run can go on from.
 func Decide(g *Guard) (code int, why Reason, err error) {
+	defer func() {
+		if code != ExitReturn {
+			g.keepReason(why) // for the page, which is another process
+		}
+	}()
 	s := look(g.p)
 	if n := s.misc.Returns; s.miscErr == nil && s.takenBack() && n >= maxTrialReturns && n < returnAsked {
 		// The previous image was put back, and the power went before the rest, or the store took nothing. It

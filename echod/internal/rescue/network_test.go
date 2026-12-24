@@ -36,6 +36,7 @@ type air struct {
 	joined   string   // the network the station is on
 	ip       string   // the station's address; it stays when the lease client is stopped, as it does on the device
 	noDHCP   map[string]bool
+	noTime   bool         // no time server answers
 	say      func(string) // the access point's output
 	apConf   string
 	apFails  bool
@@ -78,6 +79,10 @@ func (a *air) Run(_ context.Context, name string, args ...string) (string, error
 	defer a.mu.Unlock()
 	a.calls = append(a.calls, name+" "+strings.Join(args, " "))
 	switch name {
+	case "ntpd":
+		if a.noTime {
+			return "", errors.New("exit status 1")
+		}
 	case "killall":
 		return "", errors.New("no process killed")
 	case "ifconfig":

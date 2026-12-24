@@ -88,68 +88,71 @@ func TestCutAfterEveryWrite(t *testing.T) {
 	for name, act := range acts {
 		for returns := range 6 {
 			for _, mode := range storeModes {
-				run := func(n int, torn bool) int {
-					where := fmt.Sprintf("%s, count %d, %s, cut %d (%v)", name, returns, mode, n, torn)
-					g := device(t)
-					put(t, filepath.Join(g.p.Store, prevImage), small)
-					partition(t, g.p.Recovery, partSize, next)
-					setMisc(t, g.p, returns, "")
-					if act.trial {
-						put(t, filepath.Join(g.p.Store, trialFile), []byte(sum(next)+"\n"))
-					}
-					seen := spoilStore(t, g, mode, n, torn)
-					starts := map[string]int{sum(next): returns, sum(small): 1}
-					if act.do != nil {
-						err := act.do(g)
-						if n == 0 && err != nil && !(name == "put back" && mode == storeMissing) {
-							t.Errorf("%s: %v", where, err)
+				t.Run(fmt.Sprintf("%s/%d/%s", name, returns, mode), func(t *testing.T) {
+					t.Parallel()
+					run := func(n int, torn bool) int {
+						where := fmt.Sprintf("%s, count %d, %s, cut %d (%v)", name, returns, mode, n, torn)
+						g := device(t)
+						put(t, filepath.Join(g.p.Store, prevImage), small)
+						partition(t, g.p.Recovery, partSize, next)
+						setMisc(t, g.p, returns, "")
+						if act.trial {
+							put(t, filepath.Join(g.p.Store, trialFile), []byte(sum(next)+"\n"))
 						}
-						if n == 0 && err == nil && inRecovery(t, g.p) == sum(next) {
-							t.Errorf("%s: nothing was done", where)
+						seen := spoilStore(t, g, mode, n, torn)
+						starts := map[string]int{sum(next): returns, sum(small): 1}
+						if act.do != nil {
+							err := act.do(g)
+							if n == 0 && err != nil && !(name == "put back" && mode == storeMissing) {
+								t.Errorf("%s: %v", where, err)
+							}
+							if n == 0 && err == nil && inRecovery(t, g.p) == sum(next) {
+								t.Errorf("%s: nothing was done", where)
+							}
+						} else {
+							_, _, _ = Decide(g)
 						}
-					} else {
-						_, _, _ = Decide(g)
-					}
-					writes := *seen
-					spoilStore(t, g, mode, 0, false) // the power is back, the store is as it was
-					total := 0
-					for ; total < 20; total++ {
-						if readMisc(t, g.p).Message == messageBoot {
-							now := inRecovery(t, g.p)
-							if now == "" {
-								t.Errorf("%s: started without a whole boot image", where)
+						writes := *seen
+						spoilStore(t, g, mode, 0, false) // the power is back, the store is as it was
+						total := 0
+						for ; total < 20; total++ {
+							if readMisc(t, g.p).Message == messageBoot {
+								now := inRecovery(t, g.p)
+								if now == "" {
+									t.Errorf("%s: started without a whole boot image", where)
+									break
+								}
+								starts[now]++
+								setMisc(t, g.p, readMisc(t, g.p).Returns, "")
+							}
+							before := inRecovery(t, g.p)
+							code, why, err := Decide(g)
+							if after := inRecovery(t, g.p); before != "" && after != before && starts[before] == 0 {
+								t.Errorf("%s: %s was taken back without a start", where, short(before))
+							}
+							if code != ExitReturn {
+								if why == "" {
+									t.Errorf("%s: it stays without a reason, %v", where, err)
+								}
 								break
 							}
-							starts[now]++
-							setMisc(t, g.p, readMisc(t, g.p).Returns, "")
 						}
-						before := inRecovery(t, g.p)
-						code, why, err := Decide(g)
-						if after := inRecovery(t, g.p); before != "" && after != before && starts[before] == 0 {
-							t.Errorf("%s: %s was taken back without a start", where, short(before))
+						if total > 9 {
+							t.Errorf("%s: %d starts and no end", where, total)
 						}
-						if code != ExitReturn {
-							if why == "" {
-								t.Errorf("%s: it stays without a reason, %v", where, err)
+						for _, bad := range failedImages(g.p) {
+							if starts[bad] == 0 {
+								t.Errorf("%s: %s counts as failed without a start", where, short(bad))
 							}
-							break
 						}
+						return writes
 					}
-					if total > 9 {
-						t.Errorf("%s: %d starts and no end", where, total)
+					writes := run(0, false)
+					for n := 1; n <= writes; n++ {
+						run(n, false)
+						run(n, true)
 					}
-					for _, bad := range failedImages(g.p) {
-						if starts[bad] == 0 {
-							t.Errorf("%s: %s counts as failed without a start", where, short(bad))
-						}
-					}
-					return writes
-				}
-				writes := run(0, false)
-				for n := 1; n <= writes; n++ {
-					run(n, false)
-					run(n, true)
-				}
+				})
 			}
 		}
 	}

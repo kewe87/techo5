@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -222,9 +224,10 @@ var fetchRelease = update.FetchRelease
 func (g *Guard) Fetch(ctx context.Context, kind string, progress func(float32)) (Firmware, error) {
 	m, err := fetchRelease(ctx, releaseKey)
 	if err != nil {
-		return Firmware{}, err
+		return Firmware{}, fault(err)
 	}
-	return g.load(ctx, m, kind, func(raw string) (string, error) { return raw, nil }, progress)
+	fw, err := g.load(ctx, m, kind, func(raw string) (string, error) { return raw, nil }, progress)
+	return fw, fault(err)
 }
 
 // load downloads a signed manifest's file of a kind, its address put through at first, and looks at it.
@@ -264,9 +267,13 @@ func (g *Guard) load(ctx context.Context, m update.Manifest, kind string, at fun
 }
 
 // Install puts firmware that Take or Fetch checked in its place, and says what was done as a key of the
-// page's words. The file is gone afterwards.
+// page's words. The file is gone once that worked; until then it can be tried again.
 func (g *Guard) Install(ctx context.Context, fw Firmware) (done string, err error) {
-	defer g.Unstage(fw.file)
+	defer func() {
+		if err == nil {
+			g.Unstage(fw.file)
+		}
+	}()
 	if fw.Kind == KindSystem {
 		if _, err := g.InstallRootfs(ctx, fw.file, fw.Sum); err != nil {
 			return "", err
@@ -283,11 +290,18 @@ func (g *Guard) Install(ctx context.Context, fw Firmware) (done string, err erro
 	return "done_boot", nil
 }
 
-// Sweep removes what an earlier run left half received.
+// Sweep removes what an earlier run left: a file half received, or one that was checked and that nothing knows
+// of any more. A download's own unfinished file has a longer name (update.Download).
 func (g *Guard) Sweep() {
-	for _, name := range []string{"rescue-upload", "rescue-prev"} {
-		g.Unstage(filepath.Join(g.p.Store, incoming, name))
-		g.Unstage(filepath.Join(g.p.Run, incoming, name))
+	for _, dir := range []string{filepath.Join(g.p.Store, incoming), filepath.Join(g.p.Run, incoming)} {
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			for _, name := range []string{path.Base(stageName), "rescue-prev", "rescue-" + KindSystem, "rescue-" + KindBoot} {
+				if n := f.Name(); n == name || strings.HasPrefix(n, name+".") {
+					g.Unstage(filepath.Join(dir, n))
+				}
+			}
+		}
 	}
 }
 
