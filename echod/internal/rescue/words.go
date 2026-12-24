@@ -129,9 +129,14 @@ var words = map[string][2]string{
 	"offer_system": {"Load the system", "System laden"},
 	"offer_boot":   {"Load the boot image", "Boot-Image laden"},
 
-	"upload_manifest": {"The release's manifest.json", "manifest.json der Version"},
-	"upload_sig":      {"Its signature, manifest.json.sig", "Die Signatur dazu, manifest.json.sig"},
-	"upload_file":     {"The system (.tar.gz) or the boot image (.img)", "Das System (.tar.gz) oder das Boot-Image (.img)"},
+	"upload": {"Files of a release", "Dateien einer Version"},
+	"upload_text": {
+		"Choose three files together: manifest.json, manifest.json.sig, and the system (.tar.gz) or the boot image (.img).",
+		"Drei Dateien zusammen auswählen: manifest.json, manifest.json.sig und das System (.tar.gz) oder das Boot-Image (.img).",
+	},
+	"upload_manifest": {"the manifest, manifest.json", "das Manifest, manifest.json"},
+	"upload_sig":      {"its signature, manifest.json.sig", "die Signatur dazu, manifest.json.sig"},
+	"upload_file":     {"the system (.tar.gz) or the boot image (.img)", "das System (.tar.gz) oder das Boot-Image (.img)"},
 	"upload_go":       {"Upload and check", "Hochladen und prüfen"},
 
 	"ready":         {"Ready to install", "Bereit zum Installieren"},
@@ -224,6 +229,8 @@ var words = map[string][2]string{
 	"err_gone":     {"There is nothing waiting to be installed any more.", "Es wartet nichts mehr auf die Installation."},
 	"err_wifi":     {"A network needs a name, and its password has at least 8 characters.", "Ein Netzwerk braucht einen Namen, und sein Passwort hat mindestens 8 Zeichen."},
 	"err_upload":   {"The upload did not arrive whole. Please choose all three files again.", "Der Upload ist nicht vollständig angekommen. Bitte alle drei Dateien erneut auswählen."},
+	"err_missing":  {"The upload is not complete. Choose all three files together. This was missing:", "Der Upload ist nicht vollständig. Bitte alle drei Dateien zusammen auswählen. Das hat gefehlt:"},
+	"err_twice":    {"Two of the files are of the same kind. Choose one manifest, its signature, and one system or boot image.", "Zwei der Dateien sind von derselben Art. Bitte ein Manifest, seine Signatur und ein System oder Boot-Image auswählen."},
 	"err_fetch":    {"The download did not work.", "Das Laden hat nicht geklappt."},
 	"err_link":     {"Loading from the link did not work.", "Das Laden vom Link hat nicht geklappt."},
 	"err_link_bad": {

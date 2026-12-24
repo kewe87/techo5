@@ -122,8 +122,8 @@ func (v *visit) send(token string, manifest, sig, file []byte) (int, string) {
 	for _, f := range []struct {
 		name string
 		b    []byte
-	}{{"manifest", manifest}, {"sig", sig}, {"file", file}} {
-		p, err := w.CreateFormFile(f.name, f.name)
+	}{{"manifest.json", manifest}, {"manifest.json.sig", sig}, {"file", file}} {
+		p, err := w.CreateFormFile("files", f.name)
 		if err != nil {
 			v.t.Fatal(err)
 		}

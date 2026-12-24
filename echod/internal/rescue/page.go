@@ -30,7 +30,7 @@ section{border:1px solid var(--line);border-radius:12px;padding:1rem}
 section>:last-child{margin-bottom:0}
 .banner{margin-top:1rem;border:1px solid var(--accent);border-left-width:4px;border-radius:12px;padding:.8rem 1rem}
 .banner.bad{border-color:var(--bad)}.banner.good{border-color:var(--ok)}.banner>:last-child{margin-bottom:0}
-label{display:block;margin:0 0 .8rem}label>span{display:block;font-size:.9rem;color:var(--dim);margin-bottom:.25rem}
+ul{margin:0 0 .8rem;padding-left:1.2rem}label{display:block;margin:0 0 .8rem}label>span{display:block;font-size:.9rem;color:var(--dim);margin-bottom:.25rem}
 input,select{font:inherit;width:100%;min-height:2.75rem;padding:.5rem .75rem;border:1px solid var(--edge);border-radius:8px;background:var(--field);color:var(--text)}
 input[type=file]{padding:.6rem .75rem}
 button,.btn{display:inline-block;font:inherit;font-weight:600;min-height:2.75rem;padding:.6rem 1.2rem;border:1px solid var(--accent);border-radius:999px;background:var(--accent);color:var(--bg);cursor:pointer;text-decoration:none}
@@ -154,6 +154,13 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 			class = "banner bad"
 		}
 		v.add(`<div class="`, class, `" role="status"><p>`, v.t(n.key), `</p>`)
+		if have != nil && len(n.list) > 0 {
+			v.add(`<ul>`)
+			for _, key := range n.list {
+				v.add(`<li>`, v.t(key), `</li>`)
+			}
+			v.add(`</ul>`)
+		}
 		if n.detail != "" && have != nil {
 			v.add(`<p class="note">`, esc(general(n.detail)), `</p>`)
 		}
@@ -275,10 +282,8 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 			`<p class="note">`, v.t("link_text"), `</p><button class="quiet"`, off, `>`, v.t("link_go"), `</button></form>`)
 	}
 	v.add(`<form method="post" action="/upload" enctype="multipart/form-data"><input type="hidden" name="token" value="`, esc(v.token), `">`,
-		v.field("upload_manifest", `<input type="file" name="manifest" required>`),
-		v.field("upload_sig", `<input type="file" name="sig" required>`),
-		v.field("upload_file", `<input type="file" name="file" required>`),
-		`<button class="quiet">`, v.t("upload_go"), `</button></form></section>`)
+		v.field("upload", `<input type="file" name="files" multiple required>`),
+		`<p class="note">`, v.t("upload_text"), `</p><button class="quiet">`, v.t("upload_go"), `</button></form></section>`)
 
 	if storeErr == nil {
 		v.add(`<section><h2>`, v.t("prev"), `</h2>`)

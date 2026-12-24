@@ -12,7 +12,6 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -71,9 +70,11 @@ type misses struct {
 	until time.Time
 }
 
-// note is how the last thing ended: a key of the page's words, and an error's own text below it.
+// note is how the last thing ended: a key of the page's words, more of them as a list behind it, and an
+// error's own text below.
 type note struct {
 	key, detail string
+	list        []string
 	bad         bool
 }
 
@@ -159,6 +160,9 @@ func (s *Server) end(key string, err error) {
 		text := redact.URLSecrets(err.Error())
 		slog.Error("rescue: failed", "what", was, "err", text)
 		s.note = note{key: failure(err, was), detail: text, bad: true}
+		if gone, ok := err.(missing); ok {
+			s.note = note{key: "err_missing", list: gone, bad: true}
+		}
 		s.Ring.Show(LightFault)
 		return
 	}
@@ -189,6 +193,7 @@ func failure(err error, what string) string {
 		{errNoRelease, "err_link_none"},
 		{errNoneHere, "err_none_here"},
 		{errReach, "err_link_reach"},
+		{errTwice, "err_twice"},
 	} {
 		if errors.Is(err, k.err) {
 			return k.key
@@ -445,8 +450,7 @@ func (s *Server) wifi(w http.ResponseWriter, r *http.Request) {
 	s.say(w, r, http.StatusOK, note{key: "joining"})
 }
 
-// upload takes a release's manifest, its signature and one file it names. The form's parts come in the order
-// the page has them, the large one last, and that is written away as it arrives.
+// upload takes a release's manifest, its signature and one file it names (Guard.receive).
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if kind != "multipart/form-data" {
@@ -460,30 +464,17 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, http.StatusBadRequest, "err_upload")
 		return
 	}
-	have := map[string][]byte{}
-	var file *multipart.Part
-	for file == nil {
-		p, err := parts.NextPart()
-		if err != nil {
-			s.refuse(w, r, http.StatusBadRequest, "err_upload")
-			return
-		}
-		name := p.FormName()
-		if name != "token" && !tokenRight(r, string(have["token"])) {
-			w.Header().Set("Connection", "close")
-			s.refuse(w, r, http.StatusForbidden, "err_token")
-			return
-		}
-		if name == "file" {
-			file = p
-			break
-		}
-		b, err := io.ReadAll(io.LimitReader(p, small+1))
-		if err != nil || len(b) > small || len(have) > 4 {
-			s.refuse(w, r, http.StatusBadRequest, "err_upload")
-			return
-		}
-		have[name] = b
+	// The token first, before anything is taken in.
+	p, err := parts.NextPart()
+	if err != nil {
+		s.refuse(w, r, http.StatusBadRequest, "err_upload")
+		return
+	}
+	token, err := io.ReadAll(io.LimitReader(p, 1<<10))
+	if err != nil || p.FormName() != "token" || !tokenRight(r, string(token)) {
+		w.Header().Set("Connection", "close")
+		s.refuse(w, r, http.StatusForbidden, "err_token")
+		return
 	}
 	if !s.begin("upload") {
 		w.Header().Set("Connection", "close")
@@ -494,7 +485,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	done := errors.New("rescue: it stopped halfway")
 	defer func() { s.end("staged", done) }()
 	var fw Firmware
-	if fw, done = s.Guard.Take(have["manifest"], have["sig"], file); done == nil {
+	if fw, done = s.Guard.receive(parts); done == nil {
 		s.mu.Lock()
 		s.staged = &fw
 		s.mu.Unlock()

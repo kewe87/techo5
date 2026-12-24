@@ -87,28 +87,71 @@ const stageName = incoming + "/rescue-upload"
 // Take reads the file a signed manifest covers from r and keeps it to be installed. Nothing of it is in memory
 // but the piece being written, and no more is read than the largest file the manifest has for this device.
 func (g *Guard) Take(manifest, sig []byte, r io.Reader) (Firmware, error) {
-	m, err := update.ReadSigned(releaseKey, manifest, sig)
-	if err != nil {
-		return Firmware{}, fmt.Errorf("%w: %w", errManifest, err)
-	}
-	want := wanted(m, g.p.Board)
-	store := exists(filepath.Join(g.p.Store, storeMarker))
-	var most int64
-	for hash, fw := range want {
-		if fw.Kind == KindSystem && !store {
-			delete(want, hash) // it would have nowhere to go; a boot image can wait in memory
-			continue
-		}
-		if fw.Size <= fw.most() {
-			most = max(most, fw.Size)
-		}
-	}
-	if most == 0 {
-		return Firmware{}, fmt.Errorf("%w: %s names none this device can take now", errFile, m.Version)
-	}
-	f, file, err := g.Stage(stageName, true)
+	m, want, err := g.takes(manifest, sig)
 	if err != nil {
 		return Firmware{}, err
+	}
+	var most int64
+	for _, fw := range want {
+		most = max(most, fw.Size)
+	}
+	h, err := g.hold(r, most)
+	if err != nil {
+		return Firmware{}, err
+	}
+	return g.match(h, m, want)
+}
+
+// takeHeld is Take for a file that came before its manifest. It is gone when it is refused.
+func (g *Guard) takeHeld(manifest, sig []byte, h held) (Firmware, error) {
+	m, want, err := g.takes(manifest, sig)
+	if err != nil {
+		g.Unstage(h.file)
+		return Firmware{}, err
+	}
+	return g.match(h, m, want)
+}
+
+// takes is a signed manifest, and the files of it that this device can take now, by their hash.
+func (g *Guard) takes(manifest, sig []byte) (update.Manifest, map[string]Firmware, error) {
+	m, err := update.ReadSigned(releaseKey, manifest, sig)
+	if err != nil {
+		return m, nil, fmt.Errorf("%w: %w", errManifest, err)
+	}
+	want := wanted(m, g.p.Board)
+	for hash, fw := range want {
+		// A system would have nowhere to go without a store; a boot image can wait in memory.
+		if fw.Kind == KindSystem && !g.stored() || fw.Size > fw.most() {
+			delete(want, hash)
+		}
+	}
+	if len(want) == 0 {
+		return m, nil, fmt.Errorf("%w: %s names none this device can take now", errFile, m.Version)
+	}
+	return m, want, nil
+}
+
+func (g *Guard) stored() bool { return exists(filepath.Join(g.p.Store, storeMarker)) }
+
+// held is a file that was received, and nothing more is known of than this.
+type held struct {
+	file, sum string
+	size      int64
+}
+
+// holds is the most that is held of a file nothing is known of yet.
+func (g *Guard) holds() int64 {
+	if g.stored() {
+		return maxSystem
+	}
+	return maxImage
+}
+
+// hold writes a file away as it arrives, and at most one byte more than it may have.
+func (g *Guard) hold(r io.Reader, most int64) (held, error) {
+	f, file, err := g.Stage(stageName, true)
+	if err != nil {
+		return held{}, err
 	}
 	defer f.Close()
 	h := sha256.New()
@@ -118,14 +161,19 @@ func (g *Guard) Take(manifest, sig []byte, r io.Reader) (Firmware, error) {
 	}
 	if err != nil {
 		g.Unstage(file)
-		return Firmware{}, fmt.Errorf("rescue: receiving the file: %w", err)
+		return held{}, fmt.Errorf("rescue: receiving the file: %w", err)
 	}
-	fw, ok := want[hexSum(h)]
-	if !ok || n != fw.Size {
-		g.Unstage(file)
+	return held{file, hexSum(h), n}, nil
+}
+
+// match is the file a manifest names with what was received.
+func (g *Guard) match(h held, m update.Manifest, want map[string]Firmware) (Firmware, error) {
+	fw, ok := want[h.sum]
+	if !ok || h.size != fw.Size {
+		g.Unstage(h.file)
 		return Firmware{}, fmt.Errorf("%w: %s names no file with its contents", errFile, m.Version)
 	}
-	fw.file = file
+	fw.file = h.file
 	return g.ready(fw, m)
 }
 
