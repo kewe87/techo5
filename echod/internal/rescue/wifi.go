@@ -346,12 +346,3 @@ func apConfig(ctrl, ssid, password string) string {
 		"\tkey_mgmt=WPA-PSK\n\tproto=RSN\n\tpairwise=CCMP\n\tgroup=CCMP\n\tpsk=%s\n}\n",
 		ctrl, hex.EncodeToString([]byte(ssid)), pskOf(ssid, password))
 }
-
-// apName is the device's own network: TECHO5-Rescue- and the last four digits of its Wi-Fi address.
-func apName(mac string) string {
-	digits := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(mac), ":", ""))
-	if len(digits) < 4 {
-		return "TECHO5-Rescue"
-	}
-	return "TECHO5-Rescue-" + digits[len(digits)-4:]
-}

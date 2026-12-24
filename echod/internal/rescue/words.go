@@ -18,7 +18,6 @@ func say(lang int, key string) string {
 }
 
 var words = map[string][2]string{
-	"title": {"TECHO5 rescue system", "TECHO5-Rettungssystem"},
 	"intro": {
 		"This is a small second system on the device. It is here to get TECHO5 running again, and it changes nothing by itself.",
 		"Das ist ein kleines zweites System auf dem Gerät. Es hilft, TECHO5 wieder zum Laufen zu bringen, und ändert von sich aus nichts.",

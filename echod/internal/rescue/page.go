@@ -135,8 +135,9 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 	if have != nil && job != "" && r.Method == http.MethodGet {
 		v.add(`<meta http-equiv="refresh" content="3">`)
 	}
-	v.add(`<title>`, v.t("title"), `</title><style nonce="`, nonce, `">`, style, `</style></head><body><div class="wrap"><header><h1>`,
-		v.t("title"), `</h1><a href="/?lang=`, other, `" lang="`, other, `">`, name, `</a></header>`)
+	called := esc(s.Conn.Name)
+	v.add(`<title>`, called, `</title><style nonce="`, nonce, `">`, style, `</style></head><body><div class="wrap"><header><h1>`,
+		called, `</h1><a href="/?lang=`, other, `" lang="`, other, `">`, name, `</a></header>`)
 
 	if n.key != "" {
 		class := "banner good"

@@ -33,6 +33,9 @@ type Paths struct {
 	// Password is the file with this device's password, made with its rescue image.
 	Password string
 
+	// Name is the file with another name for this system than defaultName. It need not be there.
+	Name string
+
 	// The kernel's network devices, the light ring and the Wi-Fi driver's control node.
 	Net, Ring, WmtWifi string
 
@@ -61,6 +64,7 @@ func DefaultPaths(root string) Paths {
 		Data:     at("/data"),
 		Run:      at("/run/techo5-rescue"),
 		Password: at("/etc/techo5/rescue-password"),
+		Name:     at("/etc/techo5/rescue-name"),
 		Net:      at("/sys/class/net"),
 		Ring:     at("/sys/bus/i2c/devices/0-003f"),
 		WmtWifi:  at("/dev/wmtWifi"),

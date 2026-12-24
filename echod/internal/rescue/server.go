@@ -615,7 +615,7 @@ func (s *Server) downloadLog(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="techo5-rescue.log"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="rescue.log"`)
 	_, _ = io.WriteString(w, s.Log.Report(head, map[string]string{"misc": crumbs(s.Guard.p.Misc)}, s.Guard.p.Logs))
 }
 

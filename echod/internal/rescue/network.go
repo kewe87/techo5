@@ -50,6 +50,7 @@ type Connection struct {
 	Log      *Log
 	Light    func(Light)
 	Password string // of the device's own network; without one there is none, never an open one
+	Name     string // what this system is called (ReadName), in that network's name and on the page
 
 	// Busy is whether something is going on that must not lose its network.
 	Busy func() bool
@@ -69,7 +70,7 @@ type Connection struct {
 // NewConnection is a Connection with the device's times.
 func NewConnection(h Host, g *Guard, l *Log, password string) *Connection {
 	return &Connection{
-		Host: h, Guard: g, Log: l, Password: password,
+		Host: h, Guard: g, Log: l, Password: password, Name: ReadName(g.p),
 		Light: func(Light) {}, Busy: func() bool { return false }, Serve: serveClients,
 		JoinFor: 3 * time.Minute, APFor: 10 * time.Minute, APStart: 20 * time.Second, Poll: time.Second,
 		want: make(chan Network, 1),
@@ -315,7 +316,7 @@ func (c *Connection) lease(everyone bool) (Proc, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"-f", "-i", station, "-s", script, "-t", "8", "-T", "3", "-A", "5", "-x", "hostname:techo5-rescue"}
+	args := []string{"-f", "-i", station, "-s", script, "-t", "8", "-T", "3", "-A", "5", "-x", "hostname:rescue-mode"}
 	if everyone {
 		args = append(args, "-B")
 	}
@@ -367,7 +368,7 @@ func (c *Connection) own(ctx context.Context, again bool) (*Network, error) {
 		slog.Warn("wifi: this kernel lacks the driver's access point fix; a Wi-Fi 6 phone may crash it")
 	}
 	mac, _ := os.ReadFile(filepath.Join(p.Net, station, "address"))
-	name := apName(string(mac))
+	name := apName(c.Name, string(mac))
 	ctrl, err := c.Guard.RunDir("ap")
 	if err != nil {
 		return nil, err

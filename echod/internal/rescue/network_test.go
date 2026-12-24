@@ -269,7 +269,7 @@ func TestOwnNetworkWhenNoneIsInReach(t *testing.T) {
 		t.Error("it gave up on the known network early")
 	}
 	s := c.Status()
-	if s.SSID != "TECHO5-Rescue-BEEF" || s.Address != apAddress {
+	if s.SSID != "Rescue-Mode-BEEF" || s.Address != apAddress {
 		t.Errorf("status %+v", s)
 	}
 	n := networksIn(a.apConf)
