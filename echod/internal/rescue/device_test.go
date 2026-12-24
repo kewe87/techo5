@@ -133,8 +133,9 @@ func testTree(board string) []byte {
 	word(9)
 	const head = 56 // the header and an empty list of reserved memory
 	h := make([]byte, head)
-	for i, v := range []int{treeMagic, head + len(s) + len(strs), head, head + len(s), 40, 17, 16, 0, len(strs), len(s)} {
-		be.PutUint32(h[4*i:], uint32(v))
+	be.PutUint32(h, treeMagic)
+	for i, v := range []int{head + len(s) + len(strs), head, head + len(s), 40, 17, 16, 0, len(strs), len(s)} {
+		be.PutUint32(h[4*i+4:], uint32(v))
 	}
 	return append(append(h, s...), strs...)
 }
