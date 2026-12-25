@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+// The factory's microphone gains are fields like any other, in /proc/idme on Amazon's kernels and only in
+// the device tree on Linux 6.1, where the value ends in a NUL.
+func TestReadIDMEMicrophoneCalibration(t *testing.T) {
+	for _, path := range []string{"/proc/idme/miccal.6", "/proc/device-tree/idme/miccal.6/value"} {
+		got, err := readIDME("miccal.6", func(p string) ([]byte, error) {
+			if p == path {
+				return []byte("16691\x00"), nil
+			}
+			return nil, os.ErrNotExist
+		})
+		if err != nil || string(got) != "16691\x00" {
+			t.Errorf("%s: got %q, %v", path, got, err)
+		}
+	}
+}
+
 func TestReadIDMEKernelInterfaces(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

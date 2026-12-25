@@ -92,6 +92,10 @@ type Source struct {
 	mixer  Mixer
 	mixing config.Mixing
 
+	// cal is the factory's per-microphone gains (boardCalibration), taken when the device is opened;
+	// read under mu with the mixer.
+	cal []int32
+
 	// cancel belongs to the reader alone. canceling is the switch, which anything may set, and is read
 	// under mu with the mixer.
 	cancel    *canceller
@@ -273,12 +277,15 @@ func (s *Source) open() error {
 		return fmt.Errorf("mic: opening capture: %w", err)
 	}
 
+	cal := boardCalibration()
+
 	s.mu.Lock()
 	if s.aspStopped {
 		s.mu.Unlock()
 		_ = pcm.Close()
 		return context.Canceled
 	}
+	s.cal = cal
 	s.devMu.Lock()
 	s.pcm = pcm
 	s.devMu.Unlock()
@@ -535,6 +542,11 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// The recent history is kept whether or not anyone is listening: a wake word is only recognized
 	// once it has been said, so by the time a turn starts, the words after it are already past.
 	mics := Decode(raw)
+	// The factory's gains, for a mix of several. raw stays as captured: the raw listeners, the dumps and
+	// an external helper, which may apply them itself, get what the converters gave.
+	if combines(s.mixer) {
+		calibrate(mics, s.cal)
+	}
 	frame := mixFrame(s.mixer, raw, mics)
 
 	// While something is playing, an echo canceled fixed path replaces the mix (cancelInput): the filter
