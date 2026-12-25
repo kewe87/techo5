@@ -24,8 +24,8 @@ func TestLaserTakesOnlyItsOwnAssets(t *testing.T) {
 	if got := rootfsArch(); got != "arm-laser" {
 		t.Fatalf("laser rootfsArch is %q, want arm-laser", got)
 	}
-	if got := Stable.URL(); !strings.Contains(got, "/techo5-dot/releases/") {
-		t.Errorf("laser stable channel URL is %q, want techo5-dot releases", got)
+	if got := Stable.URL(); !strings.HasPrefix(got, "https://github.com/kewe87/reverbox/releases/") {
+		t.Errorf("laser stable channel URL is %q, want reverbox releases", got)
 	}
 
 	bin := func(key, hexChar string) Binary {

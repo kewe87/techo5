@@ -3466,8 +3466,8 @@ update card and its Install button work as before.
    tools/mirror-release.sh v1.6.73 /srv/www/techo5
    ```
 
-   For an Echo Spot or an Echo Dot, add its repository at the end: `HuskerMinion/techo5-spot` or
-   `HuskerMinion/techo5-dot`.
+   For an Echo Spot or an Echo Dot build, add its repository at the end: `HuskerMinion/techo5-spot` or
+   `kewe87/reverbox`.
 2. Serve that folder with any web server, such as nginx.
 3. On the setup page, under **Updates**, type its address in **Update from**, for example
    `http://nas.local/techo5/`, and save.

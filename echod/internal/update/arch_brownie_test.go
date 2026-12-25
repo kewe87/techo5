@@ -34,8 +34,8 @@ func TestBrownieTakesOnlyItsOwnAssets(t *testing.T) {
 	if !Published() {
 		t.Fatal("brownie build reports Published() == false")
 	}
-	if got := Stable.URL(); !strings.Contains(got, "/techo5-dot/releases/") {
-		t.Errorf("brownie stable channel URL is %q, want techo5-dot releases", got)
+	if got := Stable.URL(); !strings.HasPrefix(got, "https://github.com/kewe87/reverbox/releases/") {
+		t.Errorf("brownie stable channel URL is %q, want reverbox releases", got)
 	}
 
 	bin := func(key, hexChar string) Binary {
