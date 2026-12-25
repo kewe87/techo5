@@ -191,7 +191,8 @@ func (r *Ring) Show(l Light) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.taken {
-		// The kernel animates the ring until it is told not to.
+		// The kernel animates the ring until it is told not to. led_current is Amazon's 3.18 driver's: the one
+		// of Linux 6.1 has none and writes at full current already.
 		_ = r.g.PutRing("boot_animation", "0")
 		_ = r.g.PutRing("led_current", "0")
 		r.taken = true

@@ -104,6 +104,11 @@ func TestImageFits(t *testing.T) {
 	if sure, err := fits("other trees", testImage("mt8163-next", 1, 50000)); err != nil || sure {
 		t.Errorf("trees unlike the rescue system's: %v, %v", sure, err)
 	}
+	// Unless they are known as this board's, as a 3.18 image's are to a rescue system on Linux 6.1.
+	knowTree(t, testTree("mt8163-ours"), "radar")
+	if sure, err := fits("known trees of this board", testImage("mt8163-ours", 1, 50000)); err != nil || !sure {
+		t.Errorf("trees known as this board's: %v, %v", sure, err)
+	}
 }
 
 // knowTree has a tree known as a board's for a test.

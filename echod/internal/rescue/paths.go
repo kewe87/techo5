@@ -70,7 +70,8 @@ type Paths struct {
 	Input, InputClass string
 
 	// Logs are what else goes into the log a person downloads: this program's earlier runs, as the init keeps
-	// them, and the kernel's messages of the start before.
+	// them, and the kernel's messages of the start before, where the kernel has them: Amazon's 3.18 in
+	// /proc/last_kmsg, Linux 6.1 in pstore (the init mounts it).
 	Logs []string
 
 	// Board is the device's code name, under which a release has its boot image.
@@ -96,8 +97,9 @@ func DefaultPaths(root string) Paths {
 		Resolv:     at("/etc/resolv.conf"),
 		Input:      at("/dev/input"),
 		InputClass: at("/sys/class/input"),
-		Logs:       []string{at("/data/techo5-linux/rescue.log"), at("/proc/last_kmsg")},
-		Board:      "radar",
+		Logs: []string{at("/data/techo5-linux/rescue.log"), at("/proc/last_kmsg"),
+			at("/sys/fs/pstore/console-ramoops-0"), at("/sys/fs/pstore/dmesg-ramoops-0")},
+		Board: "radar",
 	}
 }
 
