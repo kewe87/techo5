@@ -64,6 +64,17 @@ func ChimeLength(slot int, followUp bool) time.Duration {
 	return speaker.Audible(speaker.WakeTone(toneFor(slot, followUp)), !config.Get().Microphone.Cancel)
 }
 
+// OwnChimeLength is how long the sound is to be heard where it is a recording of the owner's own: to
+// the end of its fade, canceller or not, since what the canceller leaves of a voice is still words to
+// speech-to-text. ok is false for the device's own sounds, and where the turn plays none.
+func OwnChimeLength(slot int, followUp bool) (length time.Duration, ok bool) {
+	notes := speaker.WakeTone(toneFor(slot, followUp))
+	if !Tones(slot, followUp) || !speaker.Recorded(notes) {
+		return 0, false
+	}
+	return speaker.Audible(notes, true), true
+}
+
 // Delivery is how a slot's reply should reach the device.
 func Delivery(slot int) config.Delivery { return saved(slot).Delivery }
 

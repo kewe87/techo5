@@ -1791,7 +1791,11 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			history = sinceChime(history, max(c.now().Sub(n.chimed), 0))
 		}
 	}
-	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, replyHold, n.chimed, preAudio)
+	var woke time.Time
+	if n.woke {
+		woke = n.at
+	}
+	c.startAudio(slot, n.followUp, hadAudio(n), history, afterAsk, replyHold, n.chimed, woke, preAudio)
 	// The phrase is logged for a follow-up too, because it is what chose the pipeline — not because
 	// anyone said it.
 	switch {
@@ -2580,7 +2584,7 @@ func (c *conversation) ringSamples() int {
 // the tail of history since a confirmed candidate was asked about (#832), zero otherwise; replyHold
 // is how long live frames must wait for a preceding reply or announcement to clear (#960). preAudio
 // is non-nil when start already took history and subscribed to live frames ahead of the start request.
-func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+func (c *conversation) startAudio(slot int, followUp, continued bool, history, afterAsk, replyHold time.Duration, chimed, woke time.Time, preAudio *preOpenedAudio) {
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -2608,7 +2612,7 @@ func (c *conversation) startAudio(slot int, followUp, continued bool, history, a
 		}
 		defer streams.Done()
 		defer listened()
-		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, replyHold, chimed, preAudio)
+		c.stream(ctx, be, slot, followUp, continued, id, history, afterAsk, replyHold, chimed, woke, preAudio)
 	})
 }
 
@@ -2633,7 +2637,7 @@ func hadAudio(n nextTurn) bool { return n.continued && !n.confirmed }
 
 // stream sends microphone frames until it is told to stop. chimed is when the wake sound played, for a
 // turn whose wake word chimed as it was heard (#727), zero for one that chimed as it opened.
-func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, afterAsk, replyHold time.Duration, chimed time.Time, preAudio *preOpenedAudio) {
+func (c *conversation) stream(ctx context.Context, be backend, slot int, followUp, continued bool, id string, history, afterAsk, replyHold time.Duration, chimed, woke time.Time, preAudio *preOpenedAudio) {
 	var (
 		frames      <-chan []int16
 		pre         []int16
@@ -2665,9 +2669,18 @@ func (c *conversation) stream(ctx context.Context, be backend, slot int, followU
 		slog.Debug("turn: wake sound played at the word", "chimed_ms_ago", ago.Milliseconds(),
 			"queued_ms_ago", queued.Milliseconds(), "output_ms", speaker.Get().Latency().Milliseconds())
 	}
+	// Likewise how long before the end of the history the wake word was heard.
+	heard := time.Duration(-1)
+	if !woke.IsZero() {
+		if at.IsZero() {
+			heard = max(time.Since(woke), 0)
+		} else {
+			heard = max(at.Sub(woke), 0)
+		}
+	}
 	hold := holdsForTone(slot, followUp)
 	slog.Info("turn: wake sound", "tone", wakeword.Tones(slot, followUp), "held", hold, "history_ms", len(pre)*1000/mic.Rate)
-	c.pumpAudioChime(ctx, be, slot, followUp, continued, hold, id, ago, afterAsk, replyHold, pre, wakeSamples, lv, hasLV, chimePlayed, frames)
+	c.pumpHeard(ctx, be, slot, followUp, continued, hold, id, ago, heard, afterAsk, replyHold, pre, wakeSamples, lv, hasLV, chimePlayed, frames)
 }
 
 // captureLag is how far behind the room the newest frame of the history is when it is handed out: up to
@@ -2872,6 +2885,100 @@ func (s *saidCheck) watch(frame []int16) bool {
 	return false
 }
 
+// talkWindow is how much audio right before a recorded wake sound begins says whether someone is still
+// talking, in two halves that both have to be loud: long enough to span the gap between two syllables,
+// and a click or the last of one syllable is not enough.
+const talkWindow = 160 * time.Millisecond
+
+// talkWordOver is how long after the wake word was heard the word itself is taken to be over: an engine
+// reports a word about as it ends, and its last syllable must not count as someone carrying on.
+const talkWordOver = 150 * time.Millisecond
+
+// talkWord is how much of the audio ahead of that moment a turn has to hold: the end of the wake word is
+// the only level it has for whoever is talking.
+const talkWord = 200 * time.Millisecond
+
+// talkOff is how far below the loudest window ahead of the sound still counts as talking: where the
+// end-of-speech detector takes someone to have stopped.
+var talkOff = endpoint.Default.Off
+
+// ownMargin is how far ahead of where a recorded wake sound is placed it is already kept out: the place
+// is an estimate, and someone waiting for the sound loses nothing by it.
+const ownMargin = 40 * time.Millisecond
+
+// stillTalking reports whether someone was still talking as a recorded wake sound began. before is the
+// turn's audio up to then, and word where in it the wake word was heard, negative for a turn no word
+// opened. It says no wherever the audio cannot tell, and the sound is then kept out.
+func stillTalking(before []int16, word int) bool {
+	n := samplesIn(talkWindow)
+	if word < samplesIn(talkWord) || len(before)-n < word+samplesIn(talkWordOver) {
+		return false
+	}
+	level := func(s []int16) float64 {
+		var sum float64
+		for _, v := range s {
+			sum += float64(v) * float64(v)
+		}
+		return math.Sqrt(sum / float64(len(s)))
+	}
+	var peak float64
+	for i := 0; i+n/2 <= len(before); i += n / 2 {
+		peak = max(peak, level(before[i:i+n/2]))
+	}
+	last := before[len(before)-n:]
+	return level(last[:n/2]) > talkOff*peak && level(last[n/2:]) > talkOff*peak
+}
+
+// ownTone keeps a wake sound that is a recording of the owner's own out of what is sent. The canceller
+// takes a tone out well enough, but what it leaves of a voice is still words to speech-to-text. Places
+// are in samples of the turn's audio, the history and the live frames counted as one.
+type ownTone struct {
+	length time.Duration // how long it is to be heard, and the speaker's tail
+	word   int           // where the wake word was heard, negative for a turn no word opened
+
+	at       int     // how much of the turn's audio has gone by
+	before   []int16 // all of it, until the sound is judged
+	placed   bool    // from and to say where the sound is
+	judged   bool    // whether someone was talking over its start has been decided
+	from, to int     // what is kept out; empty for someone still talking
+}
+
+// place puts the start of the sound at from.
+func (o *ownTone) place(from int) {
+	o.placed = true
+	o.from = max(from-samplesIn(ownMargin), 0)
+	o.to = max(from+samplesIn(o.length), 0)
+}
+
+// split takes the next of the turn's audio and returns what of it came ahead of the sound and what
+// followed it; what is in neither is kept out.
+func (o *ownTone) split(s []int16) (ahead, after []int16) {
+	start := o.at
+	o.at += len(s)
+	if !o.judged {
+		if !o.placed || o.at <= o.from {
+			o.before = append(o.before, s...)
+			return s, nil
+		}
+		o.judged = true
+		o.before = append(o.before, s[:max(o.from-start, 0)]...)
+		if stillTalking(o.before, o.word) {
+			slog.Info("turn: still talking as the recorded wake sound began, sending it all")
+			o.from, o.to = 0, 0
+		} else if o.to > o.from {
+			slog.Info("turn: keeping the recorded wake sound out", "ms", (o.to-o.from)*1000/mic.Rate)
+		}
+		o.before = nil
+	}
+	if o.to <= o.from {
+		return s, nil
+	}
+	return s[:min(max(o.from-start, 0), len(s))], s[min(max(o.to-start, 0), len(s)):]
+}
+
+// cutting reports whether part of the turn's audio is kept out.
+func (o *ownTone) cutting() bool { return o != nil && o.judged && o.to > o.from }
+
 // toneEnds is how long after a turn opens its wake sound is loud enough to matter to the microphones.
 // A headphone jack asleep when the turn opens plays it that much later (#537).
 func toneEnds(slot int, followUp bool) time.Duration {
@@ -2886,6 +2993,9 @@ func toneEnds(slot int, followUp bool) time.Duration {
 // the turn opens comes after all of the history; one played at the word, while the devices decided
 // which of them answers, is inside it, and what was said after it is history the turn would otherwise
 // drop (without the canceller) or hear while it was still deaf to the sound (with it).
+//
+// A wake sound that is a recording of the owner's own is kept out of what is sent with the canceller on
+// as well (ownTone), unless someone was still talking as it began.
 func (c *conversation) pump(ctx context.Context, be backend, slot int, followUp, continued, hold bool, id string, chimed, afterAsk time.Duration, pre []int16, frames <-chan []int16) {
 	c.pumpAudio(ctx, be, slot, followUp, continued, hold, id, chimed, afterAsk, 0, pre, 0, nil, false, frames)
 }
@@ -2899,6 +3009,12 @@ func (c *conversation) pumpAudio(ctx context.Context, be backend, slot int, foll
 }
 
 func (c *conversation) pumpAudioChime(ctx context.Context, be backend, slot int, followUp, continued, hold bool, id string, chimed, afterAsk, replyHold time.Duration, pre []int16, wakeSamples int, lv *agc.AGC, hasLV bool, chimePlayed <-chan struct{}, frames <-chan []int16) {
+	c.pumpHeard(ctx, be, slot, followUp, continued, hold, id, chimed, -1, afterAsk, replyHold, pre, wakeSamples, lv, hasLV, chimePlayed, frames)
+}
+
+// pumpHeard is pumpAudioChime for a turn whose wake word was heard heard before the end of its history,
+// negative where no word opened it or when is not known.
+func (c *conversation) pumpHeard(ctx context.Context, be backend, slot int, followUp, continued, hold bool, id string, chimed, heard, afterAsk, replyHold time.Duration, pre []int16, wakeSamples int, lv *agc.AGC, hasLV bool, chimePlayed <-chan struct{}, frames <-chan []int16) {
 	buf := make([]byte, 0, mic.FrameSamples*2)
 
 	wakeSamples = min(max(wakeSamples, 0), len(pre))
@@ -2955,6 +3071,33 @@ func (c *conversation) pumpAudioChime(ctx context.Context, be backend, slot int,
 		} else {
 			cmdPre = nil
 		}
+	}
+
+	// A recording of the owner's own is kept out with the canceller on too. A sound that plays as the
+	// turn opens begins the speaker's latency after the history ends, one played at the word is where
+	// chimed has it, and a held one is placed when it plays (chimeNow). The history ahead of it is
+	// sent; the wake word's own audio stays whole whatever it holds. cmdAfter is what of the history
+	// follows the sound.
+	var own *ownTone
+	var cmdAfter []int16
+	var lead time.Duration
+	if length, ok := wakeword.OwnChimeLength(slot, followUp); ok && !hold {
+		lead = speaker.Get().Latency() + captureLag
+		own = &ownTone{length: length + speaker.HardwareTail + speaker.Get().WakeDelay(), word: -1}
+		if c.speakerSinking() {
+			own.length += followUpSinkLag
+		}
+		if heard >= 0 {
+			own.word = len(pre) - samplesIn(heard)
+		}
+		switch {
+		case early:
+			own.place(len(pre) - samplesIn(chimed))
+		case !heldChime:
+			own.place(len(pre) + samplesIn(lead))
+		}
+		own.split(wakePre)
+		cmdPre, cmdAfter = own.split(cmdPre)
 	}
 
 	// End of speech as the device hears it, which ends the turn when the pipeline has not already.
@@ -3046,7 +3189,15 @@ func (c *conversation) pumpAudioChime(ctx context.Context, be backend, slot int,
 			}
 		}
 	}
-	if early && watching {
+	if own.cutting() && watching {
+		// What follows a recorded sound kept out of the history is heard by the fresh detector, as below.
+		feed(cmdPre)
+		if len(cmdAfter) > 0 {
+			heardOut()
+			feed(cmdAfter)
+			cmdPre = append(cmdPre[:len(cmdPre):len(cmdPre)], cmdAfter...)
+		}
+	} else if early && watching {
 		feed(cmdPre[:cmdIn])
 		if cmdIn < len(cmdPre) {
 			heardOut()
@@ -3139,7 +3290,12 @@ func (c *conversation) pumpAudioChime(ctx context.Context, be backend, slot int,
 			if watching {
 				heardOut()
 			}
+			own = nil
 			return
+		}
+		if own != nil {
+			// Heard the speaker's latency from now, after what is still waiting to be read.
+			own.place(own.at + len(frames)*mic.FrameSamples + samplesIn(lead))
 		}
 		end := clock().Add(toneEnds(slot, followUp))
 		if hold {
@@ -3209,6 +3365,18 @@ func (c *conversation) pumpAudioChime(ctx context.Context, be backend, slot int,
 				case <-chimePlayed:
 					chimeNow()
 				default:
+				}
+			}
+
+			if own != nil {
+				ahead, after := own.split(frame)
+				// The detector that watched up to the sound hands over at what follows it, as at the
+				// end of a sound that is left in.
+				if own.cutting() && len(after) > 0 && watching {
+					heardOut()
+				}
+				if frame = append(ahead[:len(ahead):len(ahead)], after...); len(frame) == 0 {
+					continue
 				}
 			}
 

@@ -163,6 +163,16 @@ func Audible(notes []Note, uncanceled bool) time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
+// Recorded reports whether notes play a recording of the owner's own.
+func Recorded(notes []Note) bool {
+	for _, n := range notes {
+		if n.Clip != nil && n.Clip.Own() {
+			return true
+		}
+	}
+	return false
+}
+
 // WakeTones lists them in the order they are offered.
 func WakeTones() []config.Tone {
 	return []config.Tone{config.ToneHA, config.ToneNone, config.ToneChirp, config.ToneDing, config.ToneRise}
