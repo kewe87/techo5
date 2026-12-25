@@ -6,6 +6,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/array"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/subband"
 )
 
@@ -105,16 +106,7 @@ var mixes = sync.OnceValue(func() []mix {
 		{config.MixCenter, func() Mixer { return Center{} }},
 		{config.MixAll, func() Mixer { return Average{} }},
 	}
-	// Steering needs the ring: the delays are the Dot's geometry, and two microphones have no
-	// direction to resolve.
-	switch {
-	case arrayGeometry != nil:
-		// A board whose geometry was measured steers with it. The delay and sum below assumes the
-		// seven-microphone ring, which this array is not.
-		out = append(out, mix{config.MixSuperdirective, func() Mixer { return newSteered() }})
-	case Mics >= 3:
-		out = append(out, mix{config.MixDelaySum, func() Mixer { return NewBeamformer() }})
-	}
+	out = append(out, steeringMixes(arrayGeometry, Mics)...)
 
 	if !VendorBeamformer {
 		if vendorBeamformerSkipped {
@@ -131,6 +123,24 @@ var mixes = sync.OnceValue(func() []mix {
 		"bands", w.Bands(), "beams", w.Beams(), "mics", w.Inputs())
 	return append(out, mix{config.MixBeamformer, func() Mixer { return w.New() }})
 })
+
+// ringMics is the seven-microphone ring the delay and sum (beam.go) assumes.
+const ringMics = 7
+
+// steeringMixes is the mixes that steer, for an array of mics microphones whose measured geometry is g,
+// nil where it was not measured. Steering needs three, since two have no direction to resolve. The delay
+// and sum's delays are the seven-microphone ring's, so a measured array of another shape leaves it out,
+// and a measured one steers with its own besides.
+func steeringMixes(g array.Geometry, mics int) []mix {
+	var out []mix
+	if mics >= 3 && (g == nil || len(g) == ringMics) {
+		out = append(out, mix{config.MixDelaySum, func() Mixer { return NewBeamformer() }})
+	}
+	if g != nil {
+		out = append(out, mix{config.MixSuperdirective, func() Mixer { return newSteered() }})
+	}
+	return out
+}
 
 // Mixings lists what the array can be combined with.
 func Mixings() []config.Mixing {

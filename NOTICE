@@ -197,6 +197,12 @@ echod (findings)
   designs as EchoMuse PR #687 read them out of the vendor's library: Zölzer's shelf and peak, the
   shelf taking no Q and root two written as 1.4142. Written here from those findings, not copied.
 
+echod (findings)
+  LibreEcho, https://github.com/aslater3/LibreEcho-UI — MIT License
+  Where the Echo 2nd gen's seven microphones are and which capture channel is which
+  (echod/internal/hardware/mic/geometry_radar.go), and how the factory's per-microphone gains are read
+  (calibrate.go). Written here from those findings, not copied.
+
 Prairie skin photo (embedded in the Show's daemon), echod/internal/feature/display/skinphotos/prairie.jpg
   "Crescent Lake National Wildlife Refuge" by the U.S. Fish and Wildlife Service, Mountain-Prairie
   region, a work of the U.S. government in the public domain
