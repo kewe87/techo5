@@ -5,6 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // Where beam 0 faces on the ring, in degrees clockwise from segment 0.
@@ -27,7 +29,7 @@ func (s *Source) Facing() (float64, bool) {
 	s.askedAt.Store(time.Now().UnixNano())
 
 	// A measured array answers in degrees on the ring already (steered.go).
-	if arrayGeometry != nil {
+	if measuredDirection() {
 		tenths := s.facing.Load()
 		if tenths < 0 {
 			return 0, false
@@ -57,7 +59,7 @@ func (s *Source) findFacing(raw []byte, mics [][]int16) {
 	// and keeps a decaying sum, and what it is asked for is usually where the wake word that just ended
 	// came from, so it has to have been listening before anyone asked. It costs a transform per
 	// microphone every 8 ms.
-	if arrayGeometry != nil {
+	if measuredDirection() {
 		// The superdirective mix steers by a finder of its own and has already given it this frame:
 		// the same answer, without localizing twice.
 		f := s.arrayFinder
@@ -138,4 +140,10 @@ func (s *Source) facingWanted() bool {
 
 // HasDirection is whether this board's array was measured, so that Facing is a bearing on the ring
 // worth showing anyone: only then is a direction offered outside the daemon.
-func HasDirection() bool { return arrayGeometry != nil }
+func HasDirection() bool { return measuredDirection() }
+
+// measuredDirection is whether a measured array's bearings are also places on the LED ring. The Echo 2nd
+// gen's (geometry_radar.go) are not yet: where the ring's segment 0 lies against its microphones has not
+// been checked on a unit. Its mix steers without that; its facing stays the delay and sum's, and no
+// direction is offered.
+func measuredDirection() bool { return arrayGeometry != nil && layout.Board != "radar" }

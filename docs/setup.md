@@ -1765,7 +1765,8 @@ result, so a change here changes all of them.
 - **Microphone mixing**: how the microphones are combined into the one channel everything hears. **Center mic** and **All
   microphones** are always offered. **Delay and sum** is too on the Show 8s, the Spot, the Echo Dot 2nd and 3rd
   gen, the Echo 2nd gen and the Echo Input, but not on the Show 5, which has two microphones; the Echo Dot 4th
-  and 5th gen offer **Superdirective beam** in its place. On the Echo Show 8 1st gen the three are:
+  and 5th gen offer **Superdirective beam** in its place, and the Echo 2nd gen offers it beside **Delay and
+  sum**. On the Echo Show 8 1st gen the three are:
   - **All microphones** (the default): the four averaged. No steering, so nothing to get wrong, and a
     little less of whatever only one microphone hears, like a tap on the case.
   - **Center mic**: one microphone alone. The Show 8 has no center microphone, so this is the first
@@ -1776,7 +1777,12 @@ result, so a change here changes all of them.
     Show 8 it comes out close to **All microphones**.
 
   **Beamformer** is offered only on the Echo Dot 2nd gen and the Echo 2nd gen, whose own Amazon
-  coefficients it reads, and **Superdirective beam** only on the Echo Dot 5th gen and the Echo Dot 4th gen, whose microphones' places were measured (see below).
+  coefficients it reads, and **Superdirective beam** only on the Echo Dot 5th gen, the Echo Dot 4th gen and
+  the Echo 2nd gen, whose microphones' places were measured (see below).
+
+  On the Echo 2nd gen, every mix of several microphones first evens them out by the gain the factory
+  measured for each one on that unit. **Center mic** is left as it was captured. **Superdirective beam**
+  gives no wake word direction there yet.
 - **Microphone echo cancellation** (on by default) and **Microphone echo canceller** (**Built-in** by
   default, or **WebRTC** where the image has it): take what the device itself plays out of what the
   microphones hear, so a wake word or a request over music or a reply is heard.
