@@ -173,7 +173,7 @@ func print(t *testing.T, g *Guard) string {
 	return b.String()
 }
 
-var changes = []string{"/logout", "/wifi", "/fetch", "/link", "/offer", "/install", "/discard", "/restore-boot", "/slot", "/restart", "/upload", "/key", "/key-remove"}
+var changes = []string{"/logout", "/wifi", "/fetch", "/link", "/offer", "/install", "/discard", "/restore-boot", "/slot", "/restart", "/upload", "/key", "/key-remove", "/key-cancel"}
 
 // Every route that changes something is in changes: a new one has to be, or this fails.
 func TestEveryChangeIsListed(t *testing.T) {

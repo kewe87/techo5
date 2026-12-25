@@ -46,6 +46,8 @@ summary{cursor:pointer}summary.btn{list-style:none}summary.btn::-webkit-details-
 .tech summary{color:var(--dim);min-height:var(--tap);padding:.6rem 0}.tech p{margin:0}
 dl{display:grid;grid-template-columns:minmax(6.5rem,auto) minmax(0,1fr);gap:.35rem 1rem;margin:0 0 .8rem}dt{color:var(--dim)}dd{margin:0}
 a{color:var(--accent)}.warn{color:var(--bad)}code{font:inherit;font-family:ui-monospace,monospace;white-space:nowrap}
+.cmd{display:block;font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all;background:var(--field);border:1px solid var(--edge);border-radius:8px;padding:.6rem .7rem;margin:0 0 .8rem}
+section.press{border:2px solid var(--accent);padding:calc(1rem - 1px);background:color-mix(in srgb,var(--accent) 12%,var(--bg))}
 `
 
 // view is what one answer is built from.
@@ -118,6 +120,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	s.expire() // it may be what there is to say
 	n := s.note
 	s.mu.Unlock()
 	if netOf(r) == 0 && s.sessionOf(r) == nil {
@@ -140,10 +143,10 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 	}
 	s.mu.Lock()
 	s.expire()
-	job, percent, staged, offer := s.job, s.percent, s.staged, s.offer
+	job, percent, staged, offer, keyNote := s.job, s.percent, s.staged, s.offer, s.keyNote
 	var waiting *waitingView
 	if k := s.waiting; k != nil {
-		waiting = &waitingView{fingerprint(k.key), k.until.Sub(s.now())}
+		waiting = &waitingView{fingerprint: fingerprint(k.key), left: k.until.Sub(s.now()), mine: k.by == have}
 	}
 	s.mu.Unlock()
 	nonce := rand.Text()
@@ -157,38 +160,26 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 	}
 	v.add(`<!DOCTYPE html><html lang="`, lang, `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`)
 	if have != nil && (job != "" || waiting != nil) && r.Method == http.MethodGet {
-		v.add(`<meta http-equiv="refresh" content="3">`)
+		every := "3"
+		if job == "" {
+			every = "5" // waiting for the button: time enough to take the command off the page
+		}
+		v.add(`<meta http-equiv="refresh" content="`, every, `">`)
 	}
 	called := esc(s.Conn.Name)
 	v.add(`<title>`, called, `</title><style nonce="`, nonce, `">`, style, `</style></head><body><div class="wrap"><header><h1>`,
 		called, `</h1><a href="/?lang=`, other, `" lang="`, other, `">`, name, `</a></header>`)
 
-	if n.key != "" {
-		class := "banner good"
-		if n.bad {
-			class = "banner bad"
-		}
-		v.add(`<div class="`, class, `" role="status"><p>`, v.t(n.key))
-		if n.after != "" {
-			v.add(" ", esc(n.after))
-		}
-		v.add(`</p>`)
-		if have != nil && len(n.list) > 0 {
-			v.add(`<ul>`)
-			for _, key := range n.list {
-				v.add(`<li>`, v.t(key), `</li>`)
-			}
-			v.add(`</ul>`)
-		}
-		if n.detail != "" && have != nil { // in English, for whoever helps
-			v.add(`<details class="tech"><summary>`, v.t("details"), `</summary><p class="note">`, esc(general(n.detail)), `</p></details>`)
-		}
-		v.add(`</div>`)
+	if have != nil {
+		v.token = have.token
+	}
+	v.banner(n, have != nil, job != "")
+	if have != nil {
+		v.banner(keyNote, true, job != "")
 	}
 	if have == nil {
 		s.outside(v)
 	} else {
-		v.token = have.token
 		if job != "" && job != "restart" {
 			v.add(`<div class="banner" role="status"><p>`, v.t("job_"+job))
 			if percent >= 0 {
@@ -201,6 +192,40 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 	v.add(`</div></body></html>`)
 	w.WriteHeader(status)
 	_, _ = w.Write([]byte(v.b.String()))
+}
+
+// banner is how something went, for none without a key. Somebody who has not signed in gets the sentence alone.
+func (v *view) banner(n note, signedIn, busy bool) {
+	if n.key == "" {
+		return
+	}
+	class := "banner good"
+	if n.bad {
+		class = "banner bad"
+	}
+	v.add(`<div class="`, class, `" role="status"><p>`, v.t(n.key))
+	if n.after != "" {
+		v.add(" ", esc(n.after))
+	}
+	if n.print != "" && signedIn {
+		v.add(` <code>`, esc(n.print), `</code>`)
+	}
+	v.add(`</p>`)
+	if signedIn && len(n.list) > 0 {
+		v.add(`<ul>`)
+		for _, key := range n.list {
+			v.add(`<li>`, v.t(key), `</li>`)
+		}
+		v.add(`</ul>`)
+	}
+	if n.detail != "" && signedIn { // in English, for whoever helps
+		v.add(`<details class="tech"><summary>`, v.t("details"), `</summary><p class="note">`, esc(general(n.detail)), `</p></details>`)
+	}
+	if n.print != "" && signedIn && !busy && n.key == "key_accepted" {
+		v.add(`<p>`, v.t("key_not_mine"), `</p>`)
+		v.form("/key-remove", "", "key_remove", "danger")
+	}
+	v.add(`</div>`)
 }
 
 // address is where the page is on the network the device is on, by number and by name, or "".
@@ -291,7 +316,19 @@ func (s *Server) inside(v *view, busy bool, waiting *waitingView, staged *Firmwa
 
 	v.add(`<div class="cards">`)
 	if waiting != nil {
-		v.pressKey(*waiting)
+		v.pressKey(*waiting, busy)
+		// The page loads itself again while it waits, so it has nothing to type or pick. A normal start is
+		// still there, behind the press.
+		if !busy {
+			if st.imageErr == nil {
+				v.add(`<section class="wide"><p>`, v.t("key_restart"), `</p>`)
+				v.form("/restart", "", "restart_go", "quiet")
+				v.add(`</section>`)
+			}
+			s.state(v, st, writing, net, slots, own, storeErr)
+			v.add(`</div>`)
+			return
+		}
 	}
 	if busy { // nothing else can be started, and what the page shows is changing
 		s.state(v, st, writing, net, slots, own, storeErr)
@@ -364,7 +401,10 @@ func (s *Server) inside(v *view, busy bool, waiting *waitingView, staged *Firmwa
 	v.add(`<h2 class="wide">`, v.t("more"), `</h2>`)
 	v.firmware(net, storeErr == nil, first)
 	if storeErr == nil { // or there is nowhere to keep one
-		v.keyCard(own, broken, waiting != nil)
+		s.mu.Lock()
+		pause := s.pauseUntil.Sub(s.now())
+		s.mu.Unlock()
+		v.keyCard(own, broken, pause)
 	}
 	small := 0 // cards that take half the width where there is room for two
 	card := func(key string) {

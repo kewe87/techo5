@@ -139,8 +139,14 @@ var pageStates = []pageState{
 	{name: "done", of: setup{prev: true, trial: "sum"}, why: ReasonFixed, set: also(atHome, noted(note{key: "done_boot"})), main: "restart_go", shows: []string{"done_boot", string(ReasonFixed), "image_trial"}},
 
 	{name: "key-none", why: ReasonAsked, set: atHome, main: "restart_go", shows: []string{"key", "key_none", "key_go"}},
-	{name: "key-waiting", why: ReasonAsked, set: also(atHome, keyWaits), main: "restart_go", shows: []string{"key_press", "key_press_text", "key_press_warn"}, texts: []string{sampleFingerprint, `<code>`}},
-	{name: "key-active", why: ReasonAsked, set: also(atHome, keyKept(sampleOwnKey+"\n"), noted(note{key: "key_accepted"})), main: "restart_go", shows: []string{"key_active", "key_counts", "key_remove", "key_accepted"}, texts: []string{sampleFingerprint}},
+	{name: "key-waiting", why: ReasonAsked, set: also(atHome, keyWaits), shows: []string{"key_press", "key_press_text", "key_command", "key_press_warn", "key_cancel", "key_restart", "restart_go"}, texts: []string{sampleFingerprint, `class="wide press"`}},
+	{name: "key-waiting-other", why: ReasonAsked, set: also(atHome, othersKeyWaits), shows: []string{"key_press", "key_restart"}, texts: []string{sampleFingerprint}},
+	{name: "key-waiting-busy", why: ReasonAsked, set: also(atHome, keyWaits, working("install", -1)), shows: []string{"job_install", "key_press_busy"}},
+	{name: "key-waiting-no-image", of: setup{image: damaged}, why: ReasonNoImage, set: also(atHome, keyWaits), shows: []string{"key_press", "image_none"}},
+	{name: "key-pause", why: ReasonAsked, set: also(atHome, func(_ *testing.T, v *visit) {
+		v.s.pauseUntil, v.s.note = v.s.now().Add(keyPause), note{key: "key_cancelled"}
+	}), main: "restart_go", shows: []string{"key_cancelled", "err_key_pause", "key_http"}},
+	{name: "key-active", why: ReasonAsked, set: also(atHome, keyKept(sampleOwnKey+"\n"), noted(note{key: "key_accepted", print: sampleFingerprint})), main: "restart_go", shows: []string{"key_active", "key_counts", "key_remove", "key_accepted", "key_not_mine"}, texts: []string{sampleFingerprint}},
 	{name: "key-broken", why: ReasonAsked, set: also(atHome, keyKept("not a key\n")), main: "restart_go", shows: []string{"key_broken", "key_remove"}},
 	{name: "key-private", why: ReasonAsked, set: also(atHome, noted(note{key: "err_key_private", bad: true})), main: "restart_go", shows: []string{"err_key_private"}},
 	{name: "ready-own-key", why: ReasonTries, set: also(atHome, keyKept(sampleOwnKey+"\n"), ready(Firmware{Kind: KindSystem, Version: "v1.0.20", Size: 93_400_000, signer: sampleOwnKey})), main: "ready_go", shows: []string{"ready_own", "ready_system"}, texts: []string{sampleFingerprint}},

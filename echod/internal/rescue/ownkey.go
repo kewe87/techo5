@@ -18,7 +18,9 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
@@ -35,12 +37,27 @@ import (
 //
 // It is kept in the store, which the firmware that runs normally can write as well: like the rest of the
 // device, the rescue system's partition included, it is in the hands of whatever runs there as root.
+//
+// The press stands for the fingerprint the page shows, so the page has to be believed. It goes over plain http:
+// somebody on the way could swap the key and what is shown of it, and nothing here can tell. The page therefore
+// advises the device's own network, with nothing else in it.
+//
+// After a wait ends without a press no other key can wait for a while: whoever is about to press for the key
+// they saw would otherwise confirm the one that took its place.
 
 const (
 	ownKeyFile = "rescue-key.pub" // in the store: base64 of an Ed25519 public key, and a newline
 	maxKeyFile = 4 << 10          // of an upload, and of the file in the store
 	keyWait    = 2 * time.Minute  // for the press
+	keyPause   = time.Minute      // after a wait without one
 )
+
+// printCommand prints, on a person's computer, the fingerprint the page shows of the public key in the file
+// key.pub, base64 or PEM: both end in the key's 32 bytes.
+const printCommand = `python3 -c "import sys,base64,hashlib;b=''.join(l.strip() for l in open(sys.argv[1],encoding='utf-8-sig') if not l.startswith('-'));h=hashlib.sha256(base64.b64decode(b)[-32:]).hexdigest()[:16].upper();print(h[:4],h[4:8],h[8:12],h[12:])" key.pub`
+
+// ownerID is whose the file of the key has to be, this program's own: root's on the device.
+var ownerID = os.Geteuid
 
 // What can be wrong with a key, for the page to say in its own words.
 var (
@@ -125,8 +142,8 @@ func fingerprint(key string) string {
 	return h[:4] + " " + h[4:8] + " " + h[8:12] + " " + h[12:]
 }
 
-// ownKey is the key of one's own that counts, or "". broken is something kept in its place that is no key, or
-// that others than root could have changed: it is ignored, and the page says so.
+// ownKey is the key of one's own that counts, or "". broken is something kept in its place that is no key,
+// that is not this program's own file, or that others could write to: it is ignored, and the page says so.
 func (g *Guard) ownKey() (key string, broken bool) {
 	r, err := g.store()
 	if err != nil {
@@ -137,7 +154,7 @@ func (g *Guard) ownKey() (key string, broken bool) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", false
-	case err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o022 != 0 || st.Size() > maxKeyFile:
+	case err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o022 != 0 || !ours(st) || st.Size() > maxKeyFile:
 		return "", true
 	}
 	b, err := r.ReadFile(ownKeyFile)
@@ -149,6 +166,11 @@ func (g *Guard) ownKey() (key string, broken bool) {
 		return "", true
 	}
 	return base64.StdEncoding.EncodeToString(raw), false
+}
+
+func ours(st fs.FileInfo) bool {
+	s, ok := st.Sys().(*syscall.Stat_t)
+	return ok && int(s.Uid) == ownerID()
 }
 
 func (g *Guard) putOwnKey(key string) error { return g.Put(ownKeyFile, []byte(key+"\n"), 0o600) }
@@ -184,25 +206,36 @@ func (g *Guard) signed(body, sig []byte) (m update.Manifest, signer string, err 
 // waitingKey is a key that was uploaded and does not count yet.
 type waitingKey struct {
 	key   string
+	by    *session // that uploaded it, and alone can cancel it
 	until time.Time
 	stop  context.CancelFunc // ends the watch over the buttons
 }
 
-// The methods below are called with s.mu held.
+// The methods below are called with s.mu held. The times are read and compared with the monotonic clock, which
+// the time server does not move.
 
 // expire forgets a waiting key whose time is up, whether or not its timer has said so.
 func (s *Server) expire() {
-	if s.waiting != nil && !s.now().Before(s.waiting.until) {
-		s.endWaiting(note{key: "key_expired", bad: true})
+	if w := s.waiting; w != nil && !s.now().Before(w.until) {
+		s.giveUp(w.until, note{key: "key_expired", bad: true})
 	}
 }
 
-// endWaiting forgets the waiting key, and says with n how that went unless something else has the page.
+// giveUp ends a wait without a press, at from: for a while no other key can wait.
+func (s *Server) giveUp(from time.Time, n note) {
+	s.pauseUntil = from.Add(keyPause)
+	s.endWaiting(n)
+}
+
+// endWaiting forgets the waiting key, and says with n how that went. While something runs, whose end has a
+// sentence of its own, n is kept beside it.
 func (s *Server) endWaiting(n note) {
 	s.waiting.stop()
 	s.waiting = nil
 	if s.job == "" {
-		s.note = n
+		s.note, s.keyNote = n, note{}
+	} else {
+		s.keyNote = n
 	}
 	s.paint()
 }
@@ -218,20 +251,23 @@ func (s *Server) dropStale() {
 	}
 }
 
-// offerKey has a key wait for the press. refused is the key of the page's words for why not.
-func (s *Server) offerKey(key string) (refused string, status int) {
+// offerKey has a key wait for the press. refused is the key of the page's words for why not, and pause how long
+// that lasts when it is only for a while.
+func (s *Server) offerKey(key string, by *session) (refused string, pause time.Duration, status int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expire()
-	switch {
+	switch left := s.pauseUntil.Sub(s.now()); {
 	case s.job != "":
-		return "busy", http.StatusConflict
+		return "busy", 0, http.StatusConflict
 	case s.waiting != nil:
-		return "err_key_waiting", http.StatusConflict
+		return "err_key_waiting", 0, http.StatusConflict
+	case left > 0:
+		return "err_key_pause", left, http.StatusConflict
 	case key == releaseKey:
-		return "err_key_builtin", http.StatusBadRequest
+		return "err_key_builtin", 0, http.StatusBadRequest
 	case !s.Guard.stored():
-		return "err_store", http.StatusConflict
+		return "err_store", 0, http.StatusConflict
 	}
 	ctx, stop := context.WithTimeout(context.Background(), s.keyFor)
 	// Watched from here on: a press before this is none for this key.
@@ -239,10 +275,10 @@ func (s *Server) offerKey(key string) (refused string, status int) {
 	if err != nil {
 		stop()
 		slog.Error("rescue: a key cannot be confirmed", "err", err)
-		return "err_key_button", http.StatusServiceUnavailable
+		return "err_key_button", 0, http.StatusServiceUnavailable
 	}
-	w := &waitingKey{key: key, until: s.now().Add(s.keyFor), stop: stop}
-	s.waiting, s.note = w, note{}
+	w := &waitingKey{key: key, by: by, until: s.now().Add(s.keyFor), stop: stop}
+	s.waiting, s.note, s.keyNote = w, note{}, note{}
 	s.paint()
 	slog.Info("rescue: a key waits for the action button", "fingerprint", fingerprint(key))
 	safe.Go("rescue key", func() {
@@ -253,7 +289,7 @@ func (s *Server) offerKey(key string) (refused string, status int) {
 			s.lapse(w)
 		}
 	})
-	return "", 0
+	return "", 0, 0
 }
 
 // confirm makes the waiting key count: the button was pressed.
@@ -264,10 +300,16 @@ func (s *Server) confirm(w *waitingKey) {
 	if s.waiting != w {
 		return
 	}
-	n := note{key: "key_accepted"}
-	if err := s.Guard.putOwnKey(w.key); err != nil {
-		slog.Error("rescue: the key could not be kept", "err", err)
-		n = note{key: "err_key_save", detail: err.Error(), bad: true}
+	err := s.Guard.putOwnKey(w.key)
+	// What counts is what is there now: a write can fail after the new file has its name.
+	own, _ := s.Guard.ownKey()
+	n := note{key: "key_accepted", print: fingerprint(w.key)}
+	if own != w.key {
+		n = note{key: "err_key_save", bad: true}
+	}
+	if err != nil {
+		slog.Error("rescue: keeping the key", "err", err, "counts", own == w.key)
+		n.detail = err.Error()
 	} else {
 		slog.Info("rescue: the button was pressed, the key counts from now on", "fingerprint", fingerprint(w.key))
 	}
@@ -281,11 +323,29 @@ func (s *Server) lapse(w *waitingKey) {
 	defer s.mu.Unlock()
 	if s.waiting == w {
 		slog.Info("rescue: the button was not pressed, the key is forgotten")
-		s.endWaiting(note{key: "key_expired", bad: true})
+		s.giveUp(w.until, note{key: "key_expired", bad: true})
 	}
 }
 
-// --- The page's two requests.
+// --- The page's requests.
+
+// cancelKey forgets the waiting key, for whoever uploaded it and nobody else.
+func (s *Server) cancelKey(w http.ResponseWriter, r *http.Request) {
+	by, _ := r.Context().Value(sessionKey{}).(*session)
+	s.mu.Lock()
+	s.expire()
+	k := s.waiting
+	if k != nil && k.by == by {
+		slog.Info("rescue: the waiting key was cancelled")
+		s.giveUp(s.now(), note{key: "key_cancelled"})
+	}
+	s.mu.Unlock()
+	if k != nil && k.by != by {
+		s.refuse(w, r, http.StatusForbidden, "err_key_not_yours")
+		return
+	}
+	home(w, r)
+}
 
 // uploadKey takes a public key in, to wait for the button.
 func (s *Server) uploadKey(w http.ResponseWriter, r *http.Request) {
@@ -334,11 +394,16 @@ func (s *Server) uploadKey(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "err_key")
 		return
 	}
-	if why, status := s.offerKey(key); why != "" {
+	by, _ := r.Context().Value(sessionKey{}).(*session)
+	switch why, pause, status := s.offerKey(key, by); {
+	case why == "":
+		home(w, r)
+	case pause > 0:
+		s.letFinish(w, r)
+		s.say(w, r, status, note{key: why, after: spell(pause) + ".", bad: true})
+	default:
 		refuse(status, why)
-		return
 	}
-	home(w, r)
 }
 
 // removeKey has the release's key count alone again.
@@ -349,7 +414,7 @@ func (s *Server) removeKey(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, http.StatusConflict, "busy")
 		return
 	}
-	s.note = note{key: "key_removed"}
+	s.note, s.keyNote = note{key: "key_removed"}, note{}
 	if err := s.Guard.removeOwnKey(); err != nil {
 		slog.Error("rescue: the key could not be removed", "err", err)
 		s.note = note{key: "err_key_remove", detail: err.Error(), bad: true}
@@ -367,19 +432,35 @@ func (s *Server) removeKey(w http.ResponseWriter, r *http.Request) {
 type waitingView struct {
 	fingerprint string
 	left        time.Duration
+	mine        bool // this answer goes to whoever uploaded it
 }
 
-// pressKey asks for the press, at the top of the page.
-func (v *view) pressKey(w waitingView) {
-	v.add(`<section class="wide" role="status"><h2>`, v.t("key_press"), `</h2><p>`, v.t("key_press_text"), `</p><dl>`)
+// pressKey asks for the press, at the top of the page. While something runs, the ring shows that.
+func (v *view) pressKey(w waitingView, busy bool) {
+	text := "key_press_text"
+	if busy {
+		text = "key_press_busy"
+	}
+	v.add(`<section class="wide press" role="status"><h2>`, v.t("key_press"), `</h2><p>`, v.t(text), `</p><dl>`)
 	v.row("key_print", `<code>`+esc(w.fingerprint)+`</code>`)
 	v.row("key_left", esc(spell(w.left)))
-	v.add(`</dl><p class="warn">`, v.t("key_press_warn"), `</p></section>`)
+	v.add(`</dl>`)
+	v.command()
+	v.add(`<p class="warn">`, v.t("key_press_warn"), `</p>`)
+	if w.mine {
+		v.form("/key-cancel", "", "key_cancel", "quiet")
+	}
+	v.add(`</section>`)
 }
 
-// keyCard is where a key of one's own is uploaded and removed.
-func (v *view) keyCard(own string, broken, waiting bool) {
-	v.add(`<section class="wide"><h2>`, v.t("key"), `</h2><p>`, v.t("key_text"), `</p>`)
+// command is how to tell a key's fingerprint beforehand. One tap takes all of it.
+func (v *view) command() {
+	v.add(`<p class="note">`, v.t("key_command"), `</p><code class="cmd" tabindex="0">`, esc(printCommand), `</code>`)
+}
+
+// keyCard is where a key of one's own is uploaded and removed. pause is how long no new one is taken.
+func (v *view) keyCard(own string, broken bool, pause time.Duration) {
+	v.add(`<section class="wide"><h2>`, v.t("key"), `</h2><p>`, v.t("key_text"), `</p><p class="warn">`, v.t("key_http"), `</p>`)
 	switch {
 	case broken:
 		v.add(`<p class="warn">`, v.t("key_broken"), `</p>`)
@@ -388,11 +469,13 @@ func (v *view) keyCard(own string, broken, waiting bool) {
 	default:
 		v.add(`<p>`, v.t("key_none"), `</p>`)
 	}
-	if !waiting {
-		v.add(`<form method="post" action="/key" enctype="multipart/form-data">`, hidden("token", v.token),
-			v.field("key_file", `<input type="file" name="key" required>`),
-			`<p class="note">`, v.t("key_how"), `</p><button class="quiet">`, v.t("key_go"), `</button></form>`)
+	v.command()
+	if pause > 0 {
+		v.add(`<p class="warn">`, v.t("err_key_pause"), " ", esc(spell(pause)), `.</p>`)
 	}
+	v.add(`<form method="post" action="/key" enctype="multipart/form-data">`, hidden("token", v.token),
+		v.field("key_file", `<input type="file" name="key" required>`),
+		`<p class="note">`, v.t("key_how"), `</p><button class="quiet">`, v.t("key_go"), `</button></form>`)
 	if own != "" || broken {
 		v.form("/key-remove", "", "key_remove", "danger")
 	}

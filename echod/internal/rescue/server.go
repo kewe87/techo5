@@ -72,6 +72,9 @@ type Server struct {
 	lit      Light         // what the ring shows while no key waits
 	waiting  *waitingKey   // a key that does not count yet (ownkey.go)
 	keyFor   time.Duration // how long it waits
+	// pauseUntil is until when no new key waits, and keyNote what became of one while something ran.
+	pauseUntil time.Time
+	keyNote    note
 }
 
 type session struct {
@@ -85,6 +88,7 @@ type session struct {
 type note struct {
 	key, detail string
 	after       string // text behind the sentence that is the same in every language
+	print       string // the fingerprint of a key that now counts, with a button to remove it
 	list        []string
 	bad         bool
 }
@@ -243,7 +247,7 @@ func (s *Server) begin(key string) bool {
 	if s.job != "" {
 		return false
 	}
-	s.job, s.percent, s.note = key, -1, note{}
+	s.job, s.percent, s.note, s.keyNote = key, -1, note{}, note{}
 	s.show(LightWork)
 	return true
 }
@@ -331,7 +335,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /login", s.login)
 	for path, f := range map[string]http.HandlerFunc{
 		"/logout": s.logout, "/wifi": s.wifi, "/fetch": s.fetch, "/link": s.link, "/offer": s.take, "/install": s.install, "/discard": s.discard,
-		"/restore-boot": s.restoreBoot, "/slot": s.slot, "/restart": s.restart, "/key-remove": s.removeKey,
+		"/restore-boot": s.restoreBoot, "/slot": s.slot, "/restart": s.restart, "/key-remove": s.removeKey, "/key-cancel": s.cancelKey,
 	} {
 		mux.HandleFunc("POST "+path, s.signedIn(s.form(f)))
 	}

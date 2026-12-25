@@ -15,11 +15,16 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"html"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,8 +41,40 @@ var sampleOwnKey = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, ed2
 
 var sampleFingerprint = fingerprint(sampleOwnKey)
 
+// keyWaits has a key wait that the visitor uploaded.
 func keyWaits(_ *testing.T, v *visit) {
-	v.s.waiting = &waitingKey{key: sampleOwnKey, until: v.s.now().Add(keyWait), stop: func() {}}
+	var by *session
+	for _, x := range v.s.sessions {
+		by = x
+	}
+	v.s.waiting = &waitingKey{key: sampleOwnKey, by: by, until: v.s.now().Add(keyWait), stop: func() {}}
+}
+
+// othersKeyWaits is one that somebody else uploaded.
+func othersKeyWaits(_ *testing.T, v *visit) {
+	v.s.waiting = &waitingKey{key: sampleOwnKey, by: &session{}, until: v.s.now().Add(keyWait), stop: func() {}}
+}
+
+// capsFor is a device's list of keys as sysfs writes it on a kernel whose long has wordBits.
+func capsFor(wordBits int, codes ...int) string {
+	longs := []uint64{0}
+	for _, c := range codes {
+		for len(longs) <= c/wordBits {
+			longs = append(longs, 0)
+		}
+		longs[c/wordBits] |= 1 << (c % wordBits)
+	}
+	var out []string
+	for _, l := range slices.Backward(longs) {
+		out = append(out, strconv.FormatUint(l, 16))
+	}
+	return strings.Join(out, " ") + "\n"
+}
+
+// hasKeys has the kernel list keys for an input device.
+func hasKeys(t *testing.T, p Paths, name string, codes ...int) {
+	t.Helper()
+	put(t, filepath.Join(p.InputClass, name, "device", "capabilities", "key"), []byte(capsFor(strconv.IntSize, codes...)))
 }
 
 func keyKept(content string) func(*testing.T, *visit) {
@@ -56,7 +93,8 @@ func otherSigner(t *testing.T) (signer, string) {
 	return s, pub
 }
 
-// buttons stands in input devices for a device's: pipes the test writes events into.
+// buttons stands in input devices for a device's: pipes the test writes events into. event0 has the volume
+// keys and no action button; event1 and event2 have the action button.
 type buttons struct {
 	t    *testing.T
 	devs []*os.File
@@ -81,6 +119,9 @@ func inputs(t *testing.T, p Paths) *buttons {
 		t.Cleanup(func() { f.Close() })
 		b.devs = append(b.devs, f)
 	}
+	hasKeys(t, p, "event0", 113, 114, 115)
+	hasKeys(t, p, "event1", keyAction)
+	hasKeys(t, p, "event2", 114, 115, keyAction)
 	return b
 }
 
@@ -101,10 +142,10 @@ func (b *buttons) press() {
 	b.send(1, evKey, keyAction, 1)
 }
 
-// read waits until what was sent has been taken from the pipes.
+// read waits until what was sent to a device with the button has been taken from its pipe.
 func (b *buttons) read() {
 	b.t.Helper()
-	for _, f := range b.devs {
+	for _, f := range b.devs[1:] {
 		waitFor(b.t, "the events to be read", func() bool {
 			c, err := f.SyscallConn()
 			if err != nil {
@@ -116,6 +157,26 @@ func (b *buttons) read() {
 		})
 	}
 	time.Sleep(20 * time.Millisecond) // and looked at
+}
+
+// forget takes out of the pipes what nobody read: an input device keeps nothing for a reader that opens it
+// later, and a pipe does.
+func (b *buttons) forget() {
+	b.t.Helper()
+	for _, f := range b.devs {
+		c, err := f.SyscallConn()
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		n := 0
+		_ = c.Control(func(fd uintptr) { n, err = unix.IoctlGetInt(int(fd), unix.TIOCINQ) })
+		if err == nil && n > 0 {
+			_, err = f.Read(make([]byte, n))
+		}
+		if err != nil {
+			b.t.Fatal(err)
+		}
+	}
 }
 
 // sendKey uploads a file as a key.
@@ -227,9 +288,15 @@ func TestKeyCountsOnlyAfterTheButton(t *testing.T) {
 		t.Fatalf("uploading the key: %d", code)
 	}
 	page := v.get("/")
-	for _, want := range []string{say(en, "key_press"), say(en, "key_press_warn"), fingerprint(pub), `http-equiv="refresh"`} {
+	for _, want := range []string{say(en, "key_press"), say(en, "key_press_warn"), fingerprint(pub), `http-equiv="refresh" content="5"`, `action="/key-cancel"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the waiting page lacks %q", want)
+		}
+	}
+	// The page loads itself again, so there is nothing on it to type or pick.
+	for _, not := range []string{`type="file"`, `type="password"`, `type="url"`, `name="ssid"`, `name="other"`, `<button class=""`} {
+		if strings.Contains(page, not) {
+			t.Errorf("the waiting page has %q", not)
 		}
 	}
 	if got := frame(t, g); got != ringOf(LightKey) {
@@ -261,13 +328,19 @@ func TestKeyCountsOnlyAfterTheButton(t *testing.T) {
 		t.Errorf("the ring did not go back to what it was: %s", got)
 	}
 	page = v.get("/")
-	for _, want := range []string{say(en, "key_accepted"), say(en, "key_active"), say(en, "key_remove"), fingerprint(pub)} {
-		if !strings.Contains(page, want) {
+	said := say(en, "key_accepted") + ` <code>` + fingerprint(pub) + `</code></p><p>` + say(en, "key_not_mine") + `</p><form method="post" action="/key-remove">`
+	for _, want := range []string{said, say(en, "key_active"), say(en, "key_remove"), say(en, "key_http")[:30]} {
+		if !strings.Contains(page, esc(want)) && !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
 	if strings.Contains(page, `http-equiv="refresh"`) {
 		t.Error("the page goes on reloading")
+	}
+	// The button beside the news removes it.
+	v.post("/key-remove", url.Values{"token": {token}})
+	if stored(g) != "" || strings.Contains(v.get("/"), say(en, "key_not_mine")) {
+		t.Error("the key is not removed")
 	}
 }
 
@@ -317,12 +390,235 @@ func TestKeyLapses(t *testing.T) {
 		if code, _ := v.sendKey(token, []byte(first)); code != http.StatusOK {
 			t.Fatalf("the first: %d", code)
 		}
-		c.pass(keyWait + time.Second)
+		c.pass(keyWait + keyPause + time.Second)
 		confirmKey(t, v, b, token, second)
 		if got := stored(g); got != second {
 			t.Errorf("stored %q", got)
 		}
 	})
+}
+
+// A wait ends, and somebody else is quick with a key of their own: whoever now presses the button, for the key
+// they saw, confirms nothing.
+func TestNoKeySlipsIntoALapsedOnesPlace(t *testing.T) {
+	for name, lapsed := range map[string]func(t *testing.T, v *visit, c *clock, token string){
+		"the time ran out": func(_ *testing.T, _ *visit, c *clock, _ string) { c.pass(keyWait) },
+		"it was cancelled": func(t *testing.T, v *visit, _ *clock, token string) {
+			if code, _ := v.post("/key-cancel", url.Values{"token": {token}}); code != http.StatusOK || v.waits() {
+				t.Fatalf("cancelling: %d", code)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, v, b, token := keyed(t)
+			_, mine := otherSigner(t)
+			_, theirs := otherSigner(t)
+			c := &clock{}
+			v.s.now = c.now
+			if code, _ := v.sendKey(token, []byte(mine)); code != http.StatusOK {
+				t.Fatalf("the first: %d", code)
+			}
+			lapsed(t, v, c, token)
+			code, page := v.sendKey(token, []byte(theirs))
+			if code != http.StatusConflict || !strings.Contains(page, esc(say(en, "err_key_pause"))+" 60 s.") {
+				t.Errorf("a key at once after it: %d", code)
+			}
+			if v.waits() {
+				t.Fatal("it waits")
+			}
+			b.press() // late, for the first one
+			time.Sleep(20 * time.Millisecond)
+			if stored(g) != "" {
+				t.Fatalf("a press confirmed %q", stored(g))
+			}
+			b.forget()
+			c.pass(keyPause - 2*time.Second)
+			if code, page := v.sendKey(token, []byte(theirs)); code != http.StatusConflict || v.waits() || !strings.Contains(page, esc(say(en, "err_key_pause"))) {
+				t.Errorf("shortly before the pause ends: %d", code)
+			}
+			c.pass(3 * time.Second)
+			if page := v.get("/"); strings.Contains(page, esc(say(en, "err_key_pause"))+" ") && !strings.Contains(page, `class="banner`) {
+				t.Error("the page still tells of a pause")
+			}
+			confirmKey(t, v, b, token, theirs)
+			if stored(g) != theirs {
+				t.Error("after the pause no key is taken")
+			}
+		})
+	}
+}
+
+func TestOnlyTheUploaderCancels(t *testing.T) {
+	g, v, _, token := keyed(t)
+	_, pub := otherSigner(t)
+	other := visitor(t, g)
+	other.s, other.url = v.s, v.url
+	other.signIn()
+	if code, _ := v.sendKey(token, []byte(pub)); code != http.StatusOK {
+		t.Fatalf("uploading the key: %d", code)
+	}
+	if page := other.get("/"); strings.Contains(page, `action="/key-cancel"`) || !strings.Contains(page, fingerprint(pub)) {
+		t.Error("another browser is offered to cancel, or is not told of the key")
+	}
+	code, page := other.post("/key-cancel", url.Values{"token": {other.token()}})
+	if code != http.StatusForbidden || !strings.Contains(page, esc(say(en, "err_key_not_yours"))) || !v.waits() {
+		t.Errorf("another browser cancels: %d", code)
+	}
+	v.post("/key-cancel", url.Values{"token": {token}})
+	if v.waits() || stored(g) != "" || !strings.Contains(v.get("/"), esc(say(en, "key_cancelled"))) {
+		t.Error("its own browser does not cancel it")
+	}
+}
+
+// While something runs the ring shows that, and the page says so; a press counts, and is answered then and
+// after it.
+func TestPressWhileSomethingRuns(t *testing.T) {
+	g, v, b, token := keyed(t)
+	_, pub := otherSigner(t)
+	if code, _ := v.sendKey(token, []byte(pub)); code != http.StatusOK {
+		t.Fatalf("uploading the key: %d", code)
+	}
+	v.s.begin("install")
+	if page := v.get("/"); !strings.Contains(page, esc(say(en, "key_press_busy"))) || strings.Contains(page, esc(say(en, "key_press_text"))) || strings.Contains(page, `action="/restart"`) {
+		t.Error("the page does not say what the ring shows while something runs")
+	}
+	if got := frame(t, g); got != ringOf(LightWork) {
+		t.Errorf("the ring: %s", got)
+	}
+	b.press()
+	waitFor(t, "the key to be confirmed", func() bool { return !v.waits() })
+	said := say(en, "key_accepted") + ` <code>` + fingerprint(pub) + `</code>`
+	if page := v.get("/"); !strings.Contains(page, said) || strings.Contains(page, `action="/key-remove"`) {
+		t.Error("the press is not answered while something runs, or offers what is refused then")
+	}
+	v.s.end("done_slot", nil)
+	if page := v.get("/"); !strings.Contains(page, said) || !strings.Contains(page, say(en, "done_slot")) || !strings.Contains(page, say(en, "key_not_mine")) {
+		t.Error("after it, one of the two is not said")
+	}
+}
+
+// The key's file has its name before the directory is on the flash: what the page says goes by what counts.
+func TestKeyThatIsKeptThoughTheWriteFailed(t *testing.T) {
+	for name, c := range map[string]struct {
+		op     string
+		rename bool
+		says   string
+		kept   bool
+	}{
+		"after the rename": {"rename " + ownKeyFile, true, "key_accepted", true},
+		"before it":        {"write " + ownKeyFile, false, "err_key_save", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, v, b, token := keyed(t)
+			_, pub := otherSigner(t)
+			g.fault = func(op string, _ int) (int, error) {
+				if op != c.op {
+					return 0, nil
+				}
+				if c.rename {
+					file := filepath.Join(g.p.Store, ownKeyFile)
+					if err := os.Rename(file+".tmp", file); err != nil {
+						t.Error(err)
+					}
+				}
+				return 0, errPower
+			}
+			confirmKey(t, v, b, token, pub)
+			if (stored(g) == pub) != c.kept {
+				t.Fatalf("stored %q", stored(g))
+			}
+			page := v.get("/")
+			if !strings.Contains(page, esc(say(en, c.says))) || strings.Contains(page, say(en, "err_key_save")) == c.kept {
+				t.Errorf("the page does not say %s", c.says)
+			}
+		})
+	}
+}
+
+// The command the page shows prints, from the public key's file, what the page shows of that key.
+func TestFingerprintCommand(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	g, v, _, token := keyed(t)
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkix, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(pub)
+	asPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pkix}))
+	shown := regexp.MustCompile(`<code class="cmd" tabindex="0">([^<]*)</code>`)
+	before := shown.FindStringSubmatch(v.get("/"))
+	if code, _ := v.sendKey(token, []byte(key)); code != http.StatusOK || !exists(filepath.Join(g.p.Store, storeMarker)) {
+		t.Fatalf("uploading the key: %d", code)
+	}
+	waiting := shown.FindStringSubmatch(v.get("/"))
+	if before == nil || waiting == nil || before[1] != waiting[1] {
+		t.Fatal("the command is not there before the upload and while the key waits")
+	}
+	command := html.UnescapeString(waiting[1])
+	for name, content := range map[string]string{
+		"base64": key + "\n", "base64 with a byte order mark": "\ufeff" + key + "\r\n",
+		"PEM": asPEM, "PEM with Windows ends": strings.ReplaceAll(asPEM, "\n", "\r\n"),
+	} {
+		dir := t.TempDir()
+		put(t, filepath.Join(dir, "key.pub"), []byte(content))
+		run := exec.Command("sh", "-c", command)
+		run.Dir = dir
+		out, err := run.CombinedOutput()
+		if got := strings.TrimSpace(string(out)); err != nil || got != fingerprint(key) {
+			t.Errorf("%s: %q, %v, want %q", name, got, err, fingerprint(key))
+		}
+	}
+}
+
+// A device whose input devices have no action button is not waited for.
+func TestNoDeviceHasTheButton(t *testing.T) {
+	g, v, b, token := keyed(t)
+	_, pub := otherSigner(t)
+	for _, name := range []string{"event0", "event1", "event2"} {
+		hasKeys(t, g.p, name, 113, 114, 115)
+	}
+	code, page := v.sendKey(token, []byte(pub))
+	if code != http.StatusServiceUnavailable || !strings.Contains(page, esc(say(en, "err_key_button"))) || v.waits() {
+		t.Errorf("%d, waiting: %v", code, v.waits())
+	}
+	b.press()
+	if stored(g) != "" {
+		t.Error("the key was kept")
+	}
+}
+
+func TestHasKey(t *testing.T) {
+	for name, c := range map[string]struct {
+		list string
+		bits int
+		want bool
+	}{
+		"32-bit, the button":            {"400 0 0 0 0\n", 32, true},
+		"32-bit, more above":            {"1000000 0 400 0 0 0 0\n", 32, true},
+		"32-bit, the bit beside":        {"200 0 0 0 0", 32, false},
+		"32-bit, the word beside":       {"400 0 0 0", 32, false},
+		"32-bit, volume keys":           {"e0000 0 0 0", 32, false},
+		"32-bit, a 64-bit list":         {"400 0 0", 32, false},
+		"64-bit, the button":            {"400 0 0\n", 64, true},
+		"64-bit, more above":            {"3 400 0 0", 64, true},
+		"64-bit, a 32-bit list":         {"400 0 0 0 0", 64, false},
+		"nothing":                       {"", 32, false},
+		"not a number":                  {"x 0 0 0 0", 32, false},
+		"too wide for the long":         {"100000400 0 0 0 0", 32, false},
+		"as written for a 32-bit":       {capsFor(32, keyAction, 114), 32, true},
+		"as written for a 64-bit":       {capsFor(64, keyAction, 114), 64, true},
+		"as written without the button": {capsFor(32, 114, 115), 32, false},
+	} {
+		if got := hasKey(c.list, keyAction, c.bits); got != c.want {
+			t.Errorf("%s: %q: %v", name, c.list, got)
+		}
+	}
 }
 
 func TestOnlyTheActionButtonGoingDownCounts(t *testing.T) {
@@ -341,6 +637,8 @@ func TestOnlyTheActionButtonGoingDownCounts(t *testing.T) {
 		b.send(2, evKey, code, 1)
 	}
 	b.send(2, 3, keyAction, 1)
+	// A device that does not have the button is not listened to, whatever it sends.
+	b.send(0, evKey, keyAction, 1)
 	b.read()
 	if !v.waits() || stored(g) != "" {
 		t.Fatal("something else than a press of the action button counted")
@@ -357,14 +655,15 @@ func TestSecondKeyIsRefused(t *testing.T) {
 	g, v, b, token := keyed(t)
 	_, first := otherSigner(t)
 	_, second := otherSigner(t)
-	if code, _ := v.sendKey(token, []byte(first)); code != http.StatusOK {
-		t.Fatalf("the first: %d", code)
-	}
 	// From another browser, which signed in by itself.
 	other := visitor(t, g)
 	other.s, other.url = v.s, v.url
 	other.signIn()
-	code, page := other.sendKey(other.token(), []byte(second))
+	otherToken := other.token()
+	if code, _ := v.sendKey(token, []byte(first)); code != http.StatusOK {
+		t.Fatalf("the first: %d", code)
+	}
+	code, page := other.sendKey(otherToken, []byte(second))
 	if code != http.StatusConflict || !strings.Contains(page, say(en, "err_key_waiting")) || !strings.Contains(page, fingerprint(first)) || strings.Contains(page, fingerprint(second)) {
 		t.Errorf("a second key: %d", code)
 	}
@@ -556,6 +855,12 @@ func TestBrokenStoredKey(t *testing.T) {
 			if err := os.Symlink(f+".real", f); err != nil {
 				t.Fatal(err)
 			}
+		},
+		"another's file": func(t *testing.T, f string) {
+			put(t, f, []byte(pub))
+			was := ownerID
+			t.Cleanup(func() { ownerID = was })
+			ownerID = func() int { return os.Geteuid() + 1 }
 		},
 		"writable by others": func(t *testing.T, f string) {
 			put(t, f, []byte(pub))

@@ -199,15 +199,42 @@ var words = map[string][2]string{
 	},
 	"key_print": {"Fingerprint", "Fingerabdruck"},
 	"key_left":  {"Time left", "Restzeit"},
+	"key_press_busy": {
+		"Press the action button, the one with the dot. Something is running meanwhile, so the ring keeps showing that in orange, not white.",
+		"Drücke die Aktionstaste, die mit dem Punkt. Gerade läuft etwas, deshalb zeigt der Ring weiter das an, in Orange statt Weiß.",
+	},
+	"key_command": {
+		"This command prints your key's fingerprint on your computer. Run it where the key file is, with its name in place of key.pub. On Windows, type python instead of python3.",
+		"Dieser Befehl zeigt den Fingerabdruck deines Schlüssels auf deinem Computer. Führe ihn dort aus, wo die Schlüsseldatei liegt, mit ihrem Namen anstelle von key.pub. Unter Windows python statt python3 eingeben.",
+	},
 	"key_press_warn": {
-		"Press only if this is the fingerprint of your key (the start of the SHA-256 of its 32 bytes). If it is not, do nothing: the key is forgotten by itself.",
-		"Nur drücken, wenn das der Fingerabdruck deines Schlüssels ist (der Anfang des SHA-256 seiner 32 Bytes). Wenn nicht, nichts tun: Der Schlüssel wird von selbst verworfen.",
+		"Press only if both fingerprints are the same. If they are not, do nothing: the key is forgotten by itself.",
+		"Nur drücken, wenn beide Fingerabdrücke gleich sind. Wenn nicht, nichts tun: Der Schlüssel wird von selbst verworfen.",
+	},
+	"key_http": {
+		"Do this over the device's own Wi-Fi network, with no other device in it. This page is not encrypted: on a shared network somebody could swap your key, and what you are shown as well.",
+		"Mach das über das eigene WLAN des Geräts, ohne ein weiteres Gerät darin. Diese Seite ist nicht verschlüsselt: In einem gemeinsamen Netzwerk könnte jemand deinen Schlüssel austauschen und auch das, was dir angezeigt wird.",
+	},
+	"key_cancel":    {"Cancel", "Abbrechen"},
+	"key_cancelled": {"Cancelled. The key was not taken.", "Abgebrochen. Der Schlüssel wurde nicht übernommen."},
+	"key_restart": {
+		"You can still start the device normally. The waiting key is discarded then.",
+		"Du kannst das Gerät trotzdem normal starten. Der wartende Schlüssel wird dabei verworfen.",
 	},
 	"key_row":    {"Keys", "Schlüssel"},
 	"key_counts": {"your own counts as well", "eigener gilt zusätzlich"},
 	"key_accepted": {
-		"Your key counts from now on, beside the built-in one.",
-		"Dein Schlüssel gilt ab jetzt zusätzlich zum eingebauten.",
+		"Your key counts from now on, beside the built-in one. Its fingerprint:",
+		"Dein Schlüssel gilt ab jetzt zusätzlich zum eingebauten. Sein Fingerabdruck:",
+	},
+	"key_not_mine": {"Not yours? Then remove it.", "Nicht deiner? Dann entferne ihn."},
+	"err_key_not_yours": {
+		"Only the browser that uploaded the key can cancel it.",
+		"Abbrechen kann nur der Browser, der den Schlüssel hochgeladen hat.",
+	},
+	"err_key_pause": {
+		"A key was just dropped. So that no other one can slip into its place, the next one can be uploaded in",
+		"Gerade wurde ein Schlüssel verworfen. Damit sich kein anderer an seine Stelle schiebt, geht das Hochladen erst wieder in",
 	},
 	"key_expired": {
 		"The button was not pressed in time. The key was not taken.",
