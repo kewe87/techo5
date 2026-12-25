@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // The names tools/test_ipv6_private.py gives the shell's t5_dhcp_name, with what both must send: the
@@ -34,8 +36,9 @@ func TestTheDHCPHostnameIsTheShellsLabel(t *testing.T) {
 		t.Fatalf("%d cases, the shell's test has 15", len(dhcpNameCases))
 	}
 	dir := t.TempDir()
-	wn := dhcpNameFile
-	t.Cleanup(func() { dhcpNameFile = wn })
+	was, wn := layout.Product, dhcpNameFile
+	t.Cleanup(func() { layout.Product, dhcpNameFile = was, wn })
+	layout.Product = "TECHO5" // what the table's "techo5" is for
 	dhcpNameFile = filepath.Join(dir, "name")
 	for _, c := range dhcpNameCases {
 		if err := os.WriteFile(dhcpNameFile, []byte(c.file), 0o644); err != nil {
@@ -56,5 +59,28 @@ func TestTheDHCPHostnameIsTheShellsLabel(t *testing.T) {
 	}
 	if got := dhcpHostname(); got != "techo5" {
 		t.Errorf("no name file sends %q, want techo5", got)
+	}
+}
+
+// With nothing usable in the name, a build sends its product's name: the same as the shell of the
+// root filesystem that build goes into.
+func TestTheDHCPFallbackFollowsTheProductName(t *testing.T) {
+	was, wn := layout.Product, dhcpNameFile
+	t.Cleanup(func() { layout.Product, dhcpNameFile = was, wn })
+	dhcpNameFile = filepath.Join(t.TempDir(), "name")
+	for _, c := range []struct{ product, want string }{{"TECHO5", "techo5"}, {"Reverbox", "reverbox"}} {
+		layout.Product = c.product
+		_ = os.Remove(dhcpNameFile)
+		if got := dhcpHostname(); got != c.want {
+			t.Errorf("%s, no name file: %q, want %q", c.product, got, c.want)
+		}
+		for file, want := range map[string]string{"": c.want, "厨房\n": c.want, "Kitchen\n": "kitchen"} {
+			if err := os.WriteFile(dhcpNameFile, []byte(file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := dhcpHostname(); got != want {
+				t.Errorf("%s, name %q: %q, want %q", c.product, file, got, want)
+			}
+		}
 	}
 }

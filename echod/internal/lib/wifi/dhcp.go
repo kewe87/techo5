@@ -101,8 +101,8 @@ esac
 
 // dhcpNameFile is the device's name file, which the shell's t5_dhcp_name reads too (techo5-lib.sh,
 // techo5-net). Read here rather than taken from the config: the config's name, for a device that has
-// none yet, is one made from its MAC address, where the shell sends techo5, and a rename writes the
-// file before the daemon restarts with it, so the file is what both agree on.
+// none yet, is one made from its MAC address, where the shell sends the product's name, and a rename
+// writes the file before the daemon restarts with it, so the file is what both agree on.
 var dhcpNameFile = layout.NamePath
 
 // dhcpHostname is the name the DHCP client sends (option 12): the name file's first line as a DNS
@@ -113,12 +113,21 @@ func dhcpHostname() string {
 	return dhcpLabel(line)
 }
 
-// dhcpLabel is t5_dhcp_name's rule, byte by byte as the shell's under LC_ALL=C: lower case, every run
-// of anything but a-z and 0-9 one "-", cut to 63 bytes (a DNS label's most) and only then no "-" at
-// either end; "techo5" when nothing is left. A letter outside ASCII is a "-" (Küche is k-che), and a
-// name with no ASCII letter or digit at all sends techo5. Only a-z, 0-9 and "-" come out, so the name
-// can go into the client's arguments as it is.
+// dhcpLabel is t5_dhcp_name's rule: the name as a DNS label (dnsLabel), or the product's name
+// (layout.Product, "techo5" unless the build set another) when nothing is left of it, as for a name
+// with no ASCII letter or digit at all.
 func dhcpLabel(name string) string {
+	if s := dnsLabel(name); s != "" {
+		return s
+	}
+	return dnsLabel(layout.Product)
+}
+
+// dnsLabel is name byte by byte as the shell's t5_dhcp_name treats it under LC_ALL=C: lower case,
+// every run of anything but a-z and 0-9 one "-", cut to 63 bytes (a DNS label's most) and only then no
+// "-" at either end. A letter outside ASCII is a "-" (Küche is k-che). Only a-z, 0-9 and "-" come out,
+// so the label can go into the client's arguments as it is.
+func dnsLabel(name string) string {
 	b := make([]byte, 0, len(name))
 	for i := 0; i < len(name); i++ {
 		c := name[i]
@@ -134,10 +143,7 @@ func dhcpLabel(name string) string {
 	if len(b) > 63 {
 		b = b[:63]
 	}
-	if s := strings.Trim(string(b), "-"); s != "" {
-		return s
-	}
-	return "techo5"
+	return strings.Trim(string(b), "-")
 }
 
 // dhcpRunning is whether the client the pid file names is alive.
