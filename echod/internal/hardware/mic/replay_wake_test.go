@@ -76,10 +76,7 @@ func TestReplayWakeScores(t *testing.T) {
 		}
 		at := prompts[name]
 		t.Logf("%s (%d prompts)", name, len(at))
-		for _, fe := range []struct {
-			name  string
-			mixer Mixer
-		}{{"center (old)", Center{}}, {"average of 7", Average{}}} {
+		for _, fe := range replayMixes() {
 			trace := scoreWake(t, raw, fe.mixer, m)
 			line := fmt.Sprintf("  %-13s", fe.name)
 			for _, cut := range cutoffs {
@@ -110,6 +107,21 @@ func TestReplayWakeScores(t *testing.T) {
 		}
 	}
 }
+
+type replayMix struct {
+	name  string
+	mixer Mixer
+}
+
+// replayMixes is the mixes a take is scored through, fresh for each take, and replayCal the microphone
+// gains applied ahead of them, nil for none. An Echo 2nd gen's takes set their own
+// (replay_radar_test.go).
+var (
+	replayMixes = func() []replayMix {
+		return []replayMix{{"center (old)", Center{}}, {"average of 7", Average{}}}
+	}
+	replayCal []int32
+)
 
 // promptWindow is how long after a prompt its utterance can end: reaction, "Okay Nabu", and the model's
 // sliding window.
@@ -230,6 +242,9 @@ func scoreWake(t *testing.T, raw []byte, mixer Mixer, m wake.Model) []float64 {
 	for off := 0; off+period <= len(raw); off += period {
 		block := raw[off : off+period]
 		mics := Decode(block)
+		if combines(mixer) {
+			calibrate(mics, replayCal)
+		}
 		frame := mixFrame(mixer, block, mics)
 		if canceled := c.apply(block, cancelInput(mixer, mics, frame)); canceled != nil {
 			frame = canceled
