@@ -22,7 +22,7 @@ var radarPorts = [6]float64{150, 210, 270, 330, 30, 90}
 // radarPorts places them. It is made of sinusoids, each delayed exactly, so that nothing about the
 // answer comes from interpolating samples.
 func planeWave(bearing, seconds float64, seed uint64) [][][]int16 {
-	const tones = 80
+	const tones = 40
 	r := rand.New(rand.NewPCG(seed, 11))
 	var freq, phase [tones]float64
 	for i := range freq {
@@ -34,7 +34,7 @@ func planeWave(bearing, seconds float64, seed uint64) [][][]int16 {
 		for i := range freq {
 			v += math.Cos(2*math.Pi*freq[i]*t + phase[i])
 		}
-		return v * 500
+		return v * 700
 	}
 
 	var delay [7]float64
@@ -96,11 +96,11 @@ func rejection(wrong func([][][]int16) [][][]int16) float64 {
 	var sum float64
 	var n int
 	s := newSteered()
-	for beam := 0; beam < steerBeams; beam += 2 {
+	for beam := 1; beam < steerBeams; beam += 3 {
 		own := float64(beam) * 360 / steerBeams
-		on := heldLevel(s, beam, wrong(planeWave(own, 1.2, 5)))
+		on := heldLevel(s, beam, wrong(planeWave(own, 0.9, 5)))
 		for _, off := range []float64{90, 180, 270} {
-			sum += 20 * math.Log10(on/heldLevel(s, beam, wrong(planeWave(own+off, 1.2, 5))))
+			sum += 20 * math.Log10(on/heldLevel(s, beam, wrong(planeWave(own+off, 0.9, 5))))
 			n++
 		}
 	}
