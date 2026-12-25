@@ -1284,8 +1284,8 @@ func (m *Manager) room(id string, v catalog.Version, arch string) error {
 	}
 	need += storageReserveMB
 	if free < need {
-		return fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which TECHO5 keeps free for updates), and %d MB is free",
-			need, storageReserveMB, free)
+		return fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which %s keeps free for updates), and %d MB is free",
+			need, storageReserveMB, layout.Product, free)
 	}
 	return nil
 }

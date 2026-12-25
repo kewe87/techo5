@@ -13,7 +13,7 @@ func Text(lang, key string) string {
 	if !ok {
 		return key
 	}
-	return translated(lang, key, uiTranslations, english)
+	return named(lang, key, translated(lang, key, uiTranslations, english))
 }
 
 // HTMLLang is the lang attribute of a page written with Text in lang: lang itself when it has a

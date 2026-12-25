@@ -31,8 +31,6 @@ const (
 	// LogTag is the daemon's logcat tag: `adb logcat -s techo5`.
 	LogTag = "techo5"
 
-	Manufacturer = "TECHO5"
-
 	// LogPath is where techo5-run sends the daemon's output, and BootLog what the boot script kept
 	// of its own run. Both are what a diagnostics bundle reads.
 	LogPath = "/data/techo5-linux/techo5.log"

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/addons/catalog"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
@@ -273,7 +274,7 @@ func (m *Manager) TrustSource(ctx context.Context, a Asked) error {
 	defer m.srcOp.Unlock()
 	s := a.Source
 	if m.comesWith(s.ID) {
-		return errors.New("addons: the key of a source TECHO5 came with is not changed here; only an update brings another")
+		return errors.New("addons: the key of a source " + layout.Product + " came with is not changed here; only an update brings another")
 	}
 	s.AddedAt, s.BuiltIn, s.Off = m.clock.Now(), false, false
 	m.mu.Lock()
@@ -334,7 +335,7 @@ func (m *Manager) RemoveSource(id string) error {
 // SwitchSource switches a built-in source off or on again. Off, it offers nothing and is not fetched.
 func (m *Manager) SwitchSource(id string, on bool) error {
 	if !m.comesWith(id) {
-		return errors.New("addons: only a source TECHO5 came with is switched off; remove this one instead")
+		return errors.New("addons: only a source " + layout.Product + " came with is switched off; remove this one instead")
 	}
 	m.srcOp.Lock()
 	defer m.srcOp.Unlock()

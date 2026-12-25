@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/update/delta"
 )
 
@@ -305,7 +306,7 @@ func installDeltaHint(ctx context.Context, m Manifest, key string, b Binary, pro
 		return err
 	}
 	if !rootfsOK(buildDir) {
-		return fmt.Errorf("update: slot %s was built and is not a TECHO5 Dot rootfs", target)
+		return fmt.Errorf("update: slot %s was built and is not a %s Dot rootfs", target, layout.Product)
 	}
 	syncAll()
 	if err := delta.WriteSums(tgt, delta.SumsOf(x)); err != nil {

@@ -4,12 +4,24 @@
 // reader goes through here.
 package brand
 
-// Product is the name the original project goes by.
-const Product = "TECHO5"
+import (
+	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
+)
 
 // Edition is the line under the name wherever the name is drawn as a logo or a heading. It is written
 // here and nowhere else (brand_test.go).
 const Edition = "Jarvis Edition"
 
+// Line is the edition as this build writes it: the edition is this fork's own build of TECHO5, so one
+// that goes by another name (layout.Product) has none.
+func Line() string {
+	if layout.Product != "TECHO5" {
+		return ""
+	}
+	return Edition
+}
+
 // Name is the product name with its edition, as one phrase.
-func Name() string { return Product + " " + Edition }
+func Name() string { return strings.TrimSpace(layout.Product + " " + Line()) }

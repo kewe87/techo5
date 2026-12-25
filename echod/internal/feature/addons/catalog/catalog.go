@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safename"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
@@ -1127,7 +1128,7 @@ func ValidPorts(ports []Port, root bool) error {
 		}
 		for _, r := range Reserved {
 			if p.Overlaps(r) {
-				return fmt.Errorf("port %d: %s is TECHO5's own", i+1, p)
+				return fmt.Errorf("port %d: %s is %s's own", i+1, p, layout.Product)
 			}
 		}
 		for _, q := range ports[:i] {

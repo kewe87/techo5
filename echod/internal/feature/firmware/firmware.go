@@ -711,11 +711,11 @@ func (u *Firmware) state(found update.Manifest) esphome.UpdateState {
 	if latest != "" && !found.Serves() {
 		latest = layout.Version
 	}
-	title, summary := "TECHO5 ("+u.Channel().Label()+" channel)", found.Notes
+	title, summary := layout.Product+" ("+u.Channel().Label()+" channel)", found.Notes
 	if update.Source() != "" {
 		// The channel does not apply to a source, and what it says is its own: a manifest's notes are
 		// shown, but the source being out of reach is said in their place.
-		title = "TECHO5 (update source)"
+		title = layout.Product + " (update source)"
 		u.mu.Lock()
 		if u.sourceErr != "" {
 			summary = u.sourceErr

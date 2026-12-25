@@ -11,6 +11,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/feedback"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
@@ -65,9 +66,9 @@ func promptsText(size int64) string {
 	if mb := (size + 1<<19) >> 20; mb > 0 {
 		held = fmt.Sprintf("up to %d MB", mb)
 	}
-	return fmt.Sprintf("Removes Fire OS's spoken messages (%s). TECHO5 doesn't use them. Wake words and settings stay. "+
+	return fmt.Sprintf("Removes Fire OS's spoken messages (%s). %s doesn't use them. Wake words and settings stay. "+
 		"The Dot can't put them back, so save a copy first if you want one. To go ahead, press %q within %d minutes.",
-		held, update.ButtonRemovePromptsYes, int(promptsWait/time.Minute))
+		held, layout.Product, update.ButtonRemovePromptsYes, int(promptsWait/time.Minute))
 }
 
 // promptsAskFirst answers a yes that does not count.

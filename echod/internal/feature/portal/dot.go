@@ -5,6 +5,7 @@ package portal
 import (
 	"embed"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/privacy"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/g711"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -183,8 +185,15 @@ func clipNote(name string) (speaker.Note, bool) {
 	return speaker.Synth(out), true
 }
 
-// clipSamples is the clip named name at 16 kHz: the hotspot's own, or the notice every Dot has.
+// clipSamples is the clip named name at 16 kHz: the hotspot's own, or the notice every Dot has. The one
+// that says the network's name has a recording per product (name-<product>.ulaw); a product without one
+// gets TECHO5's.
 func clipSamples(name string) ([]int16, bool) {
+	if name == clipName {
+		if pcm, ok := clipSamples(name + "-" + strings.ToLower(layout.Product)); ok {
+			return pcm, true
+		}
+	}
 	if v, ok := decoded.Load(name); ok {
 		return v.([]int16), true
 	}

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // How much each add-on writes to the device's storage. The images keep their own writes low, about
@@ -296,7 +298,7 @@ func (m *Manager) checkWrites() {
 		l.a.writes.warned = much
 		m.mu.Unlock()
 		if say {
-			slog.Warn("addons: an add-on writes more to storage than TECHO5 itself, which wears the device's storage",
+			slog.Warn("addons: an add-on writes more to storage than "+layout.Product+" itself, which wears the device's storage",
 				"id", l.id, "mb_a_day", rate>>20)
 		}
 	}

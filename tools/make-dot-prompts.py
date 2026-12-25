@@ -11,6 +11,11 @@ speaker's rate.
     python3 -m venv ~/piper-venv && . ~/piper-venv/bin/activate && pip install piper-tts soxr numpy
     # en_US-ljspeech-high.onnx and .onnx.json from huggingface.co/rhasspy/piper-voices, en/en_US/ljspeech/high
     python3 tools/make-dot-prompts.py ~/piper-voices/en_US-ljspeech-high.onnx
+
+A build under another name (layout.Product) says it instead of TECHO5 in the one clip that names the
+hotspot, made on its own:
+
+    python3 tools/make-dot-prompts.py ~/piper-voices/en_US-ljspeech-high.onnx <Product>
 """
 import os
 import sys
@@ -96,9 +101,16 @@ def ulaw(audio):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     voice = PiperVoice.load(sys.argv[1])
+    if len(sys.argv) == 3:
+        product = sys.argv[2]
+        data = ulaw(trim(speak(voice, 'The network is %s,' % product)))
+        with open(os.path.join(PORTAL_OUT, 'hotspot', 'name-%s.ulaw' % product.lower()), 'wb') as f:
+            f.write(data)
+        print('portal name of %s: %.1f seconds' % (product, len(data) / RATE))
+        return
     os.makedirs(OUT, exist_ok=True)
     for name, text in LINES.items():
         audio = speak(voice, text)

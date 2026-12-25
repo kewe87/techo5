@@ -78,6 +78,8 @@ GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o ../bin/echod-arm ./cmd/e
 cd ..
 ```
 
+A build under another name takes `-ldflags '-X github.com/HuskerMinion/techo5/echod/internal/layout.Product=<name>'` (the rescue program too; the sign-in hotspot's spoken name needs its own clip, `tools/make-dot-prompts.py`).
+
 (Run `go test` on Linux, or in WSL on Windows: the daemon is Linux-only, and a few hardware packages only build there. The Dots, the Spot and the TECHO5 Panel have their own builds, so also run it with `-tags dot`, `-tags dot,donut`, `-tags spot` and `-tags panel`, as CI does; the Dot 5th and 4th gen's tags are below.) To try a daemon on a Show
 already running TECHO5: turn on its SSH switch in Home Assistant with a key sent through the
 `ssh_keys` action, copy the binary over, and bind it in place until the next reboot. The devices

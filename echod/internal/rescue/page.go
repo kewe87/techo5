@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // The page is one page without a script, built with a string builder: html/template would be a fifth of this
@@ -109,7 +111,8 @@ func langOf(r *http.Request) int {
 // for the most part. The log has them.
 func general(text string) string {
 	return strings.Join(slices.DeleteFunc(strings.Fields(text), func(word string) bool {
-		return strings.Contains(strings.ToLower(word), "techo5")
+		word = strings.ToLower(word)
+		return strings.Contains(word, "techo5") || strings.Contains(word, strings.ToLower(layout.Product))
 	}), " ")
 }
 

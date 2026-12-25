@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/peeruid"
 )
 
@@ -79,8 +80,8 @@ func deviceXML() string {
 		`<specVersion><major>1</major><minor>0</minor></specVersion><device>` +
 		`<deviceType>` + deviceType + `</deviceType>` +
 		`<friendlyName>` + esc(friendlyName()) + `</friendlyName>` +
-		`<manufacturer>TECHO5</manufacturer><manufacturerURL>https://github.com/HuskerMinion/techo5</manufacturerURL>` +
-		`<modelName>TECHO5</modelName><modelDescription>TECHO5 speaker</modelDescription>` +
+		`<manufacturer>` + esc(layout.Product) + `</manufacturer><manufacturerURL>https://github.com/HuskerMinion/techo5</manufacturerURL>` +
+		`<modelName>` + esc(layout.Product) + `</modelName><modelDescription>` + esc(layout.Product) + ` speaker</modelDescription>` +
 		`<UDN>` + udn() + `</UDN>` +
 		`<dlna:X_DLNADOC>DMR-1.50</dlna:X_DLNADOC>` +
 		`<serviceList>` + service("AVTransport", avtType) + service("RenderingControl", rcType) +

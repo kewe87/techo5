@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // headroomMB is what is left for the daemon and the kernel's caches when an add-on is weighed against
@@ -75,7 +77,7 @@ func fits(mb int) (bool, string) {
 	}
 	if mb+headroomMB > have {
 		return false, "needs about " + strconv.Itoa(mb) + " MB of memory, and this device has " + strconv.Itoa(have) +
-			" MB available, " + strconv.Itoa(headroomMB) + " MB of which TECHO5 keeps for itself"
+			" MB available, " + strconv.Itoa(headroomMB) + " MB of which " + layout.Product + " keeps for itself"
 	}
 	return true, ""
 }

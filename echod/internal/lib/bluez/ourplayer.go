@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // A speaker asks over AVRCP what the device it is connected to is playing, and its own buttons go by the
@@ -82,7 +84,7 @@ func (a *Adapter) registerPlayer(p *ourPlayer) error {
 	err := a.conn.Object(service, a.path).CallWithContext(ctx, mediaIfc+".RegisterPlayer", 0, ourPlayerPath,
 		map[string]dbus.Variant{
 			statusProperty:  dbus.MakeVariant(p.status),
-			"Identity":      dbus.MakeVariant("TECHO5"),
+			"Identity":      dbus.MakeVariant(layout.Product),
 			"CanControl":    yes,
 			"CanPlay":       yes,
 			"CanPause":      yes,

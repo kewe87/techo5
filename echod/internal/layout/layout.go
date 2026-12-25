@@ -109,7 +109,7 @@ const Port = 6053
 const MaxNodeName = 31
 
 // Platform is what the optional EchoLocal Home Assistant integration keys on, so it is kept across
-// devices; Manufacturer, Model, Board and DefaultName are the device's own.
+// devices; Model, Board and DefaultName are the device's own.
 const Platform = "echolocal"
 
 // MACPath is the address the factory recorded, which the Wi-Fi driver takes when it comes up. idme

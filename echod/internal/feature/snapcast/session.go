@@ -16,6 +16,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/sendspin"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
@@ -202,7 +203,7 @@ func (s *session) sendHello() error {
 		ID:                        s.mac,
 		Instance:                  1,
 		MAC:                       s.mac,
-		OS:                        "TECHO5",
+		OS:                        layout.Product,
 		SnapStreamProtocolVersion: 2,
 		Version:                   "0.34.0",
 	})

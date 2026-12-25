@@ -170,7 +170,7 @@ func newSession(conn *websocket.Conn, o *out, bg *speaker.Arbiter, name string, 
 		ClientID: mac,
 		DeviceInfo: protocol.DeviceInfo{
 			ProductName:     layout.Model,
-			Manufacturer:    layout.Manufacturer,
+			Manufacturer:    layout.Product,
 			SoftwareVersion: layout.Version,
 		},
 		PlayerV1Support: protocol.PlayerV1Support{

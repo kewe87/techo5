@@ -40,8 +40,6 @@ const (
 	// LogTag is echod's logcat tag: `adb logcat -s echolocal`.
 	LogTag = "echolocal"
 
-	Manufacturer = "TECHO5"
-
 	// LogPath is where techo5-run sends the daemon's output. The Dot's boot script logs to the
 	// kernel ring rather than a file of its own, so BootLog is empty and a bundle reads dmesg for it.
 	LogPath = "/data/techo5-linux/echod.log"

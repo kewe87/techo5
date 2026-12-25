@@ -31,8 +31,6 @@ const (
 	// LogTag is the daemon's logcat tag: `adb logcat -s techo5`.
 	LogTag = "techo5"
 
-	Manufacturer = "TECHO5"
-
 	// DefaultName is the fallback display name when a device has none recorded.
 	DefaultName = "TECHO5 Panel"
 )

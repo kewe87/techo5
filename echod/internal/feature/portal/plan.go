@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
 // What one hotspot is set up with, and everything written or run for it, as plain values: the tests
@@ -743,14 +745,15 @@ func defaultGateway(defaultRoute, wan string) string {
 	return ""
 }
 
-// ssidFor is the hotspot's name: TECHO5- and the last four hex digits of the Wi-Fi address, so two
-// devices side by side can be told apart and nothing about the house (a room's name) goes on the air.
+// ssidFor is the hotspot's name: the product's (TECHO5), a dash and the last four hex digits of the
+// Wi-Fi address, so two devices side by side can be told apart and nothing about the house (a room's
+// name) goes on the air.
 func ssidFor(mac string) string {
 	hex := strings.ToUpper(strings.ReplaceAll(mac, ":", ""))
 	if len(hex) < 4 {
-		return "TECHO5"
+		return layout.Product
 	}
-	return "TECHO5-" + hex[len(hex)-4:]
+	return layout.Product + "-" + hex[len(hex)-4:]
 }
 
 // passwordChars are the characters a password is made of: lowercase letters and digits, which a phone

@@ -61,9 +61,9 @@ func roomHint(err error) error {
 	}
 	if fi, ferr := os.Lstat(filepath.Join(storeRoot(), prevBootImage)); ferr == nil && fi.Mode().IsRegular() && fi.Size() >= 1<<20 {
 		err = fmt.Errorf("%w. The store still holds %s (%d MB), the boot image update-boot.py kept before it "+
-			"wrote boot_b: once the new boot_b has started TECHO5, python3 tools/update-boot.py --serial <serial> "+
+			"wrote boot_b: once the new boot_b has started %s, python3 tools/update-boot.py --serial <serial> "+
 			"--address <address> --forget-previous in techo5-dot removes it (the copy on the computer stays)",
-			err, prevBootImage, (fi.Size()+1<<19)>>20)
+			err, prevBootImage, (fi.Size()+1<<19)>>20, layout.Product)
 	}
 	var size int64
 	filepath.WalkDir(fireOSDownloads, func(_ string, d os.DirEntry, werr error) error {

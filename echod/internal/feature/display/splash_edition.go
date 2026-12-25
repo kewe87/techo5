@@ -53,7 +53,7 @@ func (r *renderer) splashEdition(s *splash) {
 
 // editionAt draws the edition line centered on cx, on the baseline.
 func (r *renderer) editionAt(cx, baseline int) {
-	text, track := brand.Edition, r.s(editionTrack)
+	text, track := brand.Line(), r.s(editionTrack)
 	width := -track
 	for _, c := range text {
 		width += r.width(r.tiny, string(c)) + track

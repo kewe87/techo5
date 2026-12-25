@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rtpjpeg"
 )
 
@@ -27,9 +28,9 @@ import (
 // login on everything but OPTIONS. Enough for ffmpeg and what is built on it, which is what records
 // cameras; nothing an RTSP server does beyond one stream to a few viewers.
 
-const (
-	realm = "TECHO5 camera"
+var realm = layout.Product + " camera"
 
+const (
 	// loginWithin is how long a connection has from being opened to logging in, whatever it sends
 	// meanwhile.
 	loginWithin = 10 * time.Second
@@ -228,7 +229,7 @@ func (s *session) handle(req request) bool {
 	}
 	switch req.method {
 	case "DESCRIBE":
-		sdp := "v=0\r\no=- " + randomDigits() + " 1 IN IP4 0.0.0.0\r\ns=TECHO5 camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n" +
+		sdp := "v=0\r\no=- " + randomDigits() + " 1 IN IP4 0.0.0.0\r\ns=" + layout.Product + " camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\n" +
 			"m=video 0 RTP/AVP " + strconv.Itoa(rtpjpeg.PayloadType) + "\r\na=rtpmap:" + strconv.Itoa(rtpjpeg.PayloadType) +
 			" JPEG/" + strconv.Itoa(rtpjpeg.ClockRate) + "\r\na=control:track1\r\n"
 		base := strings.TrimSuffix(req.uri, "/") + "/"
