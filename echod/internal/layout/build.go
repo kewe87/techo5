@@ -1,6 +1,9 @@
 package layout
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+)
 
 // Set with -ldflags at build time.
 //
@@ -13,7 +16,15 @@ var (
 	Version   = "v0.0.0-dev"
 	GitCommit = "unknown"
 	BuildDate = "unknown"
+
+	// TECHO5Base is the TECHO5 release a build with a version numbering of its own is made from, and ""
+	// for TECHO5's own builds. Only what asks for a TECHO5 release goes by it (TECHO5): the device still
+	// reports, and is updated by, Version.
+	TECHO5Base = ""
 )
+
+// TECHO5 is the TECHO5 release this build has the features of.
+func TECHO5() string { return cmp.Or(TECHO5Base, Version) }
 
 // VersionString is what a --version flag prints.
 func VersionString() string {

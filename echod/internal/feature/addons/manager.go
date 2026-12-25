@@ -357,7 +357,7 @@ func newManager(root string, c clock, run func(string, ...string) error) *Manage
 
 // thisDevice is what catalog entries are checked against.
 func thisDevice() catalog.Device {
-	return catalog.Device{Family: family, Board: layout.Board, Running: layout.Version, Arch: runtime.GOARCH,
+	return catalog.Device{Family: family, Board: layout.Board, Running: layout.TECHO5(), Arch: runtime.GOARCH,
 		NoVolumeKeys: noVolumeKeys()}
 }
 
