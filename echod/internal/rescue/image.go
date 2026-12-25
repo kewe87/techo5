@@ -154,16 +154,22 @@ var boards = []string{
 
 // knownTrees are device trees that name no board, by their sha256, and whose they are. The 3.18 kernels of
 // the two MT8163 Echos call themselves "MT8163" and nothing else, so an Echo Dot 2nd gen's is only told from
-// this one's by what is in it.
+// this one's by what is in it. LibreEcho's 6.1 tree of the Echo 2nd gen names no board either, and the rescue
+// system may run another kernel than the image it looks at.
 var knownTrees = map[string]string{
 	"f6dfd53bb3f64fff6a246f481147a8b02926b789d33d965251657bbffa2a4e21": "biscuit",
 	"8544e4057aa95be3a91c7979090f316a4c2650903975201efa412b6d53d3462b": "biscuit",
+	"ac7db60159dcbd64baf3ade59ecf450e3fc04031c7a083e3e7159686a099b667": "radar", // 3.18, its three
+	"f44630ba28f503dd7503bc7cffa2ee96a319acf2f58f1456bb6f5ff23d57dee1": "radar",
+	"0a6948eb680f876ccf8c19cdbe59bd4ee5ea3c9d093d1e30e0e58b1fe3aafd69": "radar",
+	"bfd48ab2c65027ae53f1a2fba2b0f211ad343632d61c7bc2b117fc075762acc9": "radar", // 6.1
 }
 
 // fits looks for a sign that the image in file is for another board: its name, or a device tree of its kernel,
 // says so, or all its trees are known as another's. That is an error. Most kernels say nothing either way, and
 // then where the image came from has to do: a signed release has one under this board's name (bootAsset), and
-// one put back was on the device before. sure is false for such an image, for the page to say.
+// one put back was on the device before. sure is false for such an image, for the page to say. It is true for one
+// that names this board, or whose trees are all known as its own, or the rescue system's own.
 func (im Image) fits(file, board, own string) (sure bool, err error) {
 	if other := otherBoard(board, im.Name); other != "" {
 		return false, fmt.Errorf("%w (%s) but for %s, by its name", errBoard, board, other)
@@ -172,7 +178,7 @@ func (im Image) fits(file, board, own string) (sure bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	named, known, strange := "", "", 0
+	named, known, strange, ours := "", "", 0, 0
 	for _, t := range trees {
 		root := rootStrings(t)
 		if names(root, board) {
@@ -182,7 +188,11 @@ func (im Image) fits(file, board, own string) (sure bool, err error) {
 			named = other
 		}
 		sum := sha256.Sum256(t)
-		if b := knownTrees[hex.EncodeToString(sum[:])]; b != "" && b != board {
+		switch b := knownTrees[hex.EncodeToString(sum[:])]; b {
+		case "":
+		case board:
+			ours++
+		default:
 			known = b
 			strange++
 		}
@@ -192,6 +202,9 @@ func (im Image) fits(file, board, own string) (sure bool, err error) {
 	}
 	if strange > 0 && strange == len(trees) {
 		return false, fmt.Errorf("%w (%s): its device trees are those of %s", errBoard, board, known)
+	}
+	if ours > 0 && ours == len(trees) {
+		return true, nil
 	}
 	// The rescue system's own kernel was built for this board.
 	if mine, _, err := imageIn(own); err == nil && len(trees) > 0 {
