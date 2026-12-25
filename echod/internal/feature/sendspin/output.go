@@ -75,11 +75,11 @@ type out struct {
 	// as it comes up (Lower), in dB under full.
 	duckDB, lowerDB int
 	// turn is a voice turn being on, and holding one that began over the stream now open with Music
-	// during a turn set to Pause. alone is the room not playing along with others, as last heard. Holding
-	// and alone, the room is silent (retarget).
-	turn, holding, alone bool
-	// ask has alone looked up again, answered through setAlone; nil where nobody can say (Snapcast's
-	// output), which leaves the room only ever turned down.
+	// during a turn set to Pause. grouped is the room being known to play along with others, as last
+	// heard. Holding and not grouped, the room is silent (retarget).
+	turn, holding, grouped bool
+	// ask has grouped looked up again, answered through setGrouped. It is nil for an output that never
+	// pauses (Snapcast's), which is only ever turned down.
 	ask func()
 	// level is the stream's own volume on top of gain, for a protocol whose server sets a client's
 	// volume without it being the device's (Snapcast); 1 for Sendspin, which moves the device's.
@@ -207,7 +207,7 @@ func (o *out) open(sampleRate, channels, bitDepth int) error {
 	o.holding = false
 	o.retarget()
 	o.mu.Unlock()
-	o.askAlone()
+	o.askGroup()
 
 	// Not while stood down: a new stream/start without an end, during a cast, would take the speaker's
 	// one slot and leave the cast silent. Resume takes it back when the hold ends.
@@ -594,8 +594,8 @@ func (o *out) Resume() {
 // Duck only quietens: it says nothing about who is asking.
 func (o *out) Duck(db int) { o.Quiet(db, speaker.Asking{}) }
 
-// Quiet implements speaker.Quietener. With config.Media.OnTurn set to pause, a room playing on its own is
-// silent for as long as a voice turn lasts. Anything else only turns it down, and so does a room in a
+// Quiet implements speaker.Quietener. With config.Media.OnTurn set to pause, the room is silent for as
+// long as a voice turn lasts. Anything else only turns it down, and so does a room known to play in a
 // group: a hole in one room of a whole-house stream is worse than a quiet stretch.
 //
 // Silent, not paused: the stream carries on and is rendered at nothing, so the room's place and clock are
@@ -613,7 +613,7 @@ func (o *out) Quiet(db int, why speaker.Asking) {
 	case !why.Turn:
 		o.holding = false
 	case began:
-		o.holding = pause
+		o.holding = pause && o.ask != nil
 	}
 	o.duckDB = min(db, 0)
 	o.retarget()
@@ -621,29 +621,29 @@ func (o *out) Quiet(db int, why speaker.Asking) {
 
 	// Asked again here, since others can join this room's group without the server saying.
 	if began {
-		o.askAlone()
+		o.askGroup()
 	}
 }
 
-// askAlone has alone looked up again, where the setting makes it matter. Not under mu: the answer
+// askGroup has grouped looked up again, where the setting makes it matter. Not under mu: the answer
 // takes it.
-func (o *out) askAlone() {
+func (o *out) askGroup() {
 	if o.ask != nil && config.Get().Media.OnTurn == config.OnTurnPause {
 		o.ask()
 	}
 }
 
-// setAlone is the answer to ask, which may come in the middle of a turn.
-func (o *out) setAlone(alone bool) {
+// setGrouped is the answer to ask, which may come in the middle of a turn.
+func (o *out) setGrouped(grouped bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.alone = alone
+	o.grouped = grouped
 	o.retarget()
 }
 
 // retarget sets the gain to move toward. Wants mu.
 func (o *out) retarget() {
-	if o.holding && o.alone {
+	if o.holding && !o.grouped {
 		o.target = 0
 		return
 	}

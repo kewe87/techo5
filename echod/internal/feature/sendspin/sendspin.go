@@ -53,7 +53,7 @@ func build() *Player {
 		out:  newOut(speaker.Get()),
 		wake: make(chan struct{}, 1),
 	}
-	p.out.ask = (&company{of: home.Alone, tell: p.out.setAlone}).ask
+	p.out.ask = (&company{of: home.Alone, tell: p.out.setGrouped}).ask
 
 	p.enabled = &esphome.Switch{
 		Base: esphome.Base{

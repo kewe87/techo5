@@ -79,23 +79,39 @@ func resumeOverAPI() {
 // resort when it is itself a Music Assistant player of this name. An empty answer renders as 'none', a
 // media_player target Home Assistant takes as nothing rather than rejecting the call.
 func maPlayerTemplate(own, name, haName string) string {
-	q := func(s string) string { return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'" }
-	return "{%- set own = " + q(own) + " -%}" +
-		"{%- set name = " + q(strings.ToLower(strings.TrimSpace(name))) + " -%}" +
-		"{%- set ha = " + q(strings.ToLower(strings.TrimSpace(haName))) + " -%}" +
-		"{%- set ns = namespace(q='', p='', ph='', n='', o='') -%}" +
-		"{%- for s in states.media_player if s.attributes.app_id == 'music_assistant' -%}" +
-		"{%- set sn = s.name | lower | trim -%}" +
-		"{%- if s.entity_id == own -%}" +
-		"{%- if (name != '' and sn == name) or (ha != '' and sn == ha) -%}{%- if s.attributes.mass_player_type == 'player' -%}{%- set ns.o = s.entity_id -%}{%- endif -%}{%- endif -%}" +
-		"{%- elif s.attributes.active_queue == own -%}{%- set ns.q = s.entity_id -%}" +
-		"{%- elif name != '' and sn == name -%}" +
-		"{%- if s.attributes.mass_player_type == 'player' -%}{%- set ns.p = s.entity_id -%}" +
-		"{%- elif s.attributes.mass_player_type != 'queue' -%}{%- set ns.n = s.entity_id -%}{%- endif -%}" +
-		"{%- elif ha != '' and sn == ha -%}" +
-		"{%- if s.attributes.mass_player_type == 'player' -%}{%- set ns.ph = s.entity_id -%}{%- endif -%}" +
-		"{%- endif -%}{%- endfor -%}{{ ns.q or ns.p or ns.ph or ns.n or ns.o or 'none' }}"
+	return "{%- set own = " + jinjaQuote(own) + " -%}" +
+		"{%- set name = " + jinjaName(name) + " -%}" +
+		"{%- set ha = " + jinjaName(haName) + " -%}" +
+		maPlayerSearch + "{{ " + maPlayerFound + " }}"
 }
+
+// jinjaQuote is s as a string in a template, and jinjaName a player's or device's name as maPlayerSearch
+// compares one.
+func jinjaQuote(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
+}
+
+func jinjaName(s string) string { return jinjaQuote(strings.ToLower(strings.TrimSpace(s))) }
+
+// maPlayerSearch is the search itself, over own, name and ha as set before it, and maPlayerFound what it
+// found. Attributes are read with get: a response template is rendered strictly, where an attribute a
+// player does not have would fail the whole answer.
+const (
+	maPlayerSearch = "{%- set ns = namespace(q='', p='', ph='', n='', o='') -%}" +
+		"{%- for s in states.media_player if s.attributes.get('app_id') == 'music_assistant' -%}" +
+		"{%- set sn = s.name | lower | trim -%}" +
+		"{%- set kind = s.attributes.get('mass_player_type') -%}" +
+		"{%- if s.entity_id == own -%}" +
+		"{%- if (name != '' and sn == name) or (ha != '' and sn == ha) -%}{%- if kind == 'player' -%}{%- set ns.o = s.entity_id -%}{%- endif -%}{%- endif -%}" +
+		"{%- elif s.attributes.get('active_queue') == own -%}{%- set ns.q = s.entity_id -%}" +
+		"{%- elif name != '' and sn == name -%}" +
+		"{%- if kind == 'player' -%}{%- set ns.p = s.entity_id -%}" +
+		"{%- elif kind != 'queue' -%}{%- set ns.n = s.entity_id -%}{%- endif -%}" +
+		"{%- elif ha != '' and sn == ha -%}" +
+		"{%- if kind == 'player' -%}{%- set ns.ph = s.entity_id -%}{%- endif -%}" +
+		"{%- endif -%}{%- endfor -%}"
+	maPlayerFound = "ns.q or ns.p or ns.ph or ns.n or ns.o or 'none'"
+)
 
 // resumeDirect resumes this device's own player at the server, found by its ids there (its Sendspin
 // key and factory MAC, as the voice assistant finds it). A variable for the tests.

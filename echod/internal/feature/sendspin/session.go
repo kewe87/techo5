@@ -377,7 +377,7 @@ func (s *session) grouped(g protocol.GroupUpdate) {
 			name = *g.GroupName
 		}
 		slog.Debug("sendspin group", "id", *g.GroupID, "name", name)
-		s.out.askAlone() // another group, perhaps with others in it
+		s.out.askGroup() // another group, perhaps with others in it
 	}
 	if g.PlaybackState == nil {
 		return

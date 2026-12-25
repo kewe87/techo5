@@ -669,10 +669,12 @@ HTTP.
   **Music during a turn** set to **Pause** covers this music too: from the wake word until the
   conversation is over the device is silent, then the music is heard again unless what you said stopped
   or replaced it. The stream is not paused at Music Assistant, so the song moves on while you talk. A
-  device playing in a group only lowers the music, as does one that cannot find out whether it is in
-  one: it asks Home Assistant, so it needs [access to it](#1-give-the-device-access-to-home-assistant)
-  and a Music Assistant player there. A wake word only nearly heard lowers the music and never pauses
-  it, and Snapcast's music is only lowered.
+  device known to be playing in a group only lowers the music. It asks Home Assistant about the group,
+  with its [access to Home Assistant](#1-give-the-device-access-to-home-assistant) or else over its own
+  connection, for which **Allow the device to perform Home Assistant actions** has to be on (with it
+  off, Home Assistant raises a repair about the question; 2025.6 or later). Where it gets no answer the
+  music pauses, in a group too. A wake word only nearly heard lowers the music and never pauses it, and
+  Snapcast's music is only lowered.
 - **Snapcast.** The device can also be a client of a [Snapcast](https://github.com/snapcast/snapcast)
   server, in step with the house's other Snapcast clients. In Home Assistant, set **Snapcast server**
   (Playback, Configuration) to the server's address, `192.168.1.20` or `192.168.1.20:1704` (1704

@@ -56,7 +56,7 @@ func playingRoom(t *testing.T, onTurn config.OnTurn) *room {
 
 	o := newOut(speaker.New())
 	r := &room{bg: &speaker.Arbiter{}, alone: true}
-	o.ask = func() { o.setAlone(r.alone) }
+	o.ask = func() { o.setGrouped(!r.alone) }
 	r.s = newSession(conn, o, r.bg, "Test", func(string) {})
 	r.start()
 	if got := r.heard(); got != loud {
@@ -243,17 +243,24 @@ func TestARoomInAGroupIsOnlyTurnedDown(t *testing.T) {
 	r.call()
 	r.wants(t, "alone", 0)
 	r.alone = false
-	r.s.out.askAlone()
+	r.s.out.askGroup()
 	r.wants(t, "joined by another", r.lowered())
 }
 
-// Where nobody can say whether the room is alone, it is treated as grouped.
-func TestARoomNobodyCanAnswerForIsOnlyTurnedDown(t *testing.T) {
+// Pause was chosen: a room that has had no answer about its group pauses.
+func TestARoomWithNoAnswerAboutItsGroupPauses(t *testing.T) {
 	r := playingRoom(t, config.OnTurnPause)
-	r.s.out.setAlone(false)
+	r.s.out.ask = func() {} // still on its way, or never coming
+	r.call()
+	r.wants(t, "no answer", 0)
+}
+
+// An output nobody can ask about, as Snapcast's, is only ever turned down.
+func TestAnOutputThatCannotAskIsOnlyTurnedDown(t *testing.T) {
+	r := playingRoom(t, config.OnTurnPause)
 	r.s.out.ask = nil
 	r.call()
-	r.wants(t, "no answer", r.lowered())
+	r.wants(t, "snapcast", r.lowered())
 }
 
 func TestSetToDuckTheRoomIsOnlyTurnedDown(t *testing.T) {
@@ -292,7 +299,7 @@ func TestAConnectionLostWhileSilentHoldsNothing(t *testing.T) {
 }
 
 // Asks made while an answer is on its way become one more question, and an answer that cannot be had
-// reads as not alone.
+// reads as no group.
 func TestCompanyAsksOnceMoreAfterTheAnswerOnItsWay(t *testing.T) {
 	var asked atomic.Int32
 	release := make(chan struct{})
@@ -301,9 +308,9 @@ func TestCompanyAsksOnceMoreAfterTheAnswerOnItsWay(t *testing.T) {
 		of: func() (bool, bool) {
 			n := asked.Add(1)
 			<-release
-			return true, n == 1
+			return false, n == 1
 		},
-		tell: func(alone bool) { told <- alone },
+		tell: func(grouped bool) { told <- grouped },
 	}
 	c.ask()
 	c.ask()
@@ -315,7 +322,7 @@ func TestCompanyAsksOnceMoreAfterTheAnswerOnItsWay(t *testing.T) {
 		select {
 		case got := <-told:
 			if got != want {
-				t.Errorf("answer %d: alone %v, want %v", i, got, want)
+				t.Errorf("answer %d: grouped %v, want %v", i, got, want)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("answer %d never came", i)
