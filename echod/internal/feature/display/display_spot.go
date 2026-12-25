@@ -834,6 +834,9 @@ func (d *Display) changed(s voice.State) {
 		d.quiet = false
 	}
 	d.view = s
+	if s.Longer != "" {
+		d.addon.touched = now // talked to is used: its page does not go for want of a touch
+	}
 	d.viewAt = now
 	// A question about the weather brings the weather face up once the answer is done. Not when the
 	// device answers directly: its assistant knows where a question was about and puts the face up
@@ -953,6 +956,10 @@ func (d *Display) gesture(g touch.Gesture) {
 		if !ringingNow(time.Now()).any() {
 			return
 		}
+	}
+
+	if d.longerTap(g) {
+		return
 	}
 
 	// The red night clock: a touch lights the face as it is by night, dimmed, and only lights it, as a
@@ -1964,6 +1971,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.phase, s.heard, s.reply, s.failed = "idle", "", "", ""
 	}
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
+	s.longer = longerOf(view, now)
 	if jarvisOver(s.failed, now.Sub(at)) {
 		// The Jarvis ring shows no words to read: once it has come to rest, back to the page, whether
 		// the turn took the page's place or was drawn over an add-on's page (turnScene).

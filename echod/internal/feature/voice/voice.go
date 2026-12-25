@@ -521,13 +521,15 @@ func (v *Voice) Replying() bool { return v.turn.Phase() == phaseReplying }
 
 // Listening reports whether a voice turn is currently listening to the microphone. While listening,
 // a reported add-on wake word is part of the user's command and is ignored rather than interrupting.
-func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening }
+// Not longer listening (longer.go), which one takes over.
+func (v *Voice) Listening() bool { return v.turn.Phase() == phaseListening && !v.turn.inLonger.Load() }
 
 // Interruptible reports whether a wake word heard now takes the turn over: thinking or replying. While
-// listening, one is part of what is being said and is ignored (conversation.start).
+// listening, one is part of what is being said and is ignored (conversation.start), but in longer
+// listening.
 func (v *Voice) Interruptible() bool {
 	p := v.turn.Phase()
-	return p == phaseThinking || p == phaseReplying
+	return p == phaseThinking || p == phaseReplying || (p == phaseListening && v.turn.inLonger.Load())
 }
 
 // Cancel stops a turn that is running, for a gesture that turned out to mean something else: the
@@ -591,6 +593,13 @@ func SetShownHere(fn func(heard string) bool) { shownHere = fn }
 // would be worse than not listening for it at all. Nothing is playing then, so there is nothing the word
 // could sensibly mean.
 func (v *Voice) Interrupt() {
+	// In longer listening (listen1) "stop" ends the listening, and nothing else: the music under a recipe
+	// was playing all along, and nobody has said a wake word to stop it.
+	if v.turn.Phase() == phaseListening && v.turn.inLonger.Load() && !ring.IsSounding() {
+		slog.Info("stop word: ending the longer listening")
+		v.turn.Cancel()
+		return
+	}
 	// "<wake word>, stop" over a video: the turn's listening screen covered it and paused it under it,
 	// so nothing sounds, and the music below cannot find it either; the video is what was meant. While
 	// the turn thinks too, as the stop word can be heard only once the speaker has finished, and

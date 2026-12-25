@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	esphome "github.com/ygelfand/go-esphome-device"
 
@@ -54,11 +55,22 @@ type Firmware struct {
 	rollback *esphome.Button
 	other    *esphome.TextSensor
 
+	// prompts and promptsYes are on a Dot that still has Fire OS's voice prompts only (makeroom.go): the
+	// first says what removing them means, the second removes them.
+	prompts, promptsYes *esphome.Button
+
 	// image is the owner's actions on a Dot 4 with image slots (image618.go).
 	image *imageEntities
 
 	mu    sync.Mutex
 	found update.Manifest
+
+	// promptsAsked is the offer the owner was last told about, "" for none, and until when a yes counts.
+	// Both belong to whoever holds promptsMu, which one press of the two buttons holds from start to end.
+	promptsMu    sync.Mutex
+	promptsAsked string
+	promptsUntil time.Time
+
 	// appOffered is what a panel's app last said its release server offers, newer than this build, or
 	// "": a panel has no release stream of its own (see askApp).
 	appOffered string
@@ -172,6 +184,7 @@ func build() *Firmware {
 	u := &Firmware{rescheduled: make(chan struct{}, 1)}
 	u.buildAuto()
 	u.buildRollback()
+	u.buildPrompts()
 	u.buildImage()
 
 	u.entity = &esphome.Update{
@@ -373,7 +386,11 @@ func (u *Firmware) CheckNow(ctx context.Context) error {
 		}
 		slog.Error("checking for an update failed", "channel", channel.Label(), "source", source != "", "err", err)
 		if errors.Is(err, update.ErrExpired) {
-			// An expired manifest is no offer: the answer kept from before goes too, and the card says so.
+			// An expired manifest is no offer: the answer kept from before goes too, and the card says so. It
+			// was fetched, so an update source out of reach before is not now.
+			u.mu.Lock()
+			u.sourceErr = ""
+			u.mu.Unlock()
 			u.expiredOn(channel)
 		}
 		if errors.Is(err, update.ErrSource) {
@@ -735,6 +752,9 @@ func (u *Firmware) Entities() []esphome.Entity {
 	entities := []esphome.Entity{u.entity, u.channel, u.look, u.status, u.events, u.auto, u.autoWhen}
 	if _, ok := update.OtherSlot(); ok {
 		entities = append(entities, u.rollback, u.other)
+	}
+	if update.HasFireOSPrompts() {
+		entities = append(entities, u.prompts, u.promptsYes)
 	}
 	return append(entities, u.imageEntityList()...)
 }

@@ -29,11 +29,17 @@ const ownLength = 600 * time.Millisecond
 // ownWakeSound gives the device a wake sound of the owner's own, ownLength long, for one test.
 func ownWakeSound(t *testing.T) {
 	t.Helper()
+	ownWakeSamples(t, slices.Repeat([]int16{8000}, int(ownLength*speaker.Rate/time.Second)))
+}
+
+// ownWakeSamples gives the device a wake sound of the owner's own for one test, at the output's rate.
+func ownWakeSamples(t *testing.T, samples []int16) {
+	t.Helper()
 	was := speaker.SoundsDir
 	speaker.SoundsDir = t.TempDir()
 	t.Cleanup(func() { speaker.SoundsDir = was })
 
-	frames := int(ownLength * speaker.Rate / time.Second)
+	frames := len(samples)
 	var b bytes.Buffer
 	b.WriteString("RIFF")
 	_ = binary.Write(&b, binary.LittleEndian, uint32(36+frames*2))
@@ -43,9 +49,7 @@ func ownWakeSound(t *testing.T) {
 	}
 	b.WriteString("data")
 	_ = binary.Write(&b, binary.LittleEndian, uint32(frames*2))
-	for range frames {
-		_ = binary.Write(&b, binary.LittleEndian, int16(8000))
-	}
+	_ = binary.Write(&b, binary.LittleEndian, samples)
 	if err := os.WriteFile(filepath.Join(speaker.SoundsDir, "wake_word_triggered.wav"), b.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}

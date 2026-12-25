@@ -19,6 +19,7 @@ such as `v1.6.87`.
 - [Radio](#radio)
 - [If the install stops at the slot store](#if-the-install-stops-at-the-slot-store)
 - [The 2nd gen Show 5 on Linux 6.18](#the-2nd-gen-show-5-on-linux-618)
+- [The 1st gen Show 5 on Linux 6.18](#the-1st-gen-show-5-on-linux-618)
 - [Troubleshooting](#troubleshooting)
 - [Going back to LineageOS](#going-back-to-lineageos)
 
@@ -462,6 +463,69 @@ before the system starts, does not fix itself. Then:
 
 If fastboot does not come up at all, the unlock's own recovery (see
 [Unlock the bootloader first](#unlock-the-bootloader-first)) is the last way back.
+
+## The 1st gen Show 5 on Linux 6.18
+
+A 1st gen Show 5 (`checkers`) running TECHO5 on 4.9 can move to TECHO5's own Linux 6.18 kernel with
+`tools/install-checkers618.py`. It's optional, and it comes with v1.6.88 or later. The 4.9 system stays on the
+Show beside 6.18, so you can go back.
+
+Turn on SSH first, with your key. Send your key from Home Assistant with the
+[ssh_keys action](actions.md#set-the-ssh-authorized-keys) and turn on the SSH switch. The installer's own
+`--ssh-key` takes the private key.
+
+Do a dry run first. It checks the Show and writes nothing:
+
+```
+python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --dry-run
+```
+
+Then run it without `--dry-run`. It keeps the Show's own 4.9 boot image on your computer, in
+`backups/<serial>/`, and on the Show. Keep that folder.
+
+6.18 has run on one 1st gen Show 5. These Shows don't all have the same screen glass and board revision, so the
+dry run may say **Built, not tested** for yours. That means 6.18 has what the part needs, but nobody has run it.
+To go on, type `UNTESTED` when the installer asks, or pass `--untested-parts` in a script.
+[If your hardware isn't supported yet](#if-your-hardware-isnt-supported-yet) explains the results. If you try
+one, please tell us how it went.
+
+| To go | Do this |
+| --- | --- |
+| Back to 4.9, from 6.18 | On the Show: `techo5 tools kernel restore --to-4.9` |
+| To 6.18 again | Run the installer again. `restore --to-6.18` is for the 2nd gen only. The installer asks you to type `CHOOSE-6.18`, or takes `--choose-618` in a script. If it prints a `--finish-choice` command, run that once the Show is on 6.18. |
+| Back during the install, while 4.9 still answers | `python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --abort` |
+
+<a id="checkers-618-rescue"></a>
+### If 6.18 does not start on a 1st gen Show 5 (rescue)
+
+A system that starts but never settles goes back to 4.9 by itself after three tries. A screen that stays
+dark, or a unit that keeps restarting before the system starts, does not fix itself. Then:
+
+1. Connect the Show's micro-USB port to your computer with a data cable.
+2. Unplug the Show's power. Hold **Volume Down** alone, and plug the power back in while you hold it. Keep
+   holding until `fastboot devices` lists the Show. `fastboot getvar product` should answer `checkers`, in
+   capitals or not.
+3. Write the 4.9 boot partition back. This is the whole 16 MiB, kept by the installer:
+   ```
+   fastboot flash boot backups/<serial>/boot-p9-full.img
+   ```
+4. Unplug the power, wait 10 seconds, and plug it in with no button held. Don't use `fastboot reboot` or
+   `fastboot continue`: neither was tried on this model.
+5. Once 4.9 answers on the network:
+   `python3 tools/install-checkers618.py --host <address> --ssh-key ~/.ssh/<your key> --abort`, so the unit's
+   records say it is on 4.9 again.
+
+If fastboot does not come up, use the unlock's own recovery (TWRP). Unplug the power, hold **Volume Up** alone,
+and plug the power back in. Keep holding until `adb devices` lists the Show as `recovery`. Then:
+
+```
+adb push backups/<serial>/boot-p9-full.img /tmp/boot.img
+adb shell "dd if=/tmp/boot.img of=/dev/block/mmcblk0p9 bs=65536 conv=fsync"
+adb shell "sync; echo 3 > /proc/sys/vm/drop_caches; sha256sum /tmp/boot.img /dev/block/mmcblk0p9"
+```
+
+The two sums must be the same. If they are not, don't restart: run the last two commands again. Then go on
+with step 4 above.
 
 ## Troubleshooting
 

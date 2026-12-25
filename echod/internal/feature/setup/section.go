@@ -44,7 +44,7 @@ var sectionFor = map[string]string{
 	"update-install": "updates", "update-check": "updates", "update-auto": "updates", "update-source": "updates",
 	"fsck-next": "storage", "fsck-cancel": "storage", "fsck-reboot": "storage",
 	"addon-install": "addons", "addon-update": "addons", "addon-start": "addons", "addon-stop": "addons",
-	"addon-release": "addons", "addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons", "addon-cameras": "addons", "addon-library": "addons",
+	"addon-release": "addons", "addon-remove": "addons", "addon-check": "addons", "addon-settings": "addons", "addon-cameras": "addons", "addon-listen": "addons", "addon-library": "addons",
 	"addon-source-look": "addons", "addon-source-trust": "addons", "addon-source-drop": "addons", "addon-source-remove": "addons", "addon-source-switch": "addons",
 	"addon-sound": "addons", "addon-sound-delete": "addons",
 	"addon-own-look": "addons", "addon-own-install": "addons", "addon-own-forget": "addons", "addon-own-check": "addons",

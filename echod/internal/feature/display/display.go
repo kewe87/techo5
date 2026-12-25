@@ -1283,6 +1283,9 @@ func (d *Display) changed(s voice.State) {
 		d.reviewPage = 0
 	}
 	d.view = s
+	if s.Longer != "" {
+		d.addon.touched = now // talked to is used: its page does not go for want of a touch
+	}
 	d.viewAt = now
 	// A question about the weather brings the forecast page up once the answer is done, for a
 	// while, and then the screen goes back to whatever it was showing.
@@ -1566,6 +1569,9 @@ func (d *Display) gesture(g touch.Gesture) {
 	// asleep or just waking wants, and a hand in the dark is more likely a knock than a request. A long
 	// press is the way to the full screen, as the first touch used to be; nothing else on a night
 	// light does anything, since nobody can see what they are pressing on a screen this dim.
+	if d.longerTap(g) {
+		return
+	}
 	holding := addonHoldingNow()
 	d.mu.Lock()
 	_, _, _, asking := video.Get().Asking()
@@ -2376,7 +2382,7 @@ func (d *Display) gesture(g touch.Gesture) {
 		// way out: the drawer has closed on this swipe since long before there was a page to put away,
 		// because while it is in every finger belongs to drawerGesture.
 		d.mu.Lock()
-		sheet, showing, idle := d.sheet, d.showingPlaying, pageIdle(d.view.Phase)
+		sheet, showing, idle := d.sheet, d.showingPlaying, d.viewIdleLocked()
 		d.mu.Unlock()
 		_, camera := home.Get().Camera()
 		if sheet || camera || !idle || !showing {
@@ -2399,7 +2405,7 @@ func (d *Display) gesture(g touch.Gesture) {
 // light before an alarm), no sheet, camera view or finished turn's words over it.
 func (d *Display) styleSwipe() bool {
 	d.mu.Lock()
-	sheet, idle, up := d.sheet, pageIdle(d.view.Phase), d.clockUp
+	sheet, idle, up := d.sheet, d.viewIdleLocked(), d.clockUp
 	d.mu.Unlock()
 	_, camera := home.Get().Camera()
 	return styleSwipeOn() && idle && up && !sheet && !camera && d.onClock() && !d.answerUp(time.Now())
@@ -2516,7 +2522,7 @@ var ownPlaying = func() (playing, paused bool) { return media.Get().Playing() }
 func (d *Display) nowPlayingUp() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.showingPlaying && !d.sheet && pageIdle(d.view.Phase)
+	return d.showingPlaying && !d.sheet && d.viewIdleLocked()
 }
 
 // nowPlaying is whether the idle screen should be what is playing rather than the clock: something
@@ -3620,6 +3626,7 @@ func (d *Display) frame() (next time.Duration) {
 		s.phase, s.heard, s.reply, s.failed = "idle", "", "", ""
 	}
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
+	s.longer = longerOf(view, now)
 	if jarvisOver(s.failed, now.Sub(at)) {
 		// The Jarvis ring shows no words to read: once it has come to rest, back to the page, whether
 		// the turn took the page's place or was drawn over an add-on's page (turnScene).

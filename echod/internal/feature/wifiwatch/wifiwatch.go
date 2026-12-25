@@ -33,6 +33,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/sendspin"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/snapcast"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
@@ -158,8 +159,12 @@ func New() *Watch {
 	if watchBroadcasts {
 		w.bc = newBroadcast()
 		w.bc.record = w.record
-		// Not straight after another watcher has reassociated or restarted Wi-Fi: what came of that is still to be seen.
+		// Missing broadcasts alone are no reason to interrupt a playing Snapcast stream, nor a group's
+		// stream that started during the probe (the loop's own check was before it).
 		w.bc.held = func() bool {
+			if snapcast.Get().Playing() || groupStreaming(time.Now()) {
+				return true
+			}
 			now := w.now()
 			if !w.tried.IsZero() && now.Sub(w.tried) < settle {
 				return true
@@ -177,10 +182,8 @@ func New() *Watch {
 // gone.
 func receiving() bool {
 	now := time.Now()
-	for _, audibleAt := range groupStreams {
-		if heardLately(audibleAt(), now) {
-			return true
-		}
+	if groupStreaming(now) {
+		return true
 	}
 	p := media.Get()
 	playing, _ := p.Playing()
@@ -191,6 +194,16 @@ func receiving() bool {
 // tracks: each says when its server last sent audio louder than silence, zero while it plays nothing.
 var groupStreams = []func() time.Time{
 	func() time.Time { return sendspin.Get().ReceivedAudibleAt() },
+}
+
+// groupStreaming is whether one of groupStreams has been heard lately at now.
+func groupStreaming(now time.Time) bool {
+	for _, audibleAt := range groupStreams {
+		if heardLately(audibleAt(), now) {
+			return true
+		}
+	}
+	return false
 }
 
 // heardWithin is how recently a received track has to have sent something audible to count: longer than

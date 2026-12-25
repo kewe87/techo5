@@ -95,11 +95,15 @@ func pageIdle(phase string) bool { return phase == "idle" || cueOn() || dockHold
 // dockHoldsPage is whether the Jarvis dock holds a page up that is to take a finger (dock_scene.go).
 var dockHoldsPage = func() bool { return false }
 
-// pageIdleLocked is pageIdle for d's current voice phase, also true when an add-on's page came up
+// viewIdleLocked is pageIdle for d's current voice phase, longer listening counted too: it leaves
+// whatever page is up in its place (turn_longer.go). Caller holds d.mu.
+func (d *Display) viewIdleLocked() bool { return pageIdle(d.view.Phase) || d.view.Longer != "" }
+
+// pageIdleLocked is viewIdleLocked, also true when an add-on's page came up
 // during this turn so the turn draws over it rather than in its place: not while the Jarvis dock has the
 // page, which is then one to touch only once the ring is in its corner (dockHoldsPage). Caller holds d.mu.
 func (d *Display) pageIdleLocked() bool {
-	return pageIdle(d.view.Phase) || (d.addonPageInTurnLocked() && !d.dockHasTurnLocked(time.Now()))
+	return d.viewIdleLocked() || (d.addonPageInTurnLocked() && !d.dockHasTurnLocked(time.Now()))
 }
 
 // turnScene applies the turn screen mode to a turn in phase: under a cue, or when an add-on's page
@@ -108,22 +112,27 @@ func (d *Display) pageIdleLocked() bool {
 // lays the chosen turn screen's picture and captions over the page). Where the Jarvis dock has the page,
 // the turn is left as it is, and the dock brings the two together (dock_scene.go). An answer's page is
 // the exception: it is what is being said, so the turn over it is the cue light alone, and a failed
-// request's line. Not under the Jarvis ring or a look that docks (turnDocks), which stay as they are.
+// request's line. Not under the Jarvis ring or a look that docks (turnDocks), which stay as they are. So
+// is the page of an add-on that is talked to (addonUI.keeps), a recipe being read while it is asked
+// about: the light and the captions, and no picture.
 func (d *Display) turnScene(phase, heard, reply, failed string) (cue, page, h, r string, turnOver bool) {
 	if cueOn() {
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, captionsOn())
 		return cue, page, h, r, false
 	}
+	if cue, page, h, r, ok := d.longerScene(phase, heard, reply, failed); ok {
+		return cue, page, h, r, false
+	}
 	if phase != "idle" && phase != "" && d.addonPageInTurn() && !d.dockHasTurn() {
 		d.mu.Lock()
-		answer := d.addon.answer
+		answer, keeps := d.addon.answer, d.addon.keeps
 		d.mu.Unlock()
 		if answer && !turnDocks(turnStyleValue()) {
 			cue, page, h, r = cueFailed(phase, heard, reply, failed, false)
 			return cue, page, h, r, false
 		}
 		cue, page, h, r = cueFailed(phase, heard, reply, failed, true)
-		return cue, page, h, r, cue != ""
+		return cue, page, h, r, cue != "" && !keeps
 	}
 	return "", phase, heard, reply, false
 }
