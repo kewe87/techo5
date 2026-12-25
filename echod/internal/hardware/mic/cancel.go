@@ -3,7 +3,10 @@ package mic
 import (
 	"log/slog"
 	"math"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,8 +39,37 @@ const cancelTapsJack = 4096
 // never start a speaker, keeps cancelTaps. Read when a run starts, never during one.
 var LongEchoPath func() bool
 
+// tailSwitch is for measuring what a longer or shorter filter does on a unit, not a setting: while this
+// file holds a length in milliseconds (16 to 256, "echo 128 > /run/techo5/aec-tail-ms"), the runs that
+// start from then on are filtered that far, whatever the output. /run is a tmpfs, so a reboot ends it.
+// A variable for the tests.
+var tailSwitch = "/run/techo5/aec-tail-ms"
+
+const (
+	tailMinMS = 16
+	tailMaxMS = cancelTapsJack * 1000 / Rate
+)
+
+// switchTaps is the length tailSwitch asks for, or 0 while it asks for none.
+func switchTaps() int {
+	b, err := os.ReadFile(tailSwitch)
+	if err != nil {
+		return 0
+	}
+	ms, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || ms < tailMinMS || ms > tailMaxMS {
+		slog.Warn("echo cancellation: ignoring the filter length switch", "file", tailSwitch,
+			"holds", strings.TrimSpace(string(b)), "from_ms", tailMinMS, "to_ms", tailMaxMS)
+		return 0
+	}
+	return ms * Rate / 1000
+}
+
 // tapsWanted is the filter length for the run about to start.
 func tapsWanted() int {
+	if taps := switchTaps(); taps > 0 {
+		return taps
+	}
 	if longJack && LongEchoPath != nil && LongEchoPath() {
 		return cancelTapsJack
 	}
