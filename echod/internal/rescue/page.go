@@ -45,7 +45,7 @@ button:disabled,input:disabled{opacity:.6;cursor:default}
 summary{cursor:pointer}summary.btn{list-style:none}summary.btn::-webkit-details-marker{display:none}[open]>.btn{margin-bottom:.8rem}
 .tech summary{color:var(--dim);min-height:var(--tap);padding:.6rem 0}.tech p{margin:0}
 dl{display:grid;grid-template-columns:minmax(6.5rem,auto) minmax(0,1fr);gap:.35rem 1rem;margin:0 0 .8rem}dt{color:var(--dim)}dd{margin:0}
-a{color:var(--accent)}.warn{color:var(--bad)}
+a{color:var(--accent)}.warn{color:var(--bad)}code{font:inherit;font-family:ui-monospace,monospace;white-space:nowrap}
 `
 
 // view is what one answer is built from.
@@ -139,7 +139,12 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 		have = s.newSession(w, r)
 	}
 	s.mu.Lock()
+	s.expire()
 	job, percent, staged, offer := s.job, s.percent, s.staged, s.offer
+	var waiting *waitingView
+	if k := s.waiting; k != nil {
+		waiting = &waitingView{fingerprint(k.key), k.until.Sub(s.now())}
+	}
 	s.mu.Unlock()
 	nonce := rand.Text()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -151,7 +156,7 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 		lang, other, name = "de", "en", "English"
 	}
 	v.add(`<!DOCTYPE html><html lang="`, lang, `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`)
-	if have != nil && job != "" && r.Method == http.MethodGet {
+	if have != nil && (job != "" || waiting != nil) && r.Method == http.MethodGet {
 		v.add(`<meta http-equiv="refresh" content="3">`)
 	}
 	called := esc(s.Conn.Name)
@@ -191,7 +196,7 @@ func (s *Server) say(w http.ResponseWriter, r *http.Request, status int, n note)
 			}
 			v.add(`</p><p class="note">`, v.t("plug"), `</p></div>`)
 		}
-		s.inside(v, job != "", staged, offer)
+		s.inside(v, job != "", waiting, staged, offer)
 	}
 	v.add(`</div></body></html>`)
 	w.WriteHeader(status)
@@ -278,14 +283,18 @@ func (s *Server) firstStep(st state, net NetStatus, stored bool, other string) s
 	return stepRestart
 }
 
-func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
+func (s *Server) inside(v *view, busy bool, waiting *waitingView, staged *Firmware, offer *Offer) {
 	st, writing := s.partitions()
 	net := s.Conn.Status()
 	slots, storeErr := Slots(s.Guard.p)
+	own, broken := s.Guard.ownKey()
 
 	v.add(`<div class="cards">`)
+	if waiting != nil {
+		v.pressKey(*waiting)
+	}
 	if busy { // nothing else can be started, and what the page shows is changing
-		s.state(v, st, writing, net, slots, storeErr)
+		s.state(v, st, writing, net, slots, own, storeErr)
 		v.add(`</div>`)
 		return
 	}
@@ -309,7 +318,9 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 		}
 		v.add(`<section class="wide"><h2>`, v.t("offer"), `</h2><dl>`)
 		v.row("ready_version", esc(offer.Version))
-		v.add(`</dl><p>`, v.t("offer_text"), `</p><div class="btns">`)
+		v.add(`</dl>`)
+		v.ownWarning(offer.signer)
+		v.add(`<p>`, v.t("offer_text"), `</p><div class="btns">`)
 		for _, kind := range offer.Kinds {
 			class := "quiet"
 			if kind == main {
@@ -348,10 +359,13 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 		}
 		v.add(`</section>`)
 	}
-	s.state(v, st, writing, net, slots, storeErr)
+	s.state(v, st, writing, net, slots, own, storeErr)
 
 	v.add(`<h2 class="wide">`, v.t("more"), `</h2>`)
 	v.firmware(net, storeErr == nil, first)
+	if storeErr == nil { // or there is nowhere to keep one
+		v.keyCard(own, broken, waiting != nil)
+	}
 	small := 0 // cards that take half the width where there is room for two
 	card := func(key string) {
 		small++
@@ -404,7 +418,7 @@ func (s *Server) inside(v *view, busy bool, staged *Firmware, offer *Offer) {
 }
 
 // state is what the device has, and why it is here.
-func (s *Server) state(v *view, st state, writing bool, net NetStatus, slots []Slot, storeErr error) {
+func (s *Server) state(v *view, st state, writing bool, net NetStatus, slots []Slot, own string, storeErr error) {
 	v.add(`<section class="wide"><h2>`, v.t("state"), `</h2><p>`, v.t(string(s.why())), `</p><dl>`)
 	image := v.t("image_none")
 	switch {
@@ -442,6 +456,9 @@ func (s *Server) state(v *view, st state, writing bool, net NetStatus, slots []S
 	v.row("network", where)
 	if at := address(net); at != "" {
 		v.row("address", at)
+	}
+	if own != "" {
+		v.row("key_row", v.t("key_counts")+`<br><code>`+esc(fingerprint(own))+`</code>`)
 	}
 	v.add(`</dl><p class="note">`, v.t("parts"), `</p></section>`)
 }
@@ -520,6 +537,7 @@ func (s *Server) waiting4install(v *view, fw Firmware) {
 	v.row("ready_size", fmt.Sprintf("%.1f MB", float64(fw.Size)/1e6))
 	v.row("ready_sum", esc(short(fw.Sum)))
 	v.add(`</dl>`)
+	v.ownWarning(fw.signer)
 	if fw.Older {
 		v.add(`<p class="warn">`, v.t("ready_older"), `</p>`)
 	}

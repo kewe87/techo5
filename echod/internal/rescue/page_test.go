@@ -137,6 +137,16 @@ var pageStates = []pageState{
 	{name: "missing-files", why: ReasonTries, set: also(atHome, noted(note{key: "err_missing", list: []string{"upload_manifest", "upload_sig"}, bad: true})), main: "fetch_system", shows: []string{"upload_manifest"}},
 	{name: "failed", why: ReasonTries, set: also(atHome, noted(note{key: "err_reach", detail: "dial tcp: lookup files.example: no such host", bad: true})), main: "fetch_system", shows: []string{"details"}, texts: []string{"no such host</p></details>"}},
 	{name: "done", of: setup{prev: true, trial: "sum"}, why: ReasonFixed, set: also(atHome, noted(note{key: "done_boot"})), main: "restart_go", shows: []string{"done_boot", string(ReasonFixed), "image_trial"}},
+
+	{name: "key-none", why: ReasonAsked, set: atHome, main: "restart_go", shows: []string{"key", "key_none", "key_go"}},
+	{name: "key-waiting", why: ReasonAsked, set: also(atHome, keyWaits), main: "restart_go", shows: []string{"key_press", "key_press_text", "key_press_warn"}, texts: []string{sampleFingerprint, `<code>`}},
+	{name: "key-active", why: ReasonAsked, set: also(atHome, keyKept(sampleOwnKey+"\n"), noted(note{key: "key_accepted"})), main: "restart_go", shows: []string{"key_active", "key_counts", "key_remove", "key_accepted"}, texts: []string{sampleFingerprint}},
+	{name: "key-broken", why: ReasonAsked, set: also(atHome, keyKept("not a key\n")), main: "restart_go", shows: []string{"key_broken", "key_remove"}},
+	{name: "key-private", why: ReasonAsked, set: also(atHome, noted(note{key: "err_key_private", bad: true})), main: "restart_go", shows: []string{"err_key_private"}},
+	{name: "ready-own-key", why: ReasonTries, set: also(atHome, keyKept(sampleOwnKey+"\n"), ready(Firmware{Kind: KindSystem, Version: "v1.0.20", Size: 93_400_000, signer: sampleOwnKey})), main: "ready_go", shows: []string{"ready_own", "ready_system"}, texts: []string{sampleFingerprint}},
+	{name: "offer-own-key", why: ReasonTries, set: also(atHome, keyKept(sampleOwnKey+"\n"), func(_ *testing.T, v *visit) {
+		v.s.offer, v.s.note = &Offer{Version: "v1.0.20", Sum: sum(newImage), Kinds: []string{KindSystem, KindBoot}, signer: sampleOwnKey}, note{key: "offered"}
+	}), main: "offer_system", shows: []string{"ready_own"}},
 }
 
 // html is what the page looks like in a state, in a language.

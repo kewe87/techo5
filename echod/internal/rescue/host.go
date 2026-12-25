@@ -160,6 +160,7 @@ const (
 	LightReady               // on a network, waiting for somebody
 	LightWork                // installing: do not pull the plug
 	LightFault               // the last thing failed, or there is no way to reach it
+	LightKey                 // a key waits for the action button
 )
 
 // The colors, each a red, green and blue. The violet is the one TECHO5's own hotspot pulses in.
@@ -169,6 +170,7 @@ var lights = map[Light][3]byte{
 	LightReady:  {0x00, 0x60, 0x20},
 	LightWork:   {0xFF, 0x80, 0x00},
 	LightFault:  {0xFF, 0x00, 0x00},
+	LightKey:    {0x50, 0x50, 0x50}, // white, dimmed
 }
 
 // ringSegments is how many lights the ring has.

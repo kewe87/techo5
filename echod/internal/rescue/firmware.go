@@ -19,9 +19,11 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/update"
 )
 
-// Firmware reaches the device in three ways, all held to the release key: the person at the page uploads a
-// release's manifest, its signature and one of the files it names, or the device fetches them from the
-// address built in, or from a link the person gives (link.go). Either way what is taken is a file the signed manifest names, by its hash and size.
+// Firmware reaches the device in three ways: the person at the page uploads a release's manifest, its
+// signature and one of the files it names, or the device fetches them from the address built in, or from a
+// link the person gives (link.go). Either way what is taken is a file the signed manifest names, by its hash
+// and size. The signature has to be the release key's; for what a person brings it may be that of a key of
+// their own instead (ownkey.go).
 
 // releaseKey is the key a manifest is believed with, the updater's own; a variable for the tests.
 var releaseKey = update.ReleaseKey()
@@ -57,6 +59,9 @@ type Firmware struct {
 	Unsure bool
 
 	file string
+
+	// signer is the key of one's own the manifest was signed with, or "" for the release's.
+	signer string
 }
 
 // wanted are the files of a manifest this device can install, by hash. A boot image is one only under this
@@ -116,7 +121,7 @@ func (g *Guard) takeHeld(manifest, sig []byte, h held) (Firmware, error) {
 
 // takes is a signed manifest, and the files of it that this device can take now, by their hash.
 func (g *Guard) takes(manifest, sig []byte) (update.Manifest, map[string]Firmware, error) {
-	m, err := update.ReadSigned(releaseKey, manifest, sig)
+	m, signer, err := g.signed(manifest, sig)
 	if err != nil {
 		return m, nil, fmt.Errorf("%w: %w", errManifest, err)
 	}
@@ -125,7 +130,10 @@ func (g *Guard) takes(manifest, sig []byte) (update.Manifest, map[string]Firmwar
 		// A system would have nowhere to go without a store; a boot image can wait in memory.
 		if fw.Kind == KindSystem && !g.stored() || fw.Size > fw.most() {
 			delete(want, hash)
+			continue
 		}
+		fw.signer = signer
+		want[hash] = fw
 	}
 	if len(want) == 0 {
 		return m, nil, fmt.Errorf("%w: %s names none this device can take now", errFile, m.Version)
@@ -226,12 +234,13 @@ func (g *Guard) Fetch(ctx context.Context, kind string, progress func(float32)) 
 	if err != nil {
 		return Firmware{}, fault(err)
 	}
-	fw, err := g.load(ctx, m, kind, func(raw string) (string, error) { return raw, nil }, progress)
+	fw, err := g.load(ctx, m, "", kind, func(raw string) (string, error) { return raw, nil }, progress)
 	return fw, fault(err)
 }
 
 // load downloads a signed manifest's file of a kind, its address put through at first, and looks at it.
-func (g *Guard) load(ctx context.Context, m update.Manifest, kind string, at func(string) (string, error), progress func(float32)) (Firmware, error) {
+// signer is whose signature the manifest has, as in Firmware.
+func (g *Guard) load(ctx context.Context, m update.Manifest, signer, kind string, at func(string) (string, error), progress func(float32)) (Firmware, error) {
 	b, ok := m.Rootfs[update.RootfsKey()]
 	if kind == KindBoot {
 		b, ok = m.Asset(bootAsset(g.p.Board))
@@ -262,7 +271,7 @@ func (g *Guard) load(ctx context.Context, m update.Manifest, kind string, at fun
 	if err := update.Download(ctx, b, to, progress); err != nil {
 		return Firmware{}, err
 	}
-	fw.file = to
+	fw.file, fw.signer = to, signer
 	return g.ready(fw, m)
 }
 
@@ -274,6 +283,10 @@ func (g *Guard) Install(ctx context.Context, fw Firmware) (done string, err erro
 			g.Unstage(fw.file)
 		}
 	}()
+	// Looked at here, the last thing before anything is written: the key may be gone since it was checked.
+	if !g.stands(fw.signer) {
+		return "", errKeyGone
+	}
 	if fw.Kind == KindSystem {
 		if _, err := g.InstallRootfs(ctx, fw.file, fw.Sum); err != nil {
 			return "", err

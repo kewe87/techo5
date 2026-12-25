@@ -170,6 +170,74 @@ var words = map[string][2]string{
 		"Only signed firmware is taken. You are asked once more before anything is installed.",
 		"Angenommen wird nur signierte Firmware. Vor dem Installieren wird noch einmal gefragt.",
 	},
+
+	"key": {"Your own key", "Eigener Schlüssel"},
+	"key_text": {
+		"For firmware you build and sign yourself. One public key of yours can count beside the built-in one, for uploaded files and links. The download of the newest version keeps to the built-in key.",
+		"Für Firmware, die du selbst baust und signierst. Ein öffentlicher Schlüssel von dir kann zusätzlich zum eingebauten gelten, für hochgeladene Dateien und Links. Das Laden der neuesten Version bleibt beim eingebauten Schlüssel.",
+	},
+	"key_none": {"Only the built-in key counts now.", "Zurzeit gilt nur der eingebaute Schlüssel."},
+	"key_active": {
+		"A key of your own counts as well. Its fingerprint:",
+		"Zusätzlich gilt ein eigener Schlüssel. Sein Fingerabdruck:",
+	},
+	"key_broken": {
+		"What is stored as your own key cannot be used, so it is ignored. Remove it, or upload the key again.",
+		"Was als eigener Schlüssel gespeichert ist, lässt sich nicht verwenden und wird ignoriert. Entferne es oder lade den Schlüssel neu hoch.",
+	},
+	"key_file": {"Public key (Ed25519)", "Öffentlicher Schlüssel (Ed25519)"},
+	"key_how": {
+		"A file with the key in base64, or as PEM (PUBLIC KEY). Never upload the private key. A new key counts only after the button on the device was pressed, and takes the place of the one before.",
+		"Eine Datei mit dem Schlüssel als base64 oder als PEM (PUBLIC KEY). Niemals den privaten Schlüssel hochladen. Ein neuer Schlüssel gilt erst nach einem Tastendruck am Gerät und ersetzt den bisherigen.",
+	},
+	"key_go":     {"Upload key", "Schlüssel hochladen"},
+	"key_remove": {"Remove your key", "Eigenen Schlüssel entfernen"},
+	"key_press":  {"Press the button on the device", "Taste am Gerät drücken"},
+	"key_press_text": {
+		"Press the action button, the one with the dot. The ring is white while the device waits for it.",
+		"Drücke die Aktionstaste, die mit dem Punkt. Der Ring leuchtet weiß, solange das Gerät darauf wartet.",
+	},
+	"key_print": {"Fingerprint", "Fingerabdruck"},
+	"key_left":  {"Time left", "Restzeit"},
+	"key_press_warn": {
+		"Press only if this is the fingerprint of your key (the start of the SHA-256 of its 32 bytes). If it is not, do nothing: the key is forgotten by itself.",
+		"Nur drücken, wenn das der Fingerabdruck deines Schlüssels ist (der Anfang des SHA-256 seiner 32 Bytes). Wenn nicht, nichts tun: Der Schlüssel wird von selbst verworfen.",
+	},
+	"key_row":    {"Keys", "Schlüssel"},
+	"key_counts": {"your own counts as well", "eigener gilt zusätzlich"},
+	"key_accepted": {
+		"Your key counts from now on, beside the built-in one.",
+		"Dein Schlüssel gilt ab jetzt zusätzlich zum eingebauten.",
+	},
+	"key_expired": {
+		"The button was not pressed in time. The key was not taken.",
+		"Die Taste wurde nicht rechtzeitig gedrückt. Der Schlüssel wurde nicht übernommen.",
+	},
+	"key_removed": {"Your key is removed. Only the built-in one counts now.", "Dein Schlüssel ist entfernt. Jetzt gilt nur noch der eingebaute."},
+	"ready_own": {
+		"Signed with your own key, not with the built-in one. Its fingerprint:",
+		"Signiert mit deinem eigenen Schlüssel, nicht mit dem eingebauten. Sein Fingerabdruck:",
+	},
+	"err_key": {
+		"This is not a public key that can be used: an Ed25519 public key, in base64 or as PEM (PUBLIC KEY). Nothing was changed.",
+		"Das ist kein verwendbarer öffentlicher Schlüssel: nötig ist ein öffentlicher Ed25519-Schlüssel, als base64 oder PEM (PUBLIC KEY). Es wurde nichts geändert.",
+	},
+	"err_key_private": {
+		"This is a private key. It does not belong here or anywhere else you upload to. It was not kept. Upload only the public key. The private one went over the network just now, so think about making a new one.",
+		"Das ist ein privater Schlüssel. Er gehört weder hierher noch sonst irgendwohin hochgeladen. Er wurde nicht gespeichert. Lade nur den öffentlichen Schlüssel hoch. Der private ging gerade über das Netzwerk, überlege dir also, einen neuen zu erzeugen.",
+	},
+	"err_key_builtin": {"This is the built-in key. It counts already.", "Das ist der eingebaute Schlüssel. Er gilt bereits."},
+	"err_key_waiting": {
+		"Another key is waiting for the button. It has to be confirmed or lapse first. If its fingerprint is not yours, do not press the button.",
+		"Ein anderer Schlüssel wartet auf den Tastendruck. Er muss erst bestätigt werden oder verfallen. Ist es nicht dein Fingerabdruck, drücke die Taste nicht.",
+	},
+	"err_key_button": {
+		"The device's button cannot be read, so a key cannot be confirmed. Nothing was changed.",
+		"Die Taste am Gerät lässt sich nicht lesen, deshalb kann kein Schlüssel bestätigt werden. Es wurde nichts geändert.",
+	},
+	"err_key_save":   {"The key could not be saved.", "Der Schlüssel konnte nicht gespeichert werden."},
+	"err_key_remove": {"The key could not be removed.", "Der Schlüssel konnte nicht entfernt werden."},
+
 	"fetch_system": {"Download the newest system", "Neuestes System laden"},
 	"fetch_boot":   {"Download the newest boot image", "Neuestes Boot-Image laden"},
 	"fetch_offline": {
@@ -178,8 +246,8 @@ var words = map[string][2]string{
 	},
 	"link": {"Link to a release", "Link zu einer Version"},
 	"link_text": {
-		"A release's page on GitHub, or the https address of its manifest.json or of one of its files. What is there has to be signed with this device's key.",
-		"Die Seite einer Version auf GitHub oder die https-Adresse ihrer manifest.json oder einer ihrer Dateien. Was dort liegt, muss mit dem Schlüssel dieses Geräts signiert sein.",
+		"A release's page on GitHub, or the https address of its manifest.json or of one of its files. What is there has to be signed with a key this device trusts.",
+		"Die Seite einer Version auf GitHub oder die https-Adresse ihrer manifest.json oder einer ihrer Dateien. Was dort liegt, muss mit einem Schlüssel signiert sein, dem dieses Gerät vertraut.",
 	},
 	"link_go": {"Load from the link", "Vom Link laden"},
 	"offer":   {"What to install?", "Was installieren?"},
@@ -297,7 +365,7 @@ var words = map[string][2]string{
 	"done_restore":     {"The previous boot image is back.", "Das vorherige Boot-Image ist wieder da."},
 	"done_slot":        {"Done. That system starts next.", "Erledigt. Dieses System startet als nächstes."},
 
-	"err_manifest": {"This firmware is not signed with the key this device trusts. Nothing was changed.", "Diese Firmware ist nicht mit dem Schlüssel dieses Geräts signiert. Es wurde nichts geändert."},
+	"err_manifest": {"This firmware is not signed with a key this device trusts. Nothing was changed.", "Diese Firmware ist nicht mit einem Schlüssel signiert, dem dieses Gerät vertraut. Es wurde nichts geändert."},
 	"err_file":     {"This file does not belong to that release, is damaged, or is for another device. Nothing was changed.", "Diese Datei gehört nicht zu dieser Version, ist beschädigt oder für ein anderes Gerät. Es wurde nichts geändert."},
 	"err_board":    {"This boot image is for another device. Nothing was changed.", "Dieses Boot-Image ist für ein anderes Gerät. Es wurde nichts geändert."},
 	"err_image":    {"There is no whole boot image where one is needed.", "Dort, wo ein vollständiges Boot-Image nötig ist, liegt keines."},

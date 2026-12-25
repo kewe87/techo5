@@ -126,8 +126,11 @@ func TestOwnNetworkKeepsItsGuards(t *testing.T) {
 	wrong := url.Values{"token": {"x"}, "slot": {"b"}, "kind": {KindBoot}, "ssid": {"x"}, "key": {sampleKey(1)}}
 	for _, path := range changes {
 		send := func(v *visit, form url.Values, change func(*http.Request)) (int, string) {
-			if path == "/upload" {
+			switch path {
+			case "/upload":
 				return v.sendAs(change, form.Get("token"), m, sig, newImage)
+			case "/key":
+				return v.sendKeyAs(change, form.Get("token"), []byte(sampleOwnKey))
 			}
 			return v.do(http.MethodPost, path, formType, strings.NewReader(form.Encode()), change)
 		}
