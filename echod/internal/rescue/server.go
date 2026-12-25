@@ -69,6 +69,12 @@ type Server struct {
 	staged   *Firmware
 	offer    *Offer // a release from a link that has more than one file for this device
 	netLight Light
+	lit      Light         // what the ring shows while no key waits
+	waiting  *waitingKey   // a key that does not count yet (ownkey.go)
+	keyFor   time.Duration // how long it waits
+	// pauseUntil is until when no new key waits, and keyNote what became of one while something ran.
+	pauseUntil time.Time
+	keyNote    note
 }
 
 type session struct {
@@ -82,6 +88,7 @@ type session struct {
 type note struct {
 	key, detail string
 	after       string // text behind the sentence that is the same in every language
+	print       string // the fingerprint of a key that now counts, with a button to remove it
 	list        []string
 	bad         bool
 }
@@ -100,7 +107,7 @@ const (
 func NewServer(g *Guard, c *Connection, h Host, l *Log, password string, why Reason) *Server {
 	s := &Server{
 		Guard: g, Conn: c, Host: h, Log: l, Ring: &Ring{g: g}, Reason: why, password: password,
-		WrongPause: time.Second, now: time.Now, percent: -1,
+		WrongPause: time.Second, now: time.Now, percent: -1, keyFor: keyWait,
 		sessions: map[string]*session{}, wrong: map[string]*misses{},
 	}
 	c.Busy = func() bool { return s.running() != "" }
@@ -208,8 +215,23 @@ func (s *Server) light(l Light) {
 	defer s.mu.Unlock()
 	s.netLight = l
 	if s.job == "" {
-		s.Ring.Show(l)
+		s.show(l)
 	}
+}
+
+// show is the ring's state from here on, and paint what is on it: a waiting key has its own, except while
+// something is running, which says not to pull the plug. Both with s.mu held.
+func (s *Server) show(l Light) {
+	s.lit = l
+	s.paint()
+}
+
+func (s *Server) paint() {
+	if s.waiting != nil && s.job == "" {
+		s.Ring.Show(LightKey)
+		return
+	}
+	s.Ring.Show(s.lit)
 }
 
 func (s *Server) running() string {
@@ -225,8 +247,8 @@ func (s *Server) begin(key string) bool {
 	if s.job != "" {
 		return false
 	}
-	s.job, s.percent, s.note = key, -1, note{}
-	s.Ring.Show(LightWork)
+	s.job, s.percent, s.note, s.keyNote = key, -1, note{}, note{}
+	s.show(LightWork)
 	return true
 }
 
@@ -244,12 +266,12 @@ func (s *Server) end(key string, err error) {
 		if gone, ok := err.(missing); ok {
 			s.note = note{key: "err_missing", list: gone, bad: true}
 		}
-		s.Ring.Show(LightFault)
+		s.show(LightFault)
 		return
 	}
 	slog.Info("rescue: done", "what", was, "result", key)
 	s.note = note{key: key}
-	s.Ring.Show(s.netLight)
+	s.show(s.netLight)
 }
 
 // failure is the page's sentence for an error.
@@ -313,11 +335,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /login", s.login)
 	for path, f := range map[string]http.HandlerFunc{
 		"/logout": s.logout, "/wifi": s.wifi, "/fetch": s.fetch, "/link": s.link, "/offer": s.take, "/install": s.install, "/discard": s.discard,
-		"/restore-boot": s.restoreBoot, "/slot": s.slot, "/restart": s.restart,
+		"/restore-boot": s.restoreBoot, "/slot": s.slot, "/restart": s.restart, "/key-remove": s.removeKey, "/key-cancel": s.cancelKey,
 	} {
 		mux.HandleFunc("POST "+path, s.signedIn(s.form(f)))
 	}
 	mux.HandleFunc("POST /upload", s.signedIn(s.upload))
+	mux.HandleFunc("POST /key", s.signedIn(s.uploadKey))
 	// A phone that looks for the internet is led to the page, by whatever name it asked for.
 	mux.HandleFunc("GET /", home)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -687,6 +710,10 @@ func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 		}
 		slog.Info("rescue: installing", "kind", fw.Kind, "version", fw.Version, "sha256", fw.Sum)
 		done, err := s.Guard.Install(ctx, *fw)
+		if errors.Is(err, errKeyGone) { // it is not to be tried again
+			s.Guard.Unstage(fw.file)
+			return "", err
+		}
 		if err != nil { // its file is still there
 			s.mu.Lock()
 			s.staged = fw

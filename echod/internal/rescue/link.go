@@ -26,7 +26,7 @@ import (
 )
 
 // A release can also come from an address the person types. The address gives no trust: the manifest found
-// there is held to the same key as every other, before anything it names is asked for. What the rules here
+// there is held to the same keys as an uploaded one, before anything it names is asked for. What the rules here
 // are for is that the device cannot be led to itself, or to plain http, by an address or a redirect.
 
 const (
@@ -145,8 +145,9 @@ type Offer struct {
 	Sum     string // the manifest's sha256, for a form to say which release it means
 	Kinds   []string
 
-	m    update.Manifest
-	from *url.URL
+	m      update.Manifest
+	from   *url.URL
+	signer string // as in Firmware
 }
 
 // Look gets the release a link leads to: its manifest and the signature, and nothing else.
@@ -165,7 +166,7 @@ func (g *Guard) Look(ctx context.Context, link string) (Offer, error) {
 	if err != nil {
 		return Offer{}, fmt.Errorf("the manifest's signature: %w", err)
 	}
-	m, err := update.ReadSigned(releaseKey, body, sig)
+	m, signer, err := g.signed(body, sig)
 	if err != nil {
 		if !json.Valid(body) { // a page that says so in its own way
 			return Offer{}, fmt.Errorf("%w: what is there is no manifest", errNoRelease)
@@ -173,7 +174,7 @@ func (g *Guard) Look(ctx context.Context, link string) (Offer, error) {
 		return Offer{}, fmt.Errorf("%w: %w", errManifest, err)
 	}
 	hash := sha256.Sum256(body)
-	o := Offer{Version: m.Version, Sum: hex.EncodeToString(hash[:]), m: m, from: at}
+	o := Offer{Version: m.Version, Sum: hex.EncodeToString(hash[:]), m: m, from: at, signer: signer}
 	for _, fw := range wanted(m, g.p.Board) {
 		if fw.Size <= fw.most() {
 			o.Kinds = append(o.Kinds, fw.Kind)
@@ -189,7 +190,10 @@ func (g *Guard) Look(ctx context.Context, link string) (Offer, error) {
 
 // TakeOffer downloads what an offer has of a kind, from where its signed manifest says it is.
 func (g *Guard) TakeOffer(ctx context.Context, o Offer, kind string, progress func(float32)) (Firmware, error) {
-	fw, err := g.load(update.Through(ctx, linkClient()), o.m, kind, func(raw string) (string, error) {
+	if !g.stands(o.signer) {
+		return Firmware{}, errKeyGone
+	}
+	fw, err := g.load(update.Through(ctx, linkClient()), o.m, o.signer, kind, func(raw string) (string, error) {
 		u, err := o.from.Parse(raw)
 		if err != nil || !usable(u) {
 			return "", fmt.Errorf("%w: the manifest has the file at one without https, or with a login", errRedirect)

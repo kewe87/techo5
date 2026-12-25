@@ -173,7 +173,7 @@ func print(t *testing.T, g *Guard) string {
 	return b.String()
 }
 
-var changes = []string{"/logout", "/wifi", "/fetch", "/link", "/offer", "/install", "/discard", "/restore-boot", "/slot", "/restart", "/upload"}
+var changes = []string{"/logout", "/wifi", "/fetch", "/link", "/offer", "/install", "/discard", "/restore-boot", "/slot", "/restart", "/upload", "/key", "/key-remove", "/key-cancel"}
 
 // Every route that changes something is in changes: a new one has to be, or this fails.
 func TestEveryChangeIsListed(t *testing.T) {
@@ -211,9 +211,12 @@ func TestNoChangeWithoutThePassword(t *testing.T) {
 	form := url.Values{"token": {"x"}, "slot": {"b"}, "kind": {KindBoot}, "ssid": {"x"}, "key": {sampleKey(1)}}
 	for _, path := range changes {
 		var code int
-		if path == "/upload" {
+		switch path {
+		case "/upload":
 			code, _ = v.send("x", m, sig, newImage)
-		} else {
+		case "/key":
+			code, _ = v.sendKey("x", []byte(releaseKey))
+		default:
 			code, _ = v.post(path, form)
 		}
 		if code != http.StatusUnauthorized {
@@ -228,9 +231,12 @@ func TestNoChangeWithoutThePassword(t *testing.T) {
 	v.signIn()
 	for _, path := range changes {
 		var code int
-		if path == "/upload" {
+		switch path {
+		case "/upload":
 			code, _ = v.send("x", m, sig, newImage)
-		} else {
+		case "/key":
+			code, _ = v.sendKey("x", []byte(releaseKey))
+		default:
 			code, _ = v.post(path, form)
 		}
 		if code != http.StatusForbidden {

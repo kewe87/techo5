@@ -25,7 +25,8 @@ import (
 //   - TECHO5's boot image partition;
 //   - below the store's directory;
 //   - the file with the networks on userdata;
-//   - what does not outlast a restart: the run directory, the ring, the Wi-Fi driver's switch.
+//   - what does not outlast a restart: the run directory, the ring, the Wi-Fi driver's switch, the nodes of
+//     input devices.
 //
 // The rescue system's own partition is on no list, and a node that leads to it under another name is refused
 // (device). A test holds the rest of the package to this (TestOnlyTheGuardWrites).
@@ -590,6 +591,27 @@ func (g *Guard) PutRing(attr, v string) error {
 		return overwrite(filepath.Join(g.p.Ring, attr), v)
 	}
 	return fmt.Errorf("%w: %s", ErrNotAllowed, attr)
+}
+
+var eventNode = regexp.MustCompile(`^event\d+$`)
+
+// inputMajor is the input layer's device number.
+const inputMajor = 13
+
+// InputNode makes the node of an input device where there is none: a character device of the input layer's,
+// and nothing else.
+func (g *Guard) InputNode(name string, major, minor uint32) error {
+	if !eventNode.MatchString(name) || major != inputMajor {
+		return fmt.Errorf("%w: %s as %d:%d", ErrNotAllowed, name, major, minor)
+	}
+	node := filepath.Join(g.p.Input, name)
+	if exists(node) {
+		return nil
+	}
+	if err := os.MkdirAll(g.p.Input, 0o755); err != nil {
+		return err
+	}
+	return unix.Mknod(node, unix.S_IFCHR|0o600, int(unix.Mkdev(major, minor)))
 }
 
 // WakeAP tells the MT8163's Wi-Fi driver to offer an access point interface beside the station's.

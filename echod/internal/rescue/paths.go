@@ -30,7 +30,8 @@
 // The password and the session that follows go over plain http: no authority gives a certificate for a device without a
 // public name, and a browser's warning about a homemade one teaches people to click warnings away. So whoever
 // can listen in on the network can read the password: sign in on a network you trust, or use the device's own,
-// which is encrypted. What is installed does not depend on it: firmware is only taken with a valid signature.
+// which is encrypted. What is installed does not depend on it: firmware is only taken with a valid signature,
+// of the release's key or of one of one's own, which the password alone cannot put there (ownkey.go).
 package rescue
 
 import (
@@ -65,6 +66,9 @@ type Paths struct {
 	// Resolv is the resolver's configuration, written by the DHCP client's script.
 	Resolv string
 
+	// Input has the input devices' nodes, and InputClass what the kernel lists of them.
+	Input, InputClass string
+
 	// Logs are what else goes into the log a person downloads: this program's earlier runs, as the init keeps
 	// them, and the kernel's messages of the start before.
 	Logs []string
@@ -77,21 +81,23 @@ type Paths struct {
 func DefaultPaths(root string) Paths {
 	at := func(p string) string { return filepath.Join(root, p) }
 	return Paths{
-		Misc:     at("/dev/mmcblk0p8"),
-		Recovery: at("/dev/mmcblk0p12"),
-		Rescue:   at("/dev/mmcblk0p11"),
-		Store:    at("/store/techo5"),
-		Data:     at("/data"),
-		Run:      at("/run/techo5-rescue"),
-		Password: at("/etc/techo5/rescue-password"),
-		Name:     at("/etc/techo5/rescue-name"),
-		Net:      at("/sys/class/net"),
-		Ring:     at("/sys/bus/i2c/devices/0-003f"),
-		WmtWifi:  at("/dev/wmtWifi"),
-		APFix:    at("/sys/module/wlan_mt/parameters/techo5_ap_ie_checked"),
-		Resolv:   at("/etc/resolv.conf"),
-		Logs:     []string{at("/data/techo5-linux/rescue.log"), at("/proc/last_kmsg")},
-		Board:    "radar",
+		Misc:       at("/dev/mmcblk0p8"),
+		Recovery:   at("/dev/mmcblk0p12"),
+		Rescue:     at("/dev/mmcblk0p11"),
+		Store:      at("/store/techo5"),
+		Data:       at("/data"),
+		Run:        at("/run/techo5-rescue"),
+		Password:   at("/etc/techo5/rescue-password"),
+		Name:       at("/etc/techo5/rescue-name"),
+		Net:        at("/sys/class/net"),
+		Ring:       at("/sys/bus/i2c/devices/0-003f"),
+		WmtWifi:    at("/dev/wmtWifi"),
+		APFix:      at("/sys/module/wlan_mt/parameters/techo5_ap_ie_checked"),
+		Resolv:     at("/etc/resolv.conf"),
+		Input:      at("/dev/input"),
+		InputClass: at("/sys/class/input"),
+		Logs:       []string{at("/data/techo5-linux/rescue.log"), at("/proc/last_kmsg")},
+		Board:      "radar",
 	}
 }
 
