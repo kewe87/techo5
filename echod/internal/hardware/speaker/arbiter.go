@@ -31,6 +31,8 @@ type Arbiter struct {
 	// lets go, so one ending does not bring the music back up under another.
 	duck  int
 	ducks map[string]int
+	// asking is who is behind duck, as a Quietener is told.
+	asking Asking
 	// duckMu serializes duckTo, which reads ducks under mu and applies the level after letting go of it.
 	duckMu sync.Mutex
 	// hold is the producer the hold stood down, so a retake by it during the same hold is not
@@ -39,6 +41,37 @@ type Arbiter struct {
 	// lower is the level every producer is held at under full, in dB and 0 for none (Lower).
 	lower int
 }
+
+// Asking is who wants the background quiet, for a producer that does more than turn down.
+type Asking struct {
+	// Turn is a voice turn being among them: somebody is talking to the device, or it is answering.
+	Turn bool
+	// OnlyNearMiss is nothing but a wake word nearly heard: a guess, which is no reason to stop anything.
+	OnlyNearMiss bool
+	// Joining is the producer only now taking the speaker, so what it plays was not there when the
+	// asking began.
+	Joining bool
+}
+
+// Quietener is a producer that acts on who is asking as well as on how far down. It is told through Quiet
+// rather than Duck, also when who is asking changes and the level does not.
+type Quietener interface {
+	Quiet(db int, why Asking)
+}
+
+func quiet(p Producer, db int, why Asking) {
+	if q, ok := p.(Quietener); ok {
+		q.Quiet(db, why)
+		return
+	}
+	p.Duck(db)
+}
+
+// The names voice turns and near misses ask under (Arbiter.Duck).
+const (
+	askTurn     = "turn"
+	askNearMiss = "near miss"
+)
 
 // Lowerer is a producer that can be held under its own level as well as ducked (Arbiter.Lower).
 type Lowerer interface {
@@ -94,6 +127,8 @@ func (a *Arbiter) Took(p Producer) {
 	stood := a.top()
 	a.stack = append(a.stack, p)
 	held, duck, lower := a.held, a.duck, a.lower
+	asking := a.asking
+	asking.Joining = true
 	hold := a.hold
 	if below && held {
 		a.hold = p // its one suspension now stands for the hold, which ends by resuming the top
@@ -105,7 +140,7 @@ func (a *Arbiter) Took(p Producer) {
 		slog.Debug("background handover", "from", kind(stood), "to", kind(p))
 		stood.Suspend()
 	}
-	p.Duck(duck)
+	quiet(p, duck, asking)
 	// Always, 0 included: a long-lived producer (a media stream, a sendspin room) keeps the level it
 	// was last given, and one lowered while it played and then let go of the speaker would otherwise
 	// come back at that level after the lowering had ended.
@@ -224,25 +259,33 @@ func (a *Arbiter) duckTo(why string, db int, on bool) {
 	for _, level := range a.ducks {
 		deepest = min(deepest, level)
 	}
+	_, turn := a.ducks[askTurn]
+	_, near := a.ducks[askNearMiss]
+	asking := Asking{Turn: turn, OnlyNearMiss: near && len(a.ducks) == 1}
 	a.mu.Unlock()
-	a.setDuck(deepest)
+	a.setDuck(deepest, asking)
 }
 
 // setDuck quietens everything, waiting producers included, so one resuming mid-turn comes back quiet.
-func (a *Arbiter) setDuck(db int) {
+func (a *Arbiter) setDuck(db int, asking Asking) {
 	a.mu.Lock()
-	if a.duck == db {
+	if a.duck == db && a.asking == asking {
 		a.mu.Unlock()
 		return
 	}
 	was := a.duck
 	a.duck = db
+	a.asking = asking
 	all := append([]Producer(nil), a.stack...)
 	heard := a.top()
 	a.mu.Unlock()
 
 	for _, p := range all {
-		p.Duck(db)
+		// A new asker at the same level is news only to a Quietener: a turn starting while a near miss
+		// has the music down already.
+		if _, ok := p.(Quietener); ok || db != was {
+			quiet(p, db, asking)
+		}
 	}
 
 	// Only the audible one, or the same samples get attenuated once per producer. Going deeper is

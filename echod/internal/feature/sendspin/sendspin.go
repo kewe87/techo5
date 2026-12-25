@@ -11,6 +11,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/android/firewall"
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/speaker"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
@@ -52,6 +53,7 @@ func build() *Player {
 		out:  newOut(speaker.Get()),
 		wake: make(chan struct{}, 1),
 	}
+	p.out.ask = (&company{of: home.Alone, tell: p.out.setAlone}).ask
 
 	p.enabled = &esphome.Switch{
 		Base: esphome.Base{

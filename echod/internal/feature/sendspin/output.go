@@ -74,6 +74,13 @@ type out struct {
 	// duckDB and lowerDB are what target is made of: a duck, and the level an alarm's music is held at
 	// as it comes up (Lower), in dB under full.
 	duckDB, lowerDB int
+	// turn is a voice turn being on, and holding one that began over the stream now open with Music
+	// during a turn set to Pause. alone is the room not playing along with others, as last heard. Holding
+	// and alone, the room is silent (retarget).
+	turn, holding, alone bool
+	// ask has alone looked up again, answered through setAlone; nil where nobody can say (Snapcast's
+	// output), which leaves the room only ever turned down.
+	ask func()
 	// level is the stream's own volume on top of gain, for a protocol whose server sets a client's
 	// volume without it being the device's (Snapcast); 1 for Sendspin, which moves the device's.
 	level float32
@@ -120,9 +127,10 @@ type out struct {
 }
 
 var (
-	_ speaker.Producer = (*out)(nil)
-	_ speaker.Lowerer  = (*out)(nil)
-	_ speaker.Source   = (*out)(nil)
+	_ speaker.Producer  = (*out)(nil)
+	_ speaker.Lowerer   = (*out)(nil)
+	_ speaker.Quietener = (*out)(nil)
+	_ speaker.Source    = (*out)(nil)
 )
 
 func newOut(p *speaker.Player) *out { return &out{p: p, gain: 1, target: 1, level: 1} }
@@ -194,7 +202,12 @@ func (o *out) open(sampleRate, channels, bitDepth int) error {
 	o.mu.Lock()
 	o.ready = true
 	held := o.held
+	// A stream that starts during a turn is not the music the turn was called over: it is what was
+	// asked for, or what replaces it, and it is heard.
+	o.holding = false
+	o.retarget()
 	o.mu.Unlock()
+	o.askAlone()
 
 	// Not while stood down: a new stream/start without an end, during a cast, would take the speaker's
 	// one slot and leave the cast silent. Resume takes it back when the hold ends.
@@ -492,6 +505,9 @@ func (o *out) flush() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.reset()
+	// Nor is it the music a turn now on was called over.
+	o.holding = false
+	o.retarget()
 }
 
 // reset wants mu.
@@ -575,20 +591,70 @@ func (o *out) Resume() {
 	slog.Info("sendspin resume", "queued_ms", o.queuedMs())
 }
 
-// Duck always quietens, never pauses, whatever config.Media.OnTurn says: a hole in one room of a
-// whole-house stream is worse, and the canceller keeps a live reference.
-func (o *out) Duck(db int) {
+// Duck only quietens: it says nothing about who is asking.
+func (o *out) Duck(db int) { o.Quiet(db, speaker.Asking{}) }
+
+// Quiet implements speaker.Quietener. With config.Media.OnTurn set to pause, a room playing on its own is
+// silent for as long as a voice turn lasts. Anything else only turns it down, and so does a room in a
+// group: a hole in one room of a whole-house stream is worse than a quiet stretch.
+//
+// Silent, not paused: the stream carries on and is rendered at nothing, so the room's place and clock are
+// kept, and a stop or other music asked for in the turn arrives from the server as it always does. A pause
+// asked of the server would look the same as that stop, and Home Assistant would not see the room playing.
+func (o *out) Quiet(db int, why speaker.Asking) {
+	pause := config.Get().Media.OnTurn == config.OnTurnPause
+
 	o.mu.Lock()
+	// Only the start of a turn holds: a second wake or a follow-up changes nothing, and neither does
+	// joining the speaker in the middle of one.
+	began := why.Turn && !o.turn && !why.Joining
+	o.turn = why.Turn
+	switch {
+	case !why.Turn:
+		o.holding = false
+	case began:
+		o.holding = pause
+	}
 	o.duckDB = min(db, 0)
-	o.target = dbGain(o.duckDB + o.lowerDB)
+	o.retarget()
 	o.mu.Unlock()
+
+	// Asked again here, since others can join this room's group without the server saying.
+	if began {
+		o.askAlone()
+	}
+}
+
+// askAlone has alone looked up again, where the setting makes it matter. Not under mu: the answer
+// takes it.
+func (o *out) askAlone() {
+	if o.ask != nil && config.Get().Media.OnTurn == config.OnTurnPause {
+		o.ask()
+	}
+}
+
+// setAlone is the answer to ask, which may come in the middle of a turn.
+func (o *out) setAlone(alone bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.alone = alone
+	o.retarget()
+}
+
+// retarget sets the gain to move toward. Wants mu.
+func (o *out) retarget() {
+	if o.holding && o.alone {
+		o.target = 0
+		return
+	}
+	o.target = dbGain(o.duckDB + o.lowerDB)
 }
 
 // Lower implements speaker.Lowerer: the room is held db under full, apart from any duck (#651).
 func (o *out) Lower(db int) {
 	o.mu.Lock()
 	o.lowerDB = min(db, 0)
-	o.target = dbGain(o.duckDB + o.lowerDB)
+	o.retarget()
 	o.mu.Unlock()
 }
 

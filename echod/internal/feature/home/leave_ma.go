@@ -162,6 +162,24 @@ func groupMembers(ma string) (members []any, err error) {
 	return members, nil
 }
 
+// Alone is whether Music Assistant has this room playing on its own, asked now, for the Sendspin player,
+// which silences a room for a voice turn only then. ok is false where that cannot be established: no Home
+// Assistant to ask, no Music Assistant player for this device, or one that lists no members at all.
+func Alone() (alone, ok bool) {
+	ma, err := musicAssistantPlayer()
+	if err != nil || ma == "" {
+		slog.Debug("group: no Music Assistant player to ask whether this room is alone", "err", err)
+		return false, false
+	}
+	st, err := hass.Get().State(ma)
+	if err != nil {
+		slog.Debug("group: asking Home Assistant whether this room is alone failed", "player", ma, "err", err)
+		return false, false
+	}
+	members, ok := st.Attributes["group_members"].([]any)
+	return ok && len(members) == 0, ok
+}
+
 // unjoinMusicAssistant asks Home Assistant to take ma out of its group.
 func unjoinMusicAssistant(ma string) error {
 	if err := hass.Get().Call("media_player", "unjoin", map[string]any{"entity_id": ma}); err != nil {

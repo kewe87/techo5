@@ -190,12 +190,16 @@ const rampSamples = speaker.Rate * speaker.Channels * 60 / 1000
 // What it does about it is this end's decision, because only this end knows the difference between a
 // song and a doorbell. A track lowers itself and keeps playing; anyone who would rather have silence
 // under a reply sets it to pause, and then this is the same suspend a claim would have done.
-func (m *Stream) Duck(db int) {
+func (m *Stream) Duck(db int) { m.Quiet(db, speaker.Asking{}) }
+
+// Quiet implements speaker.Quietener: Duck, knowing who asks. A near miss alone only lowers the track,
+// whatever the setting says: a false one would otherwise cut a hole in the music.
+func (m *Stream) Quiet(db int, why speaker.Asking) {
 	if m == nil {
 		return
 	}
 
-	if db < 0 {
+	if db < 0 && !why.OnlyNearMiss {
 		if config.Get().Media.OnTurn == config.OnTurnPause {
 			// Once per turn: a second wake or a follow-up would suspend again, and the single
 			// release at the end would leave a hold behind — a stream that never plays again.
@@ -219,10 +223,11 @@ func (m *Stream) Duck(db int) {
 
 	// Both are undone whatever the setting was when the turn began, since it can be changed in the
 	// middle of one. Resuming is conditional on this having been what suspended: holds is shared with
-	// the claims, and releasing one of theirs would put music back underneath a reply.
+	// the claims, and releasing one of theirs would put music back underneath a reply. A near miss still
+	// holding the music down when the turn lets go leaves it playing, lowered.
 	m.write.Lock()
-	m.duckDB = 0
-	m.target = dbGain(m.lowerDB)
+	m.duckDB = min(db, 0)
+	m.target = dbGain(m.duckDB + m.lowerDB)
 	m.write.Unlock()
 
 	m.mu.Lock()
@@ -247,7 +252,10 @@ func (m *Stream) Lower(db int) {
 	m.write.Unlock()
 }
 
-var _ speaker.Lowerer = (*Stream)(nil)
+var (
+	_ speaker.Lowerer   = (*Stream)(nil)
+	_ speaker.Quietener = (*Stream)(nil)
+)
 
 // dbGain is db under full as a gain, 1 for none.
 func dbGain(db int) float32 {
