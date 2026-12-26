@@ -2835,7 +2835,10 @@ out. While Voice Support is checking a wake, the wake sound is held instead of p
 it plays once Voice Support accepts the wake, or after one second if no verdict has arrived yet (with
 no second sound if acceptance comes later). A wake the app turns down makes no sound at all — no wake
 sound, no error sound and no red light — while microphone audio still streams from the moment the turn
-opens so nothing said during the wait is lost. When Voice Support is not checking (older Home
+opens so nothing said during the wait is lost. The ring and the screen wait with the wake sound, also
+when the wake sound is off: they show listening once Voice Support accepts the wake, or after one
+second without a verdict, and a wake turned down leaves both as they were, so a device beside a
+television doesn't light up for it. Music still ducks at the word. When Voice Support is not checking (older Home
 Assistant, the app off, direct pipeline, realtime voice, add-on wake words or wake calls), the wake
 sound plays as before. During a call,
 or just after one, the device sends no wake audio when less than a second of it is free of the call.

@@ -309,6 +309,14 @@ type conversation struct {
 	chimeTimer  *time.Timer
 	chimeNotify chan struct{}
 
+	// The same wait for the ring and the screen (wakelight.go): lookHeld is true while neither shows
+	// the turn, screenUp when the screen was already drawing something of its own as the turn opened,
+	// and heldEffect is an effect asked for meanwhile (showEffect), put up with the turn.
+	lookHeld   bool
+	screenUp   bool
+	lookTimer  *time.Timer
+	heldEffect string
+
 	// holding is whether the turn has taken the speaker from a track, so that taking it twice or
 	// giving it back twice cannot happen however the turn ends.
 	holding bool
@@ -776,7 +784,10 @@ func (c *conversation) Run(ctx context.Context) {
 	defer tick.Stop()
 
 	for {
-		var expired, waited, chimeFallback <-chan time.Time
+		var expired, waited, chimeFallback, lookFallback <-chan time.Time
+		if c.lookTimer != nil {
+			lookFallback = c.lookTimer.C
+		}
 		if c.deadline != nil {
 			expired = c.deadline.C
 		}
@@ -796,6 +807,8 @@ func (c *conversation) Run(ctx context.Context) {
 		case <-waited:
 			c.handle(event{kind: evPending})
 		case <-chimeFallback:
+			c.handle(event{kind: evChimeFallback})
+		case <-lookFallback:
 			c.handle(event{kind: evChimeFallback})
 		case <-c.watchTimeout():
 			c.handle(event{kind: evUnconfirmed})
@@ -926,6 +939,8 @@ func (c *conversation) turnEvent(e event) {
 		}
 
 	case evHeard:
+		// Words heard are past the wake word check, whether or not the run said so on the way.
+		c.reveal("heard")
 		if pageAsked(e.text) {
 			c.lookHere = true
 		}
@@ -1055,6 +1070,7 @@ func (c *conversation) turnEvent(e event) {
 		shown := withoutTags(e.text)
 		c.log.Replied(shown)
 		c.turn.Replying(shown)
+		c.reveal("replying")
 		c.shown.Reply = shown
 		replyArrived(time.Now(), e.spoken)
 		Changed.Emit(c.shown)
@@ -1271,13 +1287,16 @@ func (c *conversation) turnEvent(e event) {
 	case evSTTStart:
 		// Home Assistant moved the run on to speech-to-text, which only happens once Voice Support
 		// has accepted the wake word audio (WAKE_WORD_END can precede WAKE_WORD_REJECTED, hawake.go).
-		// Play the held wake sound now (#954).
+		// Play the held wake sound now (#954), and show the turn with it.
 		c.playHeldChime("accepted")
+		c.reveal("accepted")
 
 	case evChimeFallback:
-		// No verdict arrived within wakeChimeFallback: play the wake sound anyway so a slow or
-		// unreachable Voice Support app never leaves a live turn silent, and disarm any second play.
+		// No verdict arrived within wakeChimeFallback: play the wake sound and show the turn anyway, so
+		// a slow or unreachable Voice Support app never leaves a live turn silent and dark, and disarm
+		// any second play.
 		c.playHeldChime("fallback")
+		c.reveal("fallback")
 
 	case evWakeRejected:
 		// Home Assistant's own check of the wake word (Next-generation voice with a verifier, D912) heard
@@ -1804,6 +1823,11 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.runOpen = true
 	}
 
+	// A wake Home Assistant is checking is not shown until it is accepted, with or without a wake sound
+	// (wakelight.go). One that chimed at the word has been told already, so it shows at once.
+	if mayHold && n.chimed.IsZero() && wakeSamples > 0 && preAudio != nil {
+		c.holdLook()
+	}
 	c.shown = State{}
 	if n.longer != nil {
 		c.shown.Longer, c.shown.Until = n.longer.addon, n.longer.until
@@ -1820,7 +1844,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		preAudio.chimePlayed = c.holdWakeChime(slot)
 	}
 
-	if effect := wakeword.Effect(slot); effect != "" {
+	if effect := wakeword.Effect(slot); effect != "" && !c.lookHeld {
 		c.claim.Play(led.LookFor(effect, c.phase.String()), c.ring.Base())
 	}
 
@@ -2156,6 +2180,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		c.runTail = true
 	}
 	c.enter(phaseIdle)
+	c.clearLook()
 	c.claim.Clear()
 	c.player.Sounding(false)
 	// Every way out of replying comes through here, so a reply that had audio is told as ended
@@ -2191,6 +2216,8 @@ func (c *conversation) askEffect(name string) {
 func (c *conversation) showEffect(name string) {
 	switch {
 	case c.phase == phaseIdle:
+	case c.lookHeld:
+		c.heldEffect = name
 	case name == "", name == component.EffectDefault:
 		c.restyle()
 	case name == component.EffectNone:
@@ -2221,6 +2248,9 @@ func (c *conversation) restyle() {
 // leaves the ring clear, which also takes off an effect an automation put up for the step before
 // (showEffect).
 func (c *conversation) showPhase(override string) {
+	if c.lookHeld {
+		return
+	}
 	switch override {
 	case "":
 		if effect := wakeword.Effect(c.slot); effect != "" {
@@ -2246,7 +2276,11 @@ func (c *conversation) enter(p phase) {
 		c.shown.Audio = false
 	}
 	c.shown.Phase = p.String()
+	// A held turn is not drawn, nor is its end unless there is something to say: a failure, or a screen
+	// that was drawing something else when the turn opened and has to let go of it.
+	c.shown.Unshown = c.lookHeld && (p != phaseIdle || !c.screenUp && c.shown.Failed == "")
 	Changed.Emit(c.shown)
+	c.shown.Unshown = false
 	// Said once, with the idle that ends the request: the state is told again for other reasons (a
 	// sound canceled with no turn open), and that is not the request failing again.
 	c.shown.Failed = ""

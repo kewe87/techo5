@@ -14,6 +14,10 @@ import (
 // The words go with it, for the add-ons granted voice.transcripts, only while the device sends Home
 // Assistant the words of a turn too: with Send voice text off, they reach no add-on either. Never audio.
 func (h *Host) voiceChanged(st voice.State) {
+	// What the screen does not show yet (voice.State.Unshown) an add-on does not hear of either.
+	if st.Unshown {
+		return
+	}
 	ev := addonapi.VoiceEvent{State: st.Phase, Audio: st.Audio}
 	if wordsSent() {
 		ev.Heard, ev.Reply = st.Heard, st.Reply
