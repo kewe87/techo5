@@ -65,7 +65,7 @@ func TestOpeningToAHomeAssistantNeedsTheBox(t *testing.T) {
 	}
 	body := get(f, "/setup?tab=network", c).Body.String()
 	if !strings.Contains(body, `name="understood"`) ||
-		!strings.Contains(body, `class="danger">Let a Home Assistant add this device`) {
+		!strings.Contains(body, `class="danger">Open for adding`) {
 		t.Error("the page does not offer the box, or the button does not look like what it does")
 	}
 }

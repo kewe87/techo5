@@ -54,6 +54,7 @@ const (
 	outputSpeaker   = "Internal speaker"
 	outputHeadphone = "Headphones / AUX"
 	outputBoth      = "Speaker and headphones"
+	outputLineIn    = "Internal speaker, jack is line in"
 )
 
 type Player struct {
@@ -119,6 +120,8 @@ type Player struct {
 	// speaking is set while a reply or an announcement is sounding, which Home Assistant is told is
 	// playing: its mapper has no case for announcing and raises on it.
 	speaking atomic.Bool
+	// announced is the last announcement sent to the media player (announce), for a stop meant for it alone.
+	announced atomic.Pointer[speaker.Claim]
 
 	// over is the sound playing over the music rather than instead of it — a camera's own stream — the
 	// requests waiting for one, and what became of the last few of them. See overlay.go.
@@ -478,6 +481,11 @@ func build() *Player {
 				return
 			}
 			mode = config.OutputModeBoth
+		case outputLineIn:
+			if !speaker.HasLineIn {
+				return
+			}
+			mode = config.OutputModeLineIn
 		default:
 			return
 		}
@@ -736,6 +744,9 @@ func OutputChoices() []string {
 	if speaker.HasBoth {
 		choices = append(choices, outputBoth)
 	}
+	if speaker.HasLineIn {
+		choices = append(choices, outputLineIn)
+	}
 	return choices
 }
 func (p *Player) Output() string          { return p.output.Get() }
@@ -780,6 +791,15 @@ func (p *Player) applyOutputMode(mode config.OutputMode) {
 		}
 		speaker.Get().SetOutputMode(speaker.OutputModeBoth)
 		p.output.Set(outputBoth)
+
+	case config.OutputModeLineIn:
+		if !speaker.HasLineIn {
+			speaker.Get().SetOutputMode(speaker.OutputModeAuto)
+			p.output.Set(outputAutomatic)
+			return
+		}
+		speaker.Get().SetOutputMode(speaker.OutputModeLineIn)
+		p.output.Set(outputLineIn)
 
 	default:
 		speaker.Get().SetOutputMode(speaker.OutputModeAuto)
@@ -962,6 +982,13 @@ func (p *Player) command(c esphome.MediaCommand) {
 	case esphome.MediaPlayerUnmute:
 		p.Mute(false)
 	case esphome.MediaPlayerStop:
+		// One sent as an announcement ends the announcement, if one is playing, and not the music under it,
+		// as ESPHome's own player has it. Home Assistant's media_stop never says so; openHAB does after each
+		// reply, which left the music it was given over silent (techo5-dot#120).
+		if c.Announcement {
+			speaker.Sound().End(p.announced.Load())
+			break
+		}
 		// A remote's track (Music Assistant over Sendspin), or one already held for it, is paused rather
 		// than dropped so the server keeps its queue and play picks it up again. Everything else - a
 		// station, a stream Home Assistant sent with play_media, or a received track - ends back to idle,
@@ -1003,6 +1030,7 @@ func (p *Player) announce(url string) {
 	claim := speaker.Sound().ClaimSpeech("announce", func(ctx context.Context, spk *speaker.Player) error {
 		return PlaySpeech(ctx, url, &SpeechStream{Buffer: AnnounceBuffer}, spk)
 	})
+	p.announced.Store(claim)
 
 	// The claim ends once the audio has been heard, not once it has been queued, so this is where
 	// the player stops saying it is playing.

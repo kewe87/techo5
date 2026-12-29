@@ -44,6 +44,7 @@ func unmark() {
 // docs/setup.md lists the same.
 var personal = []string{
 	"psk",                    // the key Home Assistant connects with: none, so a Home Assistant can add it
+	"adopt-until",            // a window left open for that (feature/api): the next one starts afresh
 	"name",                   // the name: it is named from its MAC again
 	"phone.json",             // the SIP account
 	"phone-contacts.json",    // the phone book

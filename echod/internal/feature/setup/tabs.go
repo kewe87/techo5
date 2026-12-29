@@ -293,7 +293,7 @@ var tabFor = map[string]string{
 	"camstream": "cameras",
 
 	"wifi": "network", "forget": "network", "address": "network", "adopt": "network", "haaccess": "network", "timeserver": "network",
-	"tailscale": "network", "tailnetonly": "network", "netbird": "network", "wallclock": "network", "ownca": "network", "ownca-remove": "network",
+	"tailscale": "network", "tailnetonly": "network", "netbird": "network", "wallclock": "network", "zigbee": "network", "ownca": "network", "ownca-remove": "network",
 	"webtls": "network", "webtls-remove": "network", "webtls-on": "network", "webtls-off": "network",
 
 	"now": "status", "resources": "status", "switchedon": "status", "diagnostics": "status",
@@ -309,7 +309,8 @@ var tabFor = map[string]string{
 	"addon-sound": "system", "addon-sound-delete": "system",
 	"addon-own-look": "system", "addon-own-install": "system", "addon-own-forget": "system", "addon-own-check": "system",
 	"libraries": "system", "library-add": "system", "library-edit": "system", "library-remove": "system", "library-clear": "system", "library-limit": "system",
-	"ringwait": "system", "settingsfile": "system", "share": "system", "devices": "system", "giftreset": "system",
+	"entitygroups": "system",
+	"ringwait":     "system", "settingsfile": "system", "share": "system", "devices": "system", "giftreset": "system",
 }
 
 // formTab is the tab a form is on here: its tabFor, except on a device with no microphones, which has no

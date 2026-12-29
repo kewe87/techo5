@@ -49,6 +49,11 @@ type Wake struct {
 	// DeafInReplies is Wake word during replies turned off: a wake word does nothing while the device
 	// speaks (feature/detect, replies.go). Off unless chosen, so a wake word stops a reply as it always has.
 	DeafInReplies bool `json:"deaf_in_replies,omitempty"`
+
+	// NoAwayHelp leaves a wake word that Home Assistant cannot take with the failure sound alone:
+	// nothing is said about Home Assistant being away, and the volume words are not listened for after
+	// it (feature/voice, away.go). Off by default, so the help is on.
+	NoAwayHelp bool `json:"no_away_help,omitempty"`
 }
 
 // OnHA is what Home Assistant's wake word engine is asked to do. Both are off unless chosen: either one

@@ -97,6 +97,9 @@ var (
 	ClipIntercomRing = &Clip{file: "intercom_ring"}
 	// ClipAnnounce is the chime an announcement arrives with (#465).
 	ClipAnnounce = &Clip{file: "announcement", most: shortOwn}
+	// ClipNoHome is what a wake word gets while Home Assistant is away (NoHomeSound): a sentence, so
+	// it may be as long as any.
+	ClipNoHome = &Clip{file: "no_home_assistant"}
 )
 
 // limit is the most samples this clip's recording may hold.

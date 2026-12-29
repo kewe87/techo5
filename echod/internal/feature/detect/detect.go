@@ -15,6 +15,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/diag"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/nearest"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/takes"
@@ -54,6 +55,11 @@ type Detect struct {
 	// order, and vote is the ones heard together: see command.go.
 	commands []*command
 	vote     commandVote
+
+	// awayUntil is until when the volume words listen after a wake word Home Assistant could not take,
+	// in Unix nanoseconds, and homeBack whether it takes them again: see away.go.
+	awayUntil atomic.Int64
+	homeBack  func() bool
 
 	// contest settles a wake word and a command word that crossed on the same thing said.
 	contest contest
@@ -424,6 +430,7 @@ func newDetect() *Detect {
 	d.ducker = newDucker()
 	followCallWords(e)
 	d.ducker.watch(e)
+	nearest.SetNearMiss(d.nearMiss)
 	d.stop = newStopEntity(d)
 	d.stopWord = newStopWord(d)
 	d.hangup = newHangup(d)
@@ -440,6 +447,12 @@ func newDetect() *Detect {
 		c.watch()
 		d.commands = append(d.commands, c)
 	}
+	d.homeBack = func() bool { return voice.Get().HomeAssistant() }
+	// A load reads a model off disk and Away must not wait for it.
+	voice.Away.Listen(func(length time.Duration) {
+		at := time.Now()
+		safe.Go("away words", func() { d.openAway(at, length) })
+	})
 	d.score = newScoreEntity()
 	d.wakeProblem = newWakeProblemEntity()
 	d.onHA = newOnHAEntities()
@@ -974,11 +987,20 @@ func (d *Detect) loadFrom(ids []string, resolve func([]string) []wake.Model) []s
 // quietFor takes the engines down while the microphones are cut, or brings them back, and a warm-up the
 // ring is showing stops waiting on engines that will score nothing: at a change of mute and at a start
 // that comes back muted alike (techo5-dot#142).
+//
+// The microphone level goes with it: the gain speech had is kept over the cut and the moment the
+// microphones come back (techo5-dot#182). Here rather than on a change alone, because a mute put back at
+// start is one nothing tells of, and the engine's start asks after it.
 func (d *Detect) quietFor(cut bool) {
+	if cut {
+		mic.Get().HoldLevel()
+	}
 	d.engine.Quiet(cut)
 	if cut {
 		d.busy.quiet()
+		return
 	}
+	mic.Get().ReleaseLevel(unmuteSettle())
 }
 
 // scored is a word's peak, the Hold after it fired (Engine.OnScored). Last wake score, and the score in

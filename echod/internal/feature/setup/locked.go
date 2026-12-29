@@ -72,6 +72,7 @@ func reopenWords(screen bool) string {
 const (
 	saidNoAnswer = "web_said_no_answer"
 	saidClosed   = "web_said_closed"
+	saidSeveral  = "web_said_several" // sent away because another browser asked (letin.go)
 )
 
 // lockedSaid is the key of the line for what brought a browser to the locked page, from the address it came by.
@@ -82,6 +83,8 @@ func (f *Feature) lockedSaid(q url.Values, token string) string {
 	switch {
 	case q.Get("closed") != "":
 		return saidClosed
+	case q.Get("waited") != "" && f.sentAway(token):
+		return saidSeveral
 	case q.Get("waited") != "" && !f.asking(token):
 		return saidNoAnswer
 	}

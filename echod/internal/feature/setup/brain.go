@@ -18,8 +18,12 @@ import (
 // listeningSection is how long the device listens again after an answer, and how many times in a row:
 // Home Assistant's two settings for the first wake word, here for a device that has none.
 func listeningSection(w http.ResponseWriter, token string) {
+	away := tr("web_brain_away_on")
+	if config.Get().Wake.NoAwayHelp {
+		away = tr("web_brain_away_off")
+	}
 	sectionOpen(w, "listening", tr("web_brain_listening_title"),
-		listeningSummary(int(wakeword.FollowUp(0).Seconds()), wakeword.FollowUps(0))...)
+		append(listeningSummary(int(wakeword.FollowUp(0).Seconds()), wakeword.FollowUps(0)), away)...)
 	deaf := config.Get().Wake.DeafInReplies
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "listening")
@@ -31,11 +35,16 @@ func listeningSection(w http.ResponseWriter, token string) {
 	 <label for="wir">%s</label>
 	 <select id="wir" name="wakeinreplies"><option value="on"%s>%s</option><option value="off"%s>%s</option></select>
 	 <p class="note">%s</p>
+	 <label for="ah">%s</label>
+	 <select id="ah" name="awayhelp"><option value="on"%s>%s</option><option value="off"%s>%s</option></select>
+	 <p class="note">%s</p>
 	 <p><button type="submit">%s</button></p></form>`,
 		tr("web_brain_keep_listening_for"), int(wakeword.FollowUp(0).Seconds()), tr("web_brain_times_in_a_row"), wakeword.FollowUps(0),
 		tr("web_brain_listening_note"), tr("wake_word_during_replies"),
 		selected(!deaf), tr("web_on"), selected(deaf), tr("web_off"),
-		tr("web_brain_wake_in_replies_note"), tr("web_save"))
+		tr("web_brain_wake_in_replies_note"), tr("web_brain_away"),
+		selected(!config.Get().Wake.NoAwayHelp), tr("web_on"), selected(config.Get().Wake.NoAwayHelp), tr("web_off"),
+		tr("web_brain_away_note"), tr("web_save"))
 	sectionClose(w)
 }
 
@@ -66,6 +75,11 @@ func saveListening(r *http.Request) string {
 			if err := detect.Get().SetWakeInReplies(on); err != nil {
 				return err.Error()
 			}
+		}
+	}
+	if v := r.PostFormValue("awayhelp"); v == "on" || v == "off" {
+		if err := config.Set().AwayHelp(v == "on"); err != nil {
+			return err.Error()
 		}
 	}
 	return ""

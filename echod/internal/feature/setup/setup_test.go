@@ -51,7 +51,7 @@ func TestNobodyIsLetInWithoutAPress(t *testing.T) {
 	}
 
 	c := ask(t, f)
-	if body := get(f, "/setup", c).Body.String(); !strings.Contains(body, letInNow()) {
+	if body := get(f, "/setup", c).Body.String(); !strings.Contains(body, toldNow()) {
 		t.Errorf("a browser waiting for the press is not told to make it: %q", first(body))
 	}
 	// The settings' tabs are the sign of being in: every tab has them, and the locked page has none.
@@ -66,8 +66,10 @@ func TestNobodyIsLetInWithoutAPress(t *testing.T) {
 }
 
 // A press answers the browser that was already waiting. A second browser has to ask again, so that
-// whoever presses knows which one they are letting in.
+// whoever presses knows which one they are letting in. That is where the device shows whose asking it
+// is; where it cannot, both are sent away (letin_test.go).
 func TestOnlyOneBrowserWaitsAtATime(t *testing.T) {
+	seeing(t, true)
 	f := build()
 	f.Open()
 	first := ask(t, f)
@@ -259,16 +261,20 @@ func first(s string) string {
 func TestAskingForeverIsRefusedForAWhile(t *testing.T) {
 	f := build()
 	f.Open()
-	for i := 0; i < tries; i++ {
+	const from = "192.0.2.1:1234" // where httptest's requests come from
+	runOut := func() {
 		f.mu.Lock()
 		f.waitingEnd = time.Now().Add(-time.Second) // as if that one had run out unanswered
 		f.mu.Unlock()
-		f.await()
 	}
-	if !f.ShutOut() {
+	for i := 0; i < tries; i++ {
+		runOut()
+		f.awaitFrom(from, false)
+	}
+	if !f.ShutOut(from) {
 		t.Fatal("still letting a browser ask after five tries with no press")
 	}
-	if _, ok := f.await(); ok {
+	if _, ok := f.awaitFrom(from, false); ok {
 		t.Error("a browser was allowed to ask while shut out")
 	}
 
@@ -276,6 +282,20 @@ func TestAskingForeverIsRefusedForAWhile(t *testing.T) {
 	f.serve(w, httptest.NewRequest(http.MethodPost, "/setup/wait", nil))
 	if w.Code != http.StatusTooManyRequests {
 		t.Errorf("asking while shut out got %d, want too many requests", w.Code)
+	}
+
+	// The refusal is that address's own: the owner, from another, still asks.
+	if _, ok := f.awaitFrom("192.0.2.2:1234", false); !ok || f.ShutOut("192.0.2.2") {
+		t.Error("another address was shut out with it")
+	}
+
+	// And it ends: once the cool-off is over, the count starts again.
+	runOut()
+	f.mu.Lock()
+	f.asked["192.0.2.1"].shutUntil = time.Now().Add(-time.Second)
+	f.mu.Unlock()
+	if _, ok := f.awaitFrom(from, false); !ok {
+		t.Error("still refused after the cool-off")
 	}
 }
 
@@ -293,10 +313,10 @@ func TestAPressClearsTheRun(t *testing.T) {
 	f.button(buttons.Event{Name: buttons.Action, Kind: buttons.Tap})
 
 	f.mu.Lock()
-	run := f.unanswered
+	run := len(f.asked)
 	f.mu.Unlock()
 	if run != 0 {
-		t.Errorf("%d tries still counted against the browser after a press", run)
+		t.Errorf("askings of %d addresses still counted after a press", run)
 	}
 }
 

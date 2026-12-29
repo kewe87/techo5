@@ -15,6 +15,7 @@ import (
 	"github.com/ygelfand/go-esphome-device/api"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/realtime"
@@ -240,6 +241,53 @@ func TestWakeChimeFallbackPlaysOnce(t *testing.T) {
 	r.post(event{kind: evHeard, text: "what time is it"})
 	r.post(event{kind: evCancel})
 	waitPhase(t, r.conversation, phaseIdle)
+}
+
+// Only the wake sound waits for Home Assistant's check: the ring lights and listening is told as
+// soon as the turn opens, and a wake turned down never makes a sound (#954).
+func TestWakeCheckedShowsAtOnceAndSoundsOnAccept(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		verdict event
+		chimes  int32
+	}{
+		{"accepted", event{kind: evSTTStart}, 1},
+		{"turned down", event{kind: evWakeRejected}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, r, rec, _ := setupCheckedWakeRig(t)
+			if wakeword.Effect(0) == "" {
+				t.Fatal("slot 1 has no ring effect in this setup")
+			}
+			var mu sync.Mutex
+			var told []string
+			t.Cleanup(Changed.Listen(func(s State) {
+				mu.Lock()
+				defer mu.Unlock()
+				told = append(told, s.Phase)
+			}))
+
+			r.handle(event{kind: evStart, slot: 0, woke: true, at: r.at})
+
+			mu.Lock()
+			got := strings.Join(told, ",")
+			mu.Unlock()
+			if got != phaseListening.String() {
+				t.Fatalf("told %q before the verdict, want listening", got)
+			}
+			if r.claim.Showing().Effect == "" {
+				t.Fatal("ring is dark before the verdict, want the listening effect")
+			}
+			if n := rec.count.Load(); n != 0 {
+				t.Fatalf("chimes before the verdict = %d, want 0", n)
+			}
+
+			r.handle(tc.verdict)
+			if n := rec.count.Load(); n != tc.chimes {
+				t.Fatalf("chimes after the verdict = %d, want %d", n, tc.chimes)
+			}
+		})
+	}
 }
 
 // A wake turned down by Voice Support (WAKE_WORD_REJECTED) ends quietly with no wake sound,

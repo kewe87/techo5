@@ -255,6 +255,7 @@ type roundScene struct {
 	// browser knows about. join is an offer of the house word waiting for an answer here
 	// (feature/houseword), when no browser is waiting to be let in.
 	setupAsking bool
+	setupCode   string // the code of the browser asking to be let in (feature/setup)
 	takes       takes.Card
 	join        houseword.Ask
 

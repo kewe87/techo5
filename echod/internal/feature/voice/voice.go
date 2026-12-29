@@ -216,6 +216,7 @@ func build() *Voice {
 		} else {
 			timer.Get().ForgetAfter(timer.ForgetGrace)
 		}
+		v.turn.homeListens(subscribed)
 		v.turn.post(event{kind: evWatch})
 	}
 	// A stream to Home Assistant stops the moment the microphones are cut, not at the next look.

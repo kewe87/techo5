@@ -77,10 +77,15 @@ type commandKind struct {
 	// shared is a word that every device in a Music Assistant group hears and that would act once on
 	// each of them: only the nearest device acts (feature/nearest). The volume words are per device.
 	shared bool
+
+	// away is a word that also listens, with nothing playing, for a moment after a wake word Home
+	// Assistant could not take (away.go).
+	away bool
 }
 
 var (
 	volumeDown = &commandKind{
+		away: true,
 		slot: CommandSlot, what: "volume down word",
 		objectID: "volume_down_word", name: "Volume down word", icon: "mdi:volume-minus",
 		saved:        func(w config.Wake) config.CommandWord { return w.VolumeDown },
@@ -91,6 +96,7 @@ var (
 		},
 	}
 	volumeUp = &commandKind{
+		away: true,
 		slot: VolumeUpSlot, what: "volume up word",
 		objectID: "volume_up_word", name: "Volume up word", icon: "mdi:volume-plus",
 		saved:        func(w config.Wake) config.CommandWord { return w.VolumeUp },
@@ -635,11 +641,12 @@ func (c *command) follow() {
 	}
 
 	in := loaded && why == "" && have.ID == want.ID
+	away := c.away()
 
 	// Kept through the hold only if it is in already: a word that was not listening when the music
 	// stopped is not loaded for the gap.
 	left := commandHold - now.Sub(c.quietSince)
-	holding := !playing && in && left > 0
+	holding := !playing && !away && in && left > 0
 	if holding && !c.waiting {
 		c.waiting = true
 		c.after(left, func() {
@@ -657,7 +664,7 @@ func (c *command) follow() {
 			c.loaded = ""
 			slog.Info(c.kind.what+" off", "why", why)
 		}
-	case !playing && !holding:
+	case !playing && !holding && !away:
 		if loaded {
 			c.d.engine.Clear(slot)
 			c.loaded = ""
@@ -696,6 +703,9 @@ func (c *command) heard() {
 // act is the word heard, once it is this device's to act on.
 func (c *command) act() {
 	k := c.kind
+	// Heard with nothing playing after a wake word Home Assistant could not take, the word is what was
+	// asked for, and a muted speaker comes back with it as with the volume key.
+	alone := !c.playing() && c.away()
 	switch {
 	case c.busy():
 		slog.Info(k.what + " ignored: a turn is open")
@@ -703,7 +713,7 @@ func (c *command) act() {
 	case c.ringing():
 		slog.Info(k.what + " ignored: an alarm or timer is ringing")
 		return
-	case !c.playing() || c.muted():
+	case !alone && (!c.playing() || c.muted()):
 		slog.Info(k.what + " ignored: no music to be heard")
 		return
 	}
@@ -723,8 +733,13 @@ func (c *command) act() {
 	c.fire(data)
 }
 
-// turn moves the level by steps, for the volume down and volume up words, and says where it went.
+// turn moves the level by steps, for the volume down and volume up words, and says where it went. With
+// nothing playing (away.go) it is one step, a press of the volume key: there is no music it has to be
+// heard over.
 func (c *command) turn(name string, steps int) map[string]string {
+	if !c.playing() {
+		steps /= volumeSteps
+	}
 	level := c.adjust(steps)
 	return map[string]string{"command": name, "volume": strconv.Itoa(level)}
 }

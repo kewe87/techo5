@@ -187,8 +187,8 @@ func (f *Feature) serveTLS(want bool, mux http.Handler, listen func() (net.Liste
 		}
 		f.tlsFailed = false
 		httpsDoor(false) // what a daemon that went down with it open left, made again below
-		srv := &http.Server{Handler: tailnetGate(mux), TLSConfig: tlsConfig(),
-			ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(tlsErrors, "", 0)}
+		srv := &http.Server{Handler: addonGate(tailnetGate(mux)), TLSConfig: tlsConfig(),
+			ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(tlsErrors, "", 0), ConnState: f.conns.state}
 		f.tlsSrv = srv
 		go func() {
 			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {

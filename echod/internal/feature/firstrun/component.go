@@ -10,6 +10,7 @@ import (
 	esphome "github.com/ygelfand/go-esphome-device"
 
 	"github.com/HuskerMinion/techo5/echod/internal/component"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/buttons"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/led"
 )
@@ -17,7 +18,12 @@ import (
 // The component: Home Assistant's action to reset the device for someone else, and, on a device with
 // an action button and a volume down button (a Dot, an Echo 2nd gen), the same by holding both.
 
-func init() { component.Register(component.Device, Get()) }
+func init() {
+	component.Register(component.Device, Get())
+	// The voice feature cannot ask the API itself, and tells a Home Assistant that is away from one with
+	// no assistant for the device by it.
+	voice.LinkedBy(func() bool { return HomeConnected() })
+}
 
 type Feature struct{}
 

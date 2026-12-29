@@ -84,6 +84,13 @@ type API struct {
 	// nil when it started none.
 	firstWindow chan struct{}
 
+	// windowEnds is when the open window shuts, on the monotonic clock, zero with none open;
+	// windowTimer is what looks at it next, and windowGen tells that timer from one of a window before
+	// (adopt.go). Guarded by mu.
+	windowEnds  time.Time
+	windowTimer *time.Timer
+	windowGen   int
+
 	// keyed is what kind of key is in force, for the mDNS record (mdns.go): keyNone (plaintext),
 	// keyZero (the all-zeros key a Home Assistant may replace, adopt.go) or keyReal.
 	keyed atomic.Int32
@@ -145,6 +152,7 @@ func (a *API) serverFor(k *esphome.PSK) *esphome.Server {
 func (a *API) nextServer() *esphome.Server {
 	if k := a.takeNextPSK(); k != nil {
 		slog.Info("serving with a new key", "provisioned", !k.IsZero())
+		peers.Forget() // whoever held the key before is not this device's Home Assistant any longer
 	}
 	a.mu.Lock()
 	k := a.key
@@ -237,9 +245,8 @@ func (a *API) Start(ctx context.Context) error {
 		return err
 	}
 	psk = a.resumeAdoption(psk)
-	psk = a.firstStart(psk)
-	// A device installed with --let-home-assistant-add serves with the zero key from here until a
-	// Home Assistant sets one: the window the marker turns into once there is a network bounds it.
+	// A device with no key serves with the zero key from here until a Home Assistant sets one: the
+	// window that starts once it can be reached bounds that (adopt_first.go).
 	a.adoptOnFirstStart(ctx, psk)
 	a.mu.Lock()
 	a.useKey(psk)
@@ -288,7 +295,7 @@ func (a *API) Start(ctx context.Context) error {
 // runs at start and again between two spells of serving when something asked (component.Relist).
 func (a *API) list() error {
 	ents := esphome.NewEntities()
-	addEach(ents, heard(component.Default().Entities()))
+	addEach(ents, Group(heard(component.Default().Entities()), config.Get().EntityGroups.On))
 	if err := ents.AddActions(heardActions(component.Default().Actions())...); err != nil {
 		return err
 	}
@@ -359,6 +366,11 @@ func subDevices(name string) []esphome.Device {
 	}
 	// Sub-devices a component asks for while a setting is on (component.Offer): the Tessera screen.
 	out = append(out, component.OfferedDevices(name)...)
+	// Declared whatever config.EntityGroups says, empty while it is off (groups.go): Home Assistant removes
+	// a sub-device that stops being declared, and the user's changes to it with it.
+	out = append(out,
+		esphome.Device{ID: component.DeviceAlarms, Name: name + " alarms and timers"},
+		esphome.Device{ID: component.DeviceSystem, Name: name + " system"})
 	if !layout.HasMicrophone() {
 		kept := out[:0]
 		for _, d := range out {
@@ -514,8 +526,9 @@ func waitForPSK(ctx context.Context, path string) (*esphome.PSK, error) {
 
 // loadPSK reads the key echoctl wrote at install. With no key the device runs unprovisioned —
 // Noise with the reserved zero key — so Home Assistant can push a real one, which is what
-// `echoctl install --zero-psk` leaves behind. echod never invents a key: one that appeared on
-// first boot would be unknown to Home Assistant and nobody would be told it changed.
+// `echoctl install --zero-psk` leaves behind. It does that for a limited time only: if nobody has set
+// a key by then, the device makes a random one (adopt_first.go), and the setup page opens another
+// window.
 //
 // Only a key that is not there means unprovisioned. A key that is there and cannot be read —
 // permissions, a bad block on the flash, a directory where the file should be — is a device that has
@@ -540,7 +553,10 @@ func loadPSK(path string) (*esphome.PSK, error) {
 
 // writePSK replaces the key whole or not at all: a key cut short by a power cut is one loadPSK refuses,
 // and a device that cannot read its key serves nothing.
-func writePSK(path string, k esphome.PSK) error {
+func writePSK(path string, k esphome.PSK) error { return writeWhole(path, k.String()+"\n") }
+
+// writeWhole replaces the file at path with s whole or not at all.
+func writeWhole(path, s string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -549,7 +565,7 @@ func writePSK(path string, k esphome.PSK) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString(k.String() + "\n")
+	_, err = f.WriteString(s)
 	if err == nil {
 		err = f.Sync()
 	}

@@ -26,6 +26,13 @@ func adoptFiles(t *testing.T) esphome.PSK {
 
 func newTestAPI() *API { return &API{reconnect: make(chan struct{}, 1)} }
 
+// endWindow stops the count of an open window, so no timer outlives the test whose files it works on.
+func (a *API) endWindow() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopWindow()
+}
+
 // Opening the window takes the key away and serves with none, until the time it says.
 func TestOpeningTheWindowServesWithNoKey(t *testing.T) {
 	adoptFiles(t)
@@ -112,24 +119,27 @@ func TestARestartShutsAWindowPastItsTime(t *testing.T) {
 	}
 }
 
-// A timer left from an earlier window does not shut a window opened again since: only the window's own
-// end shuts it.
+// A timer left from an earlier window does not shut a window opened again since.
 func TestAnEarlierWindowsTimerLeavesALaterWindowOpen(t *testing.T) {
 	adoptFiles(t)
 	a := newTestAPI()
-	until, err := a.OpenAdoption()
-	if err != nil {
+	t.Cleanup(a.endWindow)
+	if _, err := a.OpenAdoption(); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	earlier := a.windowGen
+	a.mu.Unlock()
+	if _, err := a.OpenAdoption(); err != nil {
 		t.Fatal(err)
 	}
 	a.takeNextPSK()
-	// The first window's timer, firing now: its end is earlier than the window open now.
-	a.shutAdoptionAt(until.Add(-5 * time.Minute))
-	time.Sleep(100 * time.Millisecond)
+	a.mu.Lock()
+	a.windowEnds = time.Now() // due, were it the earlier window's to shut
+	a.mu.Unlock()
+	a.windowDue(earlier)
 	if k, err := loadPSK(keyFile); err != nil || !k.IsZero() {
 		t.Errorf("an earlier window's timer shut this one: key %v (%v)", k, err)
-	}
-	if a.AdoptionOpenUntil().IsZero() {
-		t.Error("the window no longer says it is open")
 	}
 }
 
@@ -138,17 +148,18 @@ func TestAnEarlierWindowsTimerLeavesALaterWindowOpen(t *testing.T) {
 func TestAKeySetAsTheWindowShutsIsServed(t *testing.T) {
 	adoptFiles(t)
 	a := newTestAPI()
+	t.Cleanup(a.endWindow)
 	if _, err := a.OpenAdoption(); err != nil {
 		t.Fatal(err)
 	}
 	a.takeNextPSK() // the server has taken the zero key
-	// The window's end, due now.
-	due := time.Now().Add(-time.Second).UTC().Truncate(time.Second)
-	if err := os.WriteFile(adoptPath, []byte(due.Format(time.RFC3339)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a.shutAdoptionAt(due)
+	a.mu.Lock()
+	a.runWindow(10 * time.Millisecond) // the window's end, due now
+	a.mu.Unlock()
 	time.Sleep(100 * time.Millisecond) // the timer has shut it and queued its key
+	if k, err := loadPSK(keyFile); err != nil || k.IsZero() {
+		t.Fatalf("the window did not shut: key %v (%v)", k, err)
+	}
 	var theirs esphome.PSK
 	theirs[3] = 7
 	if err := a.keySet(theirs); err != nil {

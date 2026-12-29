@@ -44,7 +44,7 @@ func TestThePageSaysHowThisDeviceLetsABrowserIn(t *testing.T) {
 	}
 	c := ask(t, f)
 	body = get(f, "/setup", c).Body.String()
-	if !strings.Contains(body, letInNow()) || strings.Contains(body, wrong) {
+	if !strings.Contains(body, toldNow()) || strings.Contains(body, wrong) {
 		t.Errorf("the page that waits: %s", first(body))
 	}
 }
@@ -64,7 +64,7 @@ func TestAWaitThatRanOutSaysSo(t *testing.T) {
 		t.Fatalf("while the device waits, the poll says %s", got)
 	}
 	body := get(f, "/setup?waited=1", c).Body.String()
-	if strings.Contains(body, tr(saidNoAnswer)) || !strings.Contains(body, letInNow()) || !strings.Contains(body, "waited=1") {
+	if strings.Contains(body, tr(saidNoAnswer)) || !strings.Contains(body, toldNow()) || !strings.Contains(body, "waited=1") {
 		t.Errorf("a browser still being asked about was told its wait was over: %s", first(body))
 	}
 
@@ -80,7 +80,7 @@ func TestAWaitThatRanOutSaysSo(t *testing.T) {
 			t.Errorf("the page after a wait that ran out lacks %q: %s", want, first(body))
 		}
 	}
-	if strings.Contains(body, "setInterval") || strings.Contains(body, letInNow()) {
+	if strings.Contains(body, "setInterval") || strings.Contains(body, toldNow()) {
 		t.Error("the page still waits for a press the device has stopped waiting for")
 	}
 	// Refused at the device is the same to the browser: the wait is over and it is not in.
@@ -113,12 +113,12 @@ func TestOnlyTheBrowserBeingAskedAboutIsToldToAnswer(t *testing.T) {
 	}
 	for _, who := range []*http.Cookie{nil, other} {
 		body := get(f, "/setup", who).Body.String()
-		if strings.Contains(body, letInNow()) || strings.Contains(body, "setInterval") ||
+		if strings.Contains(body, toldNow()) || strings.Contains(body, "setInterval") ||
 			!strings.Contains(body, "Another browser is asking") {
 			t.Errorf("a browser the device is not asking about got: %s", first(body))
 		}
 	}
-	if body := get(f, "/setup", c).Body.String(); !strings.Contains(body, letInNow()) {
+	if body := get(f, "/setup", c).Body.String(); !strings.Contains(body, toldNow()) {
 		t.Error("the browser being asked about is not told to answer")
 	}
 }
@@ -146,6 +146,7 @@ func turnedAway(t *testing.T, what string, w *httptest.ResponseRecorder, code in
 
 // A second browser asking, and asking too often, are still refused, and now with a page that says why.
 func TestAskingRefusedIsAPage(t *testing.T) {
+	seeing(t, true)
 	f := build()
 	f.Open()
 	ask(t, f)
@@ -157,7 +158,7 @@ func TestAskingRefusedIsAPage(t *testing.T) {
 	}
 
 	f.mu.Lock()
-	f.shutUntil = time.Now().Add(time.Minute)
+	f.asked["192.0.2.1"].shutUntil = time.Now().Add(time.Minute)
 	f.mu.Unlock()
 	w = httptest.NewRecorder()
 	f.serve(w, httptest.NewRequest(http.MethodPost, "/setup/wait", nil))

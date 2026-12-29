@@ -217,6 +217,10 @@ func (f *fakeTables) run(tool string, args ...string) error {
 			return errors.New("no chain")
 		}
 		cs[chain] = nil
+	case "-S":
+		if !exists {
+			return errors.New("no chain")
+		}
 	case "-C":
 		if !slices.Contains(rules, r) {
 			return errors.New("no such rule")
@@ -247,6 +251,14 @@ func (f *fakeTables) rules(tool, chain string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.chains[tool][chain])
+}
+
+// there is whether a chain is in the tables.
+func (f *fakeTables) there(tool, chain string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.chains[tool][chain]
+	return ok
 }
 
 // flushInput is what the Dot's firewall does when it is run again.

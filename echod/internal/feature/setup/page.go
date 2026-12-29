@@ -216,17 +216,33 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, tr("web_page_post_to_ask"), http.StatusMethodNotAllowed)
 		return
 	}
+	// The browser already waiting asking again, from a second click or an old tab, is not another one.
+	if c, err := r.Cookie(cookieFor(r)); err == nil && f.asking(c.Value) {
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+		return
+	}
 	from, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		from = r.RemoteAddr
 	}
 	token, ok := f.awaitFrom(from, web.AwayRequest(r)) // for Home Assistant's let in (remote.go)
 	if !ok {
-		if f.ShutOut() {
-			refusalPage(w, http.StatusTooManyRequests, tr("web_page_too_many_tries"), tr("web_page_too_many_tries_why"))
-			return
+		crowded := f.crowded()
+		if crowded {
+			f.showAsking()
+			f.Changed.Emit(struct{}{}) // the one that was waiting is not any more
 		}
-		refusalPage(w, http.StatusConflict, tr("web_page_another_browser_waiting"), tr("web_page_another_browser_waiting_why"))
+		switch {
+		case f.ShutOut(from):
+			// A placeholder rather than %d: the languages whose sentence says "a few minutes" need no number.
+			refusalPage(w, http.StatusTooManyRequests, tr("web_page_too_many_tries"),
+				strings.ReplaceAll(tr("web_page_too_many_tries_why"), "{minutes}", fmt.Sprint(int(coolOff/time.Minute))))
+		case crowded:
+			refusalPage(w, http.StatusConflict, tr("web_page_several_browsers"), tr("web_said_several"))
+		default:
+			refusalPage(w, http.StatusConflict, tr("web_page_another_browser_waiting"),
+				trf("web_page_another_browser_waiting_why", int(pressWait/time.Minute))+" "+tr("web_code_not_this_browser"))
+		}
 		return
 	}
 	// The cookie covers the whole port, not just this page: the screenshot page asks the same
@@ -429,6 +445,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveCalendarLook(r)
 	case "todo":
 		problem = saveTodo(r)
+	case "entitygroups":
+		problem = saveEntityGroups(r)
 	case "ringwait":
 		if err := config.Set().Ring().NoWaitWalk(r.PostFormValue("walk") == ""); err != nil {
 			problem = trf("web_page_could_not_save_it_s", err.Error())
@@ -634,27 +652,41 @@ func (f *Feature) lockedPage(w http.ResponseWriter, mine bool, said string) {
 	ask := tr("web_ask_to_be_let_in")
 	if said != "" {
 		fmt.Fprintf(w, `<div class="banner" role="status">%s</div>`, html.EscapeString(tr(said)))
-		if said == saidNoAnswer {
+		if said == saidNoAnswer || said == saidSeveral {
 			ask = tr("web_ask_again")
 		}
 	}
+	form := fmt.Sprintf(`<form method="post" action="/setup/wait"><p>%s</p>
+		 <p><button type="submit">%s</button></p></form>`, trf("web_ask_then_s", letInBy()), ask)
 	switch {
 	case !waiting:
-		fmt.Fprintf(w, `<form method="post" action="/setup/wait"><p>%s</p>
-		 <p><button type="submit">%s</button></p></form>`, trf("web_ask_then_s", letInBy()), ask)
+		fmt.Fprint(w, form)
 	case mine:
+		// What to compare comes first, before anybody is told to press. Where the device shows no code,
+		// it says what to press and where the code is shown instead.
+		lead, where := tr("web_code_on_screen"), ""
+		if !seesTheCode {
+			lead, where = letInNow(), "<p>"+tr("web_code_in_ha")+"</p>"
+		}
 		fmt.Fprintf(w, `<p><strong>%s</strong></p>
+		 <p style="font-size:2.5em;letter-spacing:.2em;margin:.2em 0"><strong id="code">%s</strong></p>
+		 %s
 		 <p class="note">%s</p>
 		 <p><a href="/setup">%s</a></p>
 		 <script>setInterval(async()=>{try{const r=await fetch('/setup/state');
 		 if(!r.ok){location.href='/setup';return}const s=await r.json();
 		 if(s.in)location.href='/setup';else if(!s.waiting)location.href='/setup?waited=1';}catch(e){}},2000)</script>`,
-			letInNow(), trf("web_device_showing_asking_d", int(pressWait/time.Second)), tr("web_check_again"))
+			lead, html.EscapeString(f.Code()), where,
+			trf("web_device_showing_asking_d", int(pressWait/time.Second)), tr("web_check_again"))
+	case !seesTheCode:
+		// Nothing on the device shows which browser it is asking about, so this one is offered the way to
+		// send them both away.
+		fmt.Fprintf(w, `<p>%s</p>%s`, tr("web_another_browser_asking_no_screen"), form)
 	default:
 		// The device is asking about some other browser. Telling this one to press would have its owner
 		// let that one in.
-		fmt.Fprintf(w, `<p>%s</p>
-		 <p><a href="/setup">%s</a></p>`, tr("web_another_browser_asking"), tr("web_check_again"))
+		fmt.Fprintf(w, `<p>%s %s</p>
+		 <p><a href="/setup">%s</a></p>`, trf("web_another_browser_asking", int(pressWait/time.Minute)), tr("web_code_not_this_browser"), tr("web_check_again"))
 	}
 	fmt.Fprintf(w, `<p class="note">%s</p>`, tr("web_own_network_no_encryption"))
 }
@@ -806,6 +838,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		ownCASection(w, token)
 		httpsSection(ctx, w, token)
 		wallClockSection(w, token)
+		zigbeeSection(w, token)
 	case "privacy":
 		lockSection(w, token)
 		screenPageSection(w, token)
@@ -822,6 +855,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		storageSection(w, token)
 		addonsSection(w, token)
 		librariesSection(w, token)
+		entityGroupsSection(w, token)
 		if led.HasRing {
 			ringWaitSection(w, token)
 		}
@@ -1264,19 +1298,30 @@ func homeAssistantSection(w http.ResponseWriter, token string) {
 	if !until.IsZero() {
 		fmt.Fprintf(w, `<p style="margin:0">%s</p>
 		 <p class="note">%s</p>`,
-			trf("web_page_adopt_open_until_s", html.EscapeString(until.Local().Format("3:04 PM"))), tr("web_page_adopt_first_sets_key"))
+			trf("web_page_adopt_open_until_s", html.EscapeString(adoptClock(until))), tr("web_page_adopt_first_sets_key"))
 		sectionClose(w)
 		return
 	}
 	fmt.Fprint(w, `<form method="post" action="/setup/save">`)
 	hidden(w, token, "adopt")
 	fmt.Fprintf(w, `<p style="margin:0">%s</p>
+	 <p>%s</p>
 	 <p class="bad">%s</p>
 	 <p><label><input type="checkbox" name="understood" value="yes">
 	  %s</label></p>
 	 <p><button type="submit" class="danger">%s</button></p></form>`,
+		trf("web_page_adopt_closed_d", int(api.FirstWindow()/time.Minute)),
 		tr("web_page_adopt_how"), tr("web_page_adopt_loses_it"), tr("web_page_adopt_understood"), tr("web_page_adopt_button"))
 	sectionClose(w)
+}
+
+// adoptClock is when the window shuts, as the screen's clock setting says it, and in 24 hours for a page
+// in a language that writes it so.
+func adoptClock(until time.Time) string {
+	if lang := pageLang(); config.Get().Screen.Clock24 || lang != "" && !strings.HasPrefix(lang, "en") {
+		return until.Local().Format("15:04")
+	}
+	return until.Local().Format("3:04 PM")
 }
 
 // adoptSummary is the line on the shut card: open to be added until when, or whether a Home Assistant
@@ -1284,7 +1329,7 @@ func homeAssistantSection(w http.ResponseWriter, token string) {
 func adoptSummary(until time.Time, connected bool) []string {
 	switch {
 	case !until.IsZero():
-		return []string{trf("web_page_adopt_summary_until_s", until.Local().Format("3:04 PM"))}
+		return []string{trf("web_page_adopt_summary_until_s", adoptClock(until))}
 	case connected:
 		return []string{tr("web_page_connected")}
 	}

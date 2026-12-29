@@ -53,6 +53,9 @@ type Feature struct {
 	pages []page
 	poke  chan struct{}
 
+	// conns bounds the connections held, on this port and the TLS port together (limit.go).
+	conns connLimit
+
 	// The TLS port (https.go), kept by the run loop alone.
 	tlsSrv    *http.Server
 	tlsFailed bool
@@ -277,7 +280,7 @@ func (f *Feature) run(ctx context.Context, listen func() (net.Listener, error)) 
 		case want && srv == nil:
 			// No ReadTimeout: the intercom takes its connection over, and a deadline set here would
 			// stay on it and end the call. Idle keep-alive connections are let go.
-			srv = &http.Server{Handler: tailnetGate(httpsRedirect(mux)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+			srv = &http.Server{Handler: addonGate(tailnetGate(httpsRedirect(mux))), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnState: f.conns.state}
 			served := handed.open()
 			go func(srv *http.Server) {
 				if err := srv.Serve(served); err != nil && !errors.Is(err, http.ErrServerClosed) {

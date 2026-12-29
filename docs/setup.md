@@ -62,9 +62,12 @@ The steps:
   minutes (Home Assistant 2026.9 or later). It sets a new encryption key, so the one the installer
   printed stops working. **Type the key** shows the address, port and key, with a QR code to scan
   it from a phone. **On its own** skips Home Assistant: alarms, timers, the radio and the clock work
-  without it. A device installed for someone else has no key at all, so any Home Assistant can add it
-  with nothing typed until one does. Home Assistant sends the key unencrypted, so add a device on a
-  network you trust.
+  without it. A device with no key at all (installed for someone else or with
+  `--let-home-assistant-add`, or reset) lets a Home Assistant add it with nothing typed for 30 minutes
+  from when it has a network (a Panel: 15 minutes from its first start). After that it makes a key of
+  its own: **Add it** here, or **Let a Home Assistant add this device** on the
+  [setup page](#the-setup-page), opens another window. Home Assistant sends the key unencrypted, so
+  add a device on a network you trust.
 - **Updates:** turns **Install updates automatically** on, or leaves it off. An update that is
   waiting installs that night, between 2 and 5 AM, and nothing installs by itself until first run is
   finished. Under **Updates** on the setup page, or with **Automatic update time** in Home Assistant, it
@@ -94,8 +97,8 @@ goes down. The device then restarts into first run. A reset clears:
 
 - every Wi-Fi network it knows, so it leaves the network at once
 - its name (it is named from its MAC address again) and its room
-- Home Assistant's encryption key (none, so the next Home Assistant can add it with nothing typed),
-  the device's access to Home Assistant (address and token), and realtime voice's key
+- Home Assistant's encryption key (none, so the next Home Assistant can add it with nothing typed, for
+  30 minutes from when the device has a network), the device's access to Home Assistant (address and token), and realtime voice's key
 - every setting, back to how a new install has it: alarms, timers, the house word, the radio
   stations, the dashboard, calendars, Music Assistant, the assistant's servers and keys, the theme,
   and automatic updates (off)
@@ -125,10 +128,18 @@ asked of it, or an hour after it opened. To let a browser in, choose **Ask to be
 then answer at the device within three minutes: tap **Allow** on a device with a screen, or press the action
 button on one without. There's no password: the answer at the device is what proves you are there. If
 nobody answers, the page says so and offers to ask again.
+
+The browser shows a four-digit code, and so does the device: allow it only if the two are the same, or
+somebody else's browser would be let in. One browser is asked about at a time. A device with a screen
+refuses a second one while the first waits. A device without one has no way to show which is waiting, so
+it sends both away, says so in the browser, and takes no asking for half a minute. After five askings
+from one address that nobody answered, that address may not ask for ten minutes; other addresses still
+may.
+
 For a device out of reach, such as a Dot on a shelf, Home Assistant can answer instead: **Setup page
-asking** shows the address of the browser asking, and **Let in from Home Assistant** lets it in, the same
-as a press on the device. A device with a screen says a browser was let in. This needs an API encryption
-key on the device. The **Visit** link on the device's page in Home Assistant opens the setup page while
+asking** shows the address of the browser asking and its code, and **Let in from Home Assistant** lets it
+in, the same as a press on the device. A device with a screen says a browser was let in. This needs an API
+encryption key on the device. The **Visit** link on the device's page in Home Assistant opens the setup page while
 it's on (or a short list with it, if another of the device's pages is on too), so the whole thing can be done from Home Assistant: turn on **Setup page**, open it with
 **Visit**, choose **Ask to be let in**, then press **Let in from Home Assistant**.
 **Done**, at the top of the page, lets go of that browser at once, without waiting for the page to close.
@@ -837,6 +848,11 @@ HTTP.
   `duration` stays the stream's own length (here the 44 minutes left of a 1:37:00 film), as do the
   positions the renderer reports; `start` is `H:MM:SS`, and a seek the screen asks for is in the
   whole film's time (`seek:3300:8` for 0:55:00).
+- **Pair a phone with an Echo Pop.** Hold **Mute + Volume Up** together for three seconds.
+  Release when the light pulses blue and select the Pop in your phone’s Bluetooth settings.
+  This works without Wi-Fi or Home Assistant. Nearby phones can pair for two minutes.
+  Repeat the hold to close pairing early. With Wi-Fi, you can also use **Sound → Bluetooth →
+  Pair a phone** on the setup page. Holding Mute alone for five seconds still starts Improv Wi-Fi setup.
 - **A phone over Bluetooth.** On the Show, the Spot and the Dot, the **Bluetooth phone**
   switch, in Home Assistant, lets a phone play to the device as to any Bluetooth speaker. For two
   minutes the device can be found and paired with, with no scan for speakers, and a phone connects
@@ -1897,11 +1913,24 @@ own music at 0 to 65% volume, it caught 79, against 60 for Center mic. A meter a
 about the same, with or without music. It costs about a fifth of one core more than Center mic. If
 the wake word is harder to catch with it in your room, choose **Center mic**.
 
+On the Echo Dot 5th gen the beam is for the wake word. What you say after it comes from the center
+microphone, which makes a request over music easier to understand. In 24 requests on one Dot, with music
+playing, 15% of the words came out wrong, against 28% from the beam. It uses a little more of the
+processor while something plays. To use one microphone for both, choose **Center mic**. The Echo Dot 4th
+gen uses the beam for both.
+
 **Toward Talker** is a ring effect: a blue ring with a cyan arc pointing at whoever is talking, which
 eases round as they move. Choose it as a **Wake word effect** (or Thinking or Replying effect) in Home
 Assistant, as with any other effect. It points over music too, since the direction is found with the
 device's own speaker taken out. Where the device cannot tell, it glows evenly. On a ring set to another
 color, the ring and the arc follow that color.
+
+**Reactor** plays a whole request as one light. A spark runs from the front round both sides and closes
+at the back, the ring breathes while it listens and brightens as you talk, two arcs turn against each
+other while it thinks, the words of the reply roll round from the front as they are heard, and at the end
+the ring goes out one light after another. Choose it as the **Wake word effect** and leave Thinking and
+Replying on **Default**; chosen as one of those, it plays that part. It follows the reply itself, not the
+volume, and takes the ring's color. On a Bluetooth speaker it can run a little ahead of the sound.
 
 **Send wake word direction** (a switch under the device's microphone settings in Home Assistant, off
 by default) fills **Wake word direction**: where the wake word that opened the last request came from,
@@ -2386,6 +2415,31 @@ speaker muted, no allowance while the speaker plays), and is off until you choos
   with `slot=104` (volume up) and `slot=105` (next song), and the setup page shows them as they come
   ([Watching the wake word scores](#watching-the-wake-word-scores)).
 
+### When Home Assistant is away
+
+A wake word that Home Assistant cannot take gets the failure sound, and a device with a screen says
+**Can't reach Home Assistant**. Once Home Assistant has been gone for two minutes (not a restart of
+it, or a change of Wi-Fi), the wake word says so instead:
+
+- In English or German, after the device's screen language (English where none is chosen), the device
+  says it cannot reach Home Assistant.
+- In another language it plays two equal notes and a long low one.
+- A recording of your own, `no_home_assistant.wav`, plays in place of either
+  ([Sounds of your own](#sounds-of-your-own)).
+
+Nothing is said without a wake word, and quiet hours leave the sound out.
+
+For ten seconds after such a wake word, the [volume down](#the-volume-down-word) and
+[volume up](#the-volume-up-and-next-song-words) words work with nothing playing, where you have chosen
+them: each time one is heard, the volume moves one step, as with the volume keys. Say the wake word,
+wait for the answer, then say the word. Their models are loaded for those seconds only. With music
+playing they work as they always do.
+
+Timers and alarms set on the device [go on as usual](actions.md#timers-set-here-in-home-assistants-timer-list).
+This needs no setting up. To turn it off, set **Help when Home Assistant is away** to **Off** on the
+setup page, under **Voice**, in **Listening after an answer**. A device that answers by itself or with realtime voice does not need
+Home Assistant for that, and behaves as before.
+
 ### Wake word clips
 
 For training a wake word model of your own on what your room really says and hears, the device can
@@ -2802,6 +2856,19 @@ answers; if not, the one that was sure answers. The log on the waiting device sa
 waiting on a device asking home assistant". A device on a release before this one doesn't wait, and
 answers as it did before.
 
+A device that only nearly heard the word takes part as well. The device you stand at may score the word
+just under its threshold while one across the room scores it over and hears next to nothing of it, and
+would answer alone. So when another device says it heard the word for sure, a device whose score in the
+last second was at least 0.5, though under its threshold, measures how clearly it heard it, and if that is
+clearer, it claims the word within the other's window and answers, with what you said from the wake word
+on. Its log says "nearest device: joining on a near miss". Otherwise it stays quiet: no sound and no
+light. A near miss never wakes anything on its own, and two devices that both only nearly heard the word
+don't wake each other. It stays out while its microphones are muted, during a turn or a call of its own
+and over a ringing alarm or timer, and if it is too late or its claim doesn't get through, the other
+device answers as before. **Nearest device near miss** is the switch for this, on by default; turn it off
+on a device that shouldn't join this way. It works next to devices on a release before this one, which
+take such a claim as any other.
+
 **Nearest device window** (100 to 500 ms, 300 to start with) is how long a device waits to hear from
 the others. Every wake word waits this long before its turn opens. A wake heard for sure and clearly
 chimes at once anyway unless Home Assistant's Voice Support is checking wakes; the ones listed above
@@ -2837,10 +2904,7 @@ out. While Voice Support is checking a wake, the wake sound is held instead of p
 it plays once Voice Support accepts the wake, or after one second if no verdict has arrived yet (with
 no second sound if acceptance comes later). A wake the app turns down makes no sound at all — no wake
 sound, no error sound and no red light — while microphone audio still streams from the moment the turn
-opens so nothing said during the wait is lost. The ring and the screen wait with the wake sound, also
-when the wake sound is off: they show listening once Voice Support accepts the wake, or after one
-second without a verdict, and a wake turned down leaves both as they were, so a device beside a
-television doesn't light up for it. Music still ducks at the word. When Voice Support is not checking (older Home
+opens so nothing said during the wait is lost. When Voice Support is not checking (older Home
 Assistant, the app off, direct pipeline, realtime voice, add-on wake words or wake calls), the wake
 sound plays as before. During a call,
 or just after one, the device sends no wake audio when less than a second of it is free of the call.
@@ -2934,6 +2998,7 @@ Or copy a WAVE file named for the sound into the device's sounds folder over SSH
 | `drop_in.wav` | the chime before a Drop In opens a room's microphones |
 | `announcement.wav` | the chime before an announcement, spoken or recorded |
 | `intercom_ring.wav` | the ring of every incoming call, intercom or phone, where **Call ring** is **Your own** |
+| `no_home_assistant.wav` | the sentence or the notes after a wake word [while Home Assistant is away](#when-home-assistant-is-away) |
 
 The timer and mute files play where **Home Assistant sounds** is on, and an alarm set to the
 Home Assistant sound plays `timer_finished.wav` either way. A file has to be 16-bit, at
@@ -3887,6 +3952,26 @@ button, and the Echo Input has only its action and mute buttons. The device acts
   another is coming: a double press is `press`, `press`, `double_press`, and a triple goes on with
   `press`, `triple_press`. An automation for a single press that should stay quiet on a double can
   wait half a second for a `double_press` before it acts.
+
+### Grouping the entities in Home Assistant
+
+The device's page in Home Assistant is long. On the setup page's **System** tab, **Grouping in Home
+Assistant**, you can list the alarm and timer entities and the system ones on two devices of their own,
+**office alarms and timers** and **office system**. It's off until you turn it on.
+
+- **What moves:** alarm sound, ring volume, snooze, wake light, next alarm and timer; SSH, the setup
+  page, updates, the network, temperatures, processor, memory and storage.
+- **What stays:** **Stop alarm or timer**, the sounding sensors, **Sleep timer**, the phone with
+  **Answer call** and **Hang up**, night mode, the media player and the assist satellite, which the
+  blueprints and Music Assistant look for on the device itself. **Firmware** and **Restart** stay too.
+- **Entity IDs and history stay**, so automations and dashboards that name an entity go on working. Home
+  Assistant shows a moved entity's name after its new device's, as in **office system SSH**.
+- **Areas:** an action that targets an area no longer reaches a moved entity until you give the two new
+  devices an area in Home Assistant.
+- The two devices are there with this off too, empty.
+- **Before going back to an older version** that doesn't have this setting (**Roll back**, or
+  installing an older release), turn it off and let Home Assistant reconnect. Home Assistant removes the
+  entries of a device that the firmware no longer lists, with your names and other changes to them.
 
 ### Add-ons
 

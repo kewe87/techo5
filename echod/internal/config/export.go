@@ -451,6 +451,9 @@ func KeepOwn(c *Config, from Config) {
 	c.WifiQuiet = from.WifiQuiet
 	// Which band a device stays on is about the network it is on and where it stands: its own.
 	c.WifiBand = from.WifiBand
+	// Where entities sit in Home Assistant goes with the areas and automations set up there for this
+	// device: its own.
+	c.EntityGroups = from.EntityGroups
 	// What realtime voice has used today is the device's count.
 	c.Realtime.UsedDay, c.Realtime.UsedSeconds = from.Realtime.UsedDay, from.Realtime.UsedSeconds
 
@@ -484,6 +487,9 @@ func KeepOwn(c *Config, from Config) {
 	c.Microphone.ClapSense = from.Microphone.ClapSense
 	c.CamStream = from.CamStream
 	c.Remote.On = from.Remote.On
+	// The Zigbee and Thread radio is a port with no login of its own, and the address it lets in is one on
+	// this device's network.
+	c.Zigbee = from.Zigbee
 	// Being on a tailnet is this device's: a restore never turns Tailscale or the old NetBird on or off.
 	c.Tailscale = from.Tailscale
 	c.Netbird = from.Netbird

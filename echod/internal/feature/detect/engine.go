@@ -192,6 +192,11 @@ type slot struct {
 	candidateAt   time.Time
 	candidatePeak float64
 
+	// recent is the highest score lately that fell short of the cutoff, at recentAt against recentCutoff:
+	// what NearPeak answers with, ahead of the near miss line, which waits for the score to fall away.
+	recent, recentCutoff float64
+	recentAt             time.Time
+
 	// askedUntil keeps one utterance from being asked about twice. It is the candidates' own pause, not
 	// quiet: a clear repeat of the word straight after one that was asked about still wakes.
 	askedUntil time.Time
@@ -759,6 +764,9 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 	}
 
 	if score < cutoff {
+		if score >= NearMiss && (score >= s.recent || now.Sub(s.recentAt) > nearRecall) {
+			s.recent, s.recentAt, s.recentCutoff = score, now, cutoff
+		}
 		e.candidate(n, s, score, cutoff, now)
 		if score > s.peak {
 			s.peak, s.peakAt = score, now
@@ -803,8 +811,9 @@ func (e *Engine) judge(n int, s *slot, score float64, now time.Time, source *mic
 		return
 	}
 
-	// The word reached the threshold on its own: nothing to ask about.
+	// The word reached the threshold on its own: nothing to ask about, and no near miss either.
 	s.candidate = false
+	s.recent, s.recentAt = 0, time.Time{}
 
 	// Feedback fires now; the peak is only for the log, and the slot settles when the hold ends.
 	s.holding, s.holdEnds = true, now.Add(Hold)

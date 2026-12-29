@@ -88,6 +88,9 @@ type Source struct {
 
 	history history
 
+	// command is the command microphone's stream, nil on a board without one (command.go). Set in New.
+	command *commandMic
+
 	// mixer is read by the reader and replaced from Home Assistant, both under mu.
 	mixer  Mixer
 	mixing config.Mixing
@@ -106,6 +109,10 @@ type Source struct {
 	leveler     *leveler
 	wasLeveling bool
 	leveling    atomic.Bool
+
+	// levelHeld is until when the leveler's gain is held (HoldLevel), in nanoseconds after levelEpoch; the
+	// reader compares it on every frame.
+	levelHeld atomic.Int64
 
 	// The same shape for the noise estimator, which also has state to throw away when it is turned off.
 	denoiser *denoise.Stream
@@ -176,6 +183,9 @@ func New() *Source {
 	s.facing.Store(-1)
 	s.leveling.Store(config.Get().Microphone.Leveling)
 	s.denoising.Store(config.Get().Microphone.Denoise)
+	if commandCenter {
+		s.command = newCommandMic()
+	}
 	return s
 }
 
@@ -308,6 +318,10 @@ type listener struct {
 	ch      chan []int16
 	dropped uint64
 	told    uint64
+
+	// fromMain is whether the next frame goes over from the main stream to the command microphone's
+	// (wakeFromMain).
+	fromMain bool
 }
 
 type stampedListener struct {
@@ -513,6 +527,7 @@ func (s *Source) reportDrops() {
 		slog.Warn("listener behind", "who", l.name, "frames", since,
 			"per_second", float64(since)/dropReport.Seconds(), "total", l.dropped)
 	}
+	s.command.reportDrops()
 }
 
 // broadcast hands the frame to every listener, dropping it for any that is behind. The mono mix is
@@ -606,10 +621,12 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	// Turning leveling off throws away what it learned, so a room it has adapted badly to is
 	// recovered by switching it off and on rather than by restarting anything.
 	on := s.leveling.Load()
+	held := s.LevelHeld()
 	if s.leveler.echoing && !echoing && on {
-		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()))
+		slog.Info("mic leveler: echo canceling ended", "gain_db", fmt.Sprintf("%.1f", s.leveler.gainDB()),
+			"speech_gain_db", fmt.Sprintf("%.1f", s.leveler.speechGainDB()), "held", held)
 	}
-	s.leveler.echoing = echoing
+	s.leveler.echoing, s.leveler.held = echoing, held
 	switch {
 	case on:
 		s.leveler.applyFrom(frame, exact)
@@ -627,6 +644,7 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 	s.wasLeveling = on
 	// Stock DSP and sensors above always process stock data; one final
 	// synchronized selection governs all history, wake, STT and mono listeners.
+	stock := frame
 	frame = s.aspFrameLocked(external, frame)
 	pos := s.remember(frame)
 	spectrum.Mic.Push(frame)
@@ -649,6 +667,12 @@ func (s *Source) broadcastSelected(raw []byte, cut bool, external *aspResponse) 
 				s.dropped.Add(1)
 			}
 		}
+	}
+
+	if s.command != nil {
+		_, beam := s.mixer.(*steered)
+		own := beam && len(frame) > 0 && len(stock) > 0 && &frame[0] == &stock[0]
+		s.publishCommand(raw, mics, cut, frame, own)
 	}
 
 	if len(s.raw) == 0 {

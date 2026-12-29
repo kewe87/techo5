@@ -89,6 +89,7 @@ type clockKey struct {
 	libraryWord                          string
 	pin                                  pinView
 	setupAsking                          bool
+	setupCode                            string
 	takes                                takes.Card
 	join                                 houseword.Ask
 	style                                styleFacts
@@ -153,7 +154,7 @@ func clockKeyOf(s scene, at time.Time) clockKey {
 		timers: s.timers, radio: s.radio, weather: s.weather, modernMusic: s.modernMusic, nightDim: s.nightDim,
 		alerts: s.alerts, callButton: s.callButton, slideshowTrouble: s.slideshowTrouble, missed: s.missed,
 		strip: s.strip, musicAway: s.musicAway, spoken: s.spoken, libraryWord: s.libraryWord, pin: s.pin,
-		setupAsking: s.setupAsking, takes: s.takes, join: s.join, style: s.style, artFx: s.artFx, press: s.press,
+		setupAsking: s.setupAsking, setupCode: s.setupCode, takes: s.takes, join: s.join, style: s.style, artFx: s.artFx, press: s.press,
 		bt: s.bt, showDash: s.showDash, showCast: s.showCast, dashAsked: s.dashAsked, showCamera: s.showCamera,
 		showWifi: s.showWifi, showSheet: s.showSheet, showWeather: s.showWeather, showRadar: s.showRadar,
 		showAlert: s.showAlert, showCalendar: s.showCalendar, showDrawer: s.showDrawer, appsPop: s.appsPop,

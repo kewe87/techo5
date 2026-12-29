@@ -309,14 +309,6 @@ type conversation struct {
 	chimeTimer  *time.Timer
 	chimeNotify chan struct{}
 
-	// The same wait for the ring and the screen (wakelight.go): lookHeld is true while neither shows
-	// the turn, screenUp when the screen was already drawing something of its own as the turn opened,
-	// and heldEffect is an effect asked for meanwhile (showEffect), put up with the turn.
-	lookHeld   bool
-	screenUp   bool
-	lookTimer  *time.Timer
-	heldEffect string
-
 	// holding is whether the turn has taken the speaker from a track, so that taking it twice or
 	// giving it back twice cannot happen however the turn ends.
 	holding bool
@@ -470,6 +462,10 @@ type conversation struct {
 	quietAt    time.Time
 	soundEnded atomic.Int64
 
+	// homeLost is when Home Assistant stopped taking turns, or the device started without it, in Unix
+	// nanoseconds, and zero while it takes them (away.go).
+	homeLost atomic.Int64
+
 	// replyEnded is when this device last finished speaking a reply (replyOver), in Unix nanoseconds
 	// and zero for never, for a reader off the loop (spokeSince). It is not quietAt: that also moves
 	// for a failure tone and for any sound a cancel stopped, and neither is speech.
@@ -594,6 +590,7 @@ func newConversation(vs *esphome.VoiceSatellite) *conversation {
 		out:     make(chan func() error, outDepth),
 		now:     time.Now,
 	}
+	c.homeListens(false)
 	c.ha = ha{vs: vs, watch: c.startWatch, startWake: c.startWithWake, send: c.sendChannels}
 	c.direct = newDirect(c.postSure)
 	c.realtime = newRealtime(c.postSure)
@@ -784,10 +781,7 @@ func (c *conversation) Run(ctx context.Context) {
 	defer tick.Stop()
 
 	for {
-		var expired, waited, chimeFallback, lookFallback <-chan time.Time
-		if c.lookTimer != nil {
-			lookFallback = c.lookTimer.C
-		}
+		var expired, waited, chimeFallback <-chan time.Time
 		if c.deadline != nil {
 			expired = c.deadline.C
 		}
@@ -807,8 +801,6 @@ func (c *conversation) Run(ctx context.Context) {
 		case <-waited:
 			c.handle(event{kind: evPending})
 		case <-chimeFallback:
-			c.handle(event{kind: evChimeFallback})
-		case <-lookFallback:
 			c.handle(event{kind: evChimeFallback})
 		case <-c.watchTimeout():
 			c.handle(event{kind: evUnconfirmed})
@@ -939,8 +931,6 @@ func (c *conversation) turnEvent(e event) {
 		}
 
 	case evHeard:
-		// Words heard are past the wake word check, whether or not the run said so on the way.
-		c.reveal("heard")
 		if pageAsked(e.text) {
 			c.lookHere = true
 		}
@@ -1070,7 +1060,6 @@ func (c *conversation) turnEvent(e event) {
 		shown := withoutTags(e.text)
 		c.log.Replied(shown)
 		c.turn.Replying(shown)
-		c.reveal("replying")
 		c.shown.Reply = shown
 		replyArrived(time.Now(), e.spoken)
 		Changed.Emit(c.shown)
@@ -1287,16 +1276,13 @@ func (c *conversation) turnEvent(e event) {
 	case evSTTStart:
 		// Home Assistant moved the run on to speech-to-text, which only happens once Voice Support
 		// has accepted the wake word audio (WAKE_WORD_END can precede WAKE_WORD_REJECTED, hawake.go).
-		// Play the held wake sound now (#954), and show the turn with it.
+		// Play the held wake sound now (#954).
 		c.playHeldChime("accepted")
-		c.reveal("accepted")
 
 	case evChimeFallback:
-		// No verdict arrived within wakeChimeFallback: play the wake sound and show the turn anyway, so
-		// a slow or unreachable Voice Support app never leaves a live turn silent and dark, and disarm
-		// any second play.
+		// No verdict arrived within wakeChimeFallback: play the wake sound anyway so a slow or
+		// unreachable Voice Support app never leaves a live turn silent, and disarm any second play.
 		c.playHeldChime("fallback")
-		c.reveal("fallback")
 
 	case evWakeRejected:
 		// Home Assistant's own check of the wake word (Next-generation voice with a verifier, D912) heard
@@ -1546,11 +1532,15 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			wakeChime(slot, n.followUp)
 		}
 		why := FailedNoAssistant
-		if _, home := c.be.(ha); home {
+		_, home := c.be.(ha)
+		if home {
 			why = FailedNotReady
 		}
 		c.refuses(n, why)
-		c.trouble()
+		// Home Assistant's pipeline not there is met in its own way (away.go).
+		if !home || !c.awayWake(n) {
+			c.trouble()
+		}
 		return false
 	}
 
@@ -1655,7 +1645,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	begin := func() error { return nil }
 	if !n.continued {
 		asked := phrase
-		if n.afterWatch && slot == 0 {
+		if slot == 0 && (n.afterWatch || n.unspoken()) {
 			asked = ""
 		}
 		if rt, ok := be.(*rtBackend); ok {
@@ -1721,7 +1711,8 @@ func (c *conversation) start(n nextTurn) (started bool) {
 						fromSample = cr.endSample - beforeSamples
 					}
 					var startSample, endSample uint64
-					frames, pre, startSample, endSample, unlisten = c.listenSample("turn", fromSample)
+					frames, pre, startSample, endSample, unlisten = c.listenWakeSample("turn", fromSample,
+						cr.endSample+uint64(samplesIn(tail)))
 					switch {
 					case cr.endSample <= startSample:
 						got = 0
@@ -1733,7 +1724,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 					afterSamples = len(pre) - got
 				} else {
 					reqDur := wakeDur.Truncate(time.Millisecond) + after.Truncate(time.Millisecond)
-					frames, pre, unlisten = c.listenHistory("turn", reqDur)
+					frames, pre, unlisten = c.listenWake("turn", reqDur, max(after.Truncate(time.Millisecond)-tail, 0))
 					afterSamples = int(after/time.Millisecond) * mic.Rate / 1000
 					got = max(len(pre)-afterSamples, 0)
 				}
@@ -1823,11 +1814,6 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		c.runOpen = true
 	}
 
-	// A wake Home Assistant is checking is not shown until it is accepted, with or without a wake sound
-	// (wakelight.go). One that chimed at the word has been told already, so it shows at once.
-	if mayHold && n.chimed.IsZero() && wakeSamples > 0 && preAudio != nil {
-		c.holdLook()
-	}
 	c.shown = State{}
 	if n.longer != nil {
 		c.shown.Longer, c.shown.Until = n.longer.addon, n.longer.until
@@ -1844,7 +1830,7 @@ func (c *conversation) start(n nextTurn) (started bool) {
 		preAudio.chimePlayed = c.holdWakeChime(slot)
 	}
 
-	if effect := wakeword.Effect(slot); effect != "" && !c.lookHeld {
+	if effect := wakeword.Effect(slot); effect != "" {
 		c.claim.Play(led.LookFor(effect, c.phase.String()), c.ring.Base())
 	}
 
@@ -1921,6 +1907,14 @@ func (c *conversation) start(n nextTurn) (started bool) {
 	}
 	return true
 }
+
+// unspoken is a turn nobody said a wake word for: a tap, a button, or Home Assistant asking. Home Assistant
+// refuses a phrase it was sent within the last 2 s, by this device or another, as a second device hearing
+// the same word, so a tap soon after any turn ended as answered elsewhere (#1242). The first slot's turn
+// reports no phrase instead, which runs the first pipeline. A hold for the second assistant still has to
+// report its phrase, the only way to reach that pipeline, and a follow-up reports the one that chose the
+// assistant it goes on with.
+func (n nextTurn) unspoken() bool { return !n.woke && !n.followUp }
 
 // trigger is what opened the turn, for the event it ends with. A run Home Assistant's engine heard the
 // word in is a wake word as much as one the device heard.
@@ -2180,7 +2174,7 @@ func (c *conversation) idle(why string, how activity.Ending) {
 		c.runTail = true
 	}
 	c.enter(phaseIdle)
-	c.clearLook()
+	c.leds.ReactorDown(c.claim.Showing().Effect, c.ring.Base())
 	c.claim.Clear()
 	c.player.Sounding(false)
 	// Every way out of replying comes through here, so a reply that had audio is told as ended
@@ -2216,8 +2210,6 @@ func (c *conversation) askEffect(name string) {
 func (c *conversation) showEffect(name string) {
 	switch {
 	case c.phase == phaseIdle:
-	case c.lookHeld:
-		c.heldEffect = name
 	case name == "", name == component.EffectDefault:
 		c.restyle()
 	case name == component.EffectNone:
@@ -2248,9 +2240,6 @@ func (c *conversation) restyle() {
 // leaves the ring clear, which also takes off an effect an automation put up for the step before
 // (showEffect).
 func (c *conversation) showPhase(override string) {
-	if c.lookHeld {
-		return
-	}
 	switch override {
 	case "":
 		if effect := wakeword.Effect(c.slot); effect != "" {
@@ -2276,11 +2265,7 @@ func (c *conversation) enter(p phase) {
 		c.shown.Audio = false
 	}
 	c.shown.Phase = p.String()
-	// A held turn is not drawn, nor is its end unless there is something to say: a failure, or a screen
-	// that was drawing something else when the turn opened and has to let go of it.
-	c.shown.Unshown = c.lookHeld && (p != phaseIdle || !c.screenUp && c.shown.Failed == "")
 	Changed.Emit(c.shown)
-	c.shown.Unshown = false
 	// Said once, with the idle that ends the request: the state is told again for other reasons (a
 	// sound canceled with no turn open), and that is not the request failing again.
 	c.shown.Failed = ""
@@ -2667,7 +2652,7 @@ func (c *conversation) listenHistory(name string, d time.Duration) (<-chan []int
 	if c.listen != nil {
 		return c.listen(name, d)
 	}
-	return c.source.ListenHistory(name, d)
+	return c.source.ListenCommandHistory(name, d)
 }
 
 // listenSample reads microphone history starting at monotonic sample position fromSample and
@@ -2676,7 +2661,24 @@ func (c *conversation) listenSample(name string, fromSample uint64) (<-chan []in
 	if c.listenFromSample != nil {
 		return c.listenFromSample(name, fromSample)
 	}
-	return c.source.ListenFromSample(name, fromSample)
+	return c.source.ListenCommandFromSample(name, fromSample)
+}
+
+// listenWake is listenHistory for a turn that sends its wake word along, which all but the last command
+// of the history belongs to.
+func (c *conversation) listenWake(name string, d, command time.Duration) (<-chan []int16, []int16, func()) {
+	if c.listen != nil {
+		return c.listen(name, d)
+	}
+	return c.source.ListenWakeHistory(name, d, command)
+}
+
+// listenWakeSample is listenSample for such a turn, the wake word ending at the sample wakeEnd.
+func (c *conversation) listenWakeSample(name string, fromSample, wakeEnd uint64) (<-chan []int16, []int16, uint64, uint64, func()) {
+	if c.listenFromSample != nil {
+		return c.listenFromSample(name, fromSample)
+	}
+	return c.source.ListenWakeFromSample(name, fromSample, wakeEnd)
 }
 
 // setBusyAt records the latest time the microphones were seen busy on both the loop's busyAt and

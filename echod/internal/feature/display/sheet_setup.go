@@ -21,7 +21,8 @@ func setupRow(demo bool) settingRow {
 	row := settingRow{id: "setuppage", label: tr("ui_setup_page"), sub: tr("ui_off"), kind: ctlToggle}
 	switch {
 	case s.Waiting():
-		row.sub, row.on = tr("ui_setup_browser_waiting"), true
+		// The code first: a row too narrow for the line cuts its end off.
+		row.sub, row.on = s.Code()+" · "+tr("ui_setup_browser_waiting"), true
 	case s.On():
 		row.sub, row.on = fmt.Sprintf(tr("ui_setup_open_url"), setupURL()), true
 		if demo {

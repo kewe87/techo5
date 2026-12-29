@@ -13,8 +13,8 @@ package setup
 //   - Let in from Home Assistant (a button) lets in the browser asking now, as a press on the device
 //     would: one in the device's own home whenever the page is open, for a Dot on a shelf or a device
 //     out of reach, and one asking over the tailnet only while Remote setup is on. Setup page asking (a
-//     sensor) is where the browser asking is asking from, so that whoever presses knows whom they let
-//     in. The screen says so too, so whoever is in the room knows somebody else is on the page.
+//     sensor) is where the browser asking is asking from and its code, so that whoever presses knows whom
+//     they let in. The screen says so too, so whoever is in the room knows somebody else is on the page.
 //   - Turning it off, or the page closing, lets go of every browser it let in over the tailnet.
 
 import (
@@ -221,6 +221,7 @@ func (f *Feature) showAsking() {
 		if !f.remote.away {
 			from += " (in the device's home)"
 		}
+		from += ", code " + f.code // to compare with the browser's before letting it in (letin.go)
 	}
 	f.mu.Unlock()
 	if f.remote.asking.Get() != from { // each Set is sent, even unchanged: Run calls this every 15 s

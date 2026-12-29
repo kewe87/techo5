@@ -21,9 +21,11 @@ const (
 )
 
 func (r *roundRenderer) setupAskFace(s roundScene) {
-	r.centered(r.title, tr("ui_setup_page"), 130, colText)
-	r.centered(r.small, tr("ui_setup_ask_spot_1"), 176, colDim)
-	r.centered(r.small, tr("ui_setup_ask_spot_2"), 206, colDim)
+	r.centered(r.title, tr("ui_setup_page"), 106, colText)
+	r.centered(r.small, tr("ui_setup_ask_spot_1"), 144, colDim)
+	r.centered(r.small, tr("ui_setup_ask_spot_2"), 172, colDim)
+	// The code the asking browser shows too: what tells whose asking is being answered.
+	r.centered(r.title, s.setupCode, 222, colText)
 
 	// pillButton is placed by its right edge; these are centered, so each is offset by half its own.
 	fc := r.faces()

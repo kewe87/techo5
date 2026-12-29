@@ -195,7 +195,7 @@ func TestShowScenesDraw(t *testing.T) {
 		"weather-fog":          {now: at, phase: "idle", weather: home.Weather{Condition: "fog", Temp: "48°"}, forecast: week, showWeather: true, sky: fxFog},
 		"weather-partly-night": {now: at, phase: "idle", weather: home.Weather{Condition: home.PartlyCloudyNight, Temp: "58°"}, forecast: week, showWeather: true},
 		"weather-clear-night":  {now: at, phase: "idle", weather: home.Weather{Condition: "clear-night", Temp: "58°"}, forecast: week, showWeather: true},
-		"setup-ask":            {now: at, phase: "idle", weather: sky, setupAsking: true},
+		"setup-ask":            {now: at, phase: "idle", weather: sky, setupAsking: true, setupCode: "4827"},
 		// Another device offering its house word (#786): the code to compare, and the same two answers.
 		"house-word-ask": {now: at, phase: "idle", weather: sky, setupAsking: true,
 			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.7", Code: "042 917"}},
@@ -512,6 +512,22 @@ func previewMusicCover() *image.RGBA {
 	r.disc(120, 108, 53, color.RGBA{117, 169, 165, 255})
 	r.disc(120, 108, 29, color.RGBA{242, 191, 141, 255})
 	return img
+}
+
+// The card that asks to let a browser in carries that browser's code, and a new code is drawn anew.
+func TestTheSetupAskCardShowsTheCode(t *testing.T) {
+	card := func(code string) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, showWide, showHigh))
+		newRenderer(img).draw(scene{phase: "idle", setupAsking: true, setupCode: code})
+		return img.Pix
+	}
+	if string(card("4827")) == string(card("1111")) {
+		t.Error("the card does not show the code")
+	}
+	a, b := scene{setupAsking: true, setupCode: "4827"}, scene{setupAsking: true, setupCode: "1111"}
+	if clockKeyOf(a, time.Time{}).setupCode == clockKeyOf(b, time.Time{}).setupCode {
+		t.Error("a new code would not be drawn")
+	}
 }
 
 // A size written as a literal in this package is in the Show 5's pixels, and the Show 8 scales them.

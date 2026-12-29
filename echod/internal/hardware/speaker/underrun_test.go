@@ -101,6 +101,23 @@ func TestAnythingOtherThanAnUnderrunIsReturned(t *testing.T) {
 	}
 }
 
+// A dropout is an underrun in something being played, counted once each; one while the card only gets
+// silence is heard by nobody.
+func TestOnlyUnderrunsInAudioAreDropouts(t *testing.T) {
+	for _, c := range []struct {
+		fed  bool
+		want uint64
+	}{{fed: true, want: 2}, {fed: false, want: 0}} {
+		p := &Player{fed: c.fed}
+		if err := p.send(context.Background(), &flaky{fails: 2}, []byte{1, 2}); err != nil {
+			t.Fatalf("send = %v", err)
+		}
+		if p.Dropouts() != c.want || p.Underruns() != 2 {
+			t.Errorf("fed %v: %d dropouts of %d underruns, want %d of 2", c.fed, p.Dropouts(), p.Underruns(), c.want)
+		}
+	}
+}
+
 type writerFunc func([]byte) (int, error)
 
 func (w writerFunc) Write(p []byte) (int, error) { return w(p) }

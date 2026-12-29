@@ -19,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/android/setup"
 	"github.com/HuskerMinion/techo5/echod/internal/component"
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/bluetooth"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/cpuboost"
@@ -98,6 +99,9 @@ type Diag struct {
 	ip    *esphome.TextSensor
 	color *esphome.TextSensor
 
+	// count is the counters of what went wrong (counters.go).
+	count *counters
+
 	signal *esphome.Sensor
 	rxRate *esphome.Sensor
 	txRate *esphome.Sensor
@@ -139,6 +143,12 @@ func Get() *Diag {
 		shared.playback()
 		shared.identity()
 		shared.collector()
+
+		// An app on a tablet is not told of its playback's underruns, and may not read the link.
+		_, _, links := metrics.Reader{}.Carrier()
+		shared.count = newCounters(links || runtime.GOOS != "android", runtime.GOOS != "android")
+		activity.Finished.Listen(shared.count.turn)
+		activity.TurnedDown.Listen(func(struct{}) { shared.count.turnedDown() })
 
 		component.Subscribed.Listen(func(struct{}) { shared.soon() })
 	})
@@ -217,6 +227,7 @@ func (d *Diag) Entities() []esphome.Entity {
 	if d.bootImage != nil {
 		out = append(out, d.bootImage)
 	}
+	out = append(out, d.count.entities()...)
 	out = append(out, d.flash.entities()...)
 	out = append(out, d.fs.entities()...)
 	out = append(out, d.sec.entities()...)
@@ -864,6 +875,7 @@ func (d *Diag) Sample() {
 	d.address()
 	d.wireless()
 	d.room()
+	d.count.sample(metrics.Reader{}, speaker.Get().Dropouts)
 	d.flash.sample(time.Now())
 	d.fs.sample()
 	d.sec.sampleAsync(time.Now())

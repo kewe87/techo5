@@ -754,7 +754,7 @@ func TestShairportConfAirPlay2(t *testing.T) {
 	if want := fmt.Sprintf("audio_backend_latency_offset_in_seconds = %.3f;", airplay2Offset.Seconds()); !strings.Contains(c, want) {
 		t.Errorf("conf without %s:\n%s", want, c)
 	}
-	if strings.Contains(c, "udp_port_base") || !strings.Contains(c, `name = "Kitchen";`) {
+	if strings.Contains(c, "\tport = ") || !strings.Contains(c, `name = "Kitchen";`) {
 		t.Errorf("conf:\n%s", c)
 	}
 }

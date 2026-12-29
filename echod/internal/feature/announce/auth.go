@@ -147,6 +147,49 @@ func fresh(nonce string, now time.Time) bool {
 	return true
 }
 
+// signature is an X-Techo5-Auth value taken apart.
+type signature struct {
+	ts, nonce string
+	sec       int64
+	mac       []byte
+}
+
+func parseSignature(auth string) (signature, bool) {
+	parts := strings.Fields(auth)
+	if len(parts) != 4 || parts[0] != "v1" || len(parts[3]) != 2*sha256.Size {
+		return signature{}, false
+	}
+	sec, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return signature{}, false
+	}
+	mac, err := hex.DecodeString(parts[3])
+	if err != nil {
+		return signature{}, false
+	}
+	return signature{ts: parts[1], nonce: parts[2], sec: sec, mac: mac}, true
+}
+
+// sentWord is whether an older device's header carries the house word itself.
+func sentWord(h http.Header, word string) bool {
+	old := h.Get(header)
+	return old != "" && subtle.ConstantTimeCompare([]byte(old), []byte(word)) == 1
+}
+
+// looksSigned is what of a message can be checked on its header alone, before any of its body is read:
+// the form of a signature, or, from an older device, the word itself. A signature covers the body, so
+// whether it checks out is verify's to say once the body is here.
+func looksSigned(h http.Header, word string) bool {
+	if word == "" {
+		return false
+	}
+	if auth := h.Get(authHeader); auth != "" {
+		_, ok := parseSignature(auth)
+		return ok
+	}
+	return sentWord(h, word)
+}
+
 // verify checks that r, with this body, was signed with the house word. legacy is an older device
 // that still sends the word itself: taken while a house updates, and said in the log.
 func verify(r *http.Request, word string, body []byte, now time.Time) (legacy bool, err error) {
@@ -155,24 +198,19 @@ func verify(r *http.Request, word string, body []byte, now time.Time) (legacy bo
 	}
 	auth := r.Header.Get(authHeader)
 	if auth == "" {
-		if old := r.Header.Get(header); old != "" && subtle.ConstantTimeCompare([]byte(old), []byte(word)) == 1 {
+		if sentWord(r.Header, word) {
 			return true, nil
 		}
 		return false, errNotThisHouse
 	}
-	parts := strings.Fields(auth)
-	if len(parts) != 4 || parts[0] != "v1" {
+	s, ok := parseSignature(auth)
+	if !ok {
 		return false, errNotThisHouse
 	}
-	ts, nonce, got := parts[1], parts[2], parts[3]
-	sec, err := strconv.ParseInt(ts, 10, 64)
-	if err != nil {
-		return false, errNotThisHouse
-	}
+	nonce, sec := s.nonce, s.sec
 	want := hmac.New(sha256.New, authKey(word))
-	want.Write(signed(ts, nonce, r.Method, r.URL.Path, r.Header.Get, body))
-	sum, err := hex.DecodeString(got)
-	if err != nil || !hmac.Equal(sum, want.Sum(nil)) {
+	want.Write(signed(s.ts, nonce, r.Method, r.URL.Path, r.Header.Get, body))
+	if !hmac.Equal(s.mac, want.Sum(nil)) {
 		return false, errNotThisHouse
 	}
 	// The time after the signature: only a sender with the word learns this device's clock.

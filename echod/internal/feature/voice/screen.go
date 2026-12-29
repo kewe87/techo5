@@ -30,11 +30,6 @@ type State struct {
 	// that ends if nobody speaks: zero once somebody has. Empty for any other turn.
 	Longer string
 	Until  time.Time
-
-	// Unshown is set while Home Assistant's Voice Support is still checking the wake word that opened
-	// the turn (wakelight.go), and on the idle that ends a turn which was never shown: whatever draws
-	// the turn leaves what it shows as it is. Whatever only needs to know a turn is open reads it.
-	Unshown bool
 }
 
 // Why a request failed, as far as the conversation can tell.

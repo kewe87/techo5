@@ -72,6 +72,10 @@ func newRunCmd() *cobra.Command {
 				}
 			}
 
+			// Before anything that could hang: on the boards where the daemon feeds no watchdog, a
+			// process of its own restarts it if it stops altogether (watch.go).
+			startWatch()
+
 			safe.Go("profile", func() { profile.Watch(ctx) })
 			// This process holds the mute; the CLI's tools that open the capture do not.
 			privacy.HoldTheMute()

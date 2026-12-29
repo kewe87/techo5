@@ -42,6 +42,10 @@ var (
 	// device having ignored the person entirely.
 	ToneTrouble = []Note{{Freq: 622, Ms: 90}, {Freq: 466, Ms: 90}, {Freq: 349, Ms: 180}}
 
+	// ToneNoHome is two equal notes and a long low one: not a request that failed (ToneTrouble) but
+	// nobody there to take it.
+	ToneNoHome = []Note{{Freq: 466, Ms: 150}, {Ms: 90}, {Freq: 466, Ms: 150}, {Ms: 90}, {Freq: 311, Ms: 340}}
+
 	// ToneCancel is one short falling pair: the request was dropped, which is neither a failure nor
 	// an answer.
 	ToneCancel = []Note{{Freq: 698, Ms: 60}, {Freq: 466, Ms: 90}}
@@ -181,6 +185,20 @@ func WakeTones() []config.Tone {
 // FailureSound is what a request that could not be served sounds like: the owner's recording, or
 // ToneTrouble.
 func FailureSound() []Note { return ownOr(ClipFailure, ToneTrouble) }
+
+// NoHomeSpeech is the sentence that says Home Assistant cannot be reached, where the daemon carries
+// one for the device's language; none otherwise. feature/voice sets it.
+var NoHomeSpeech = func() []Note { return nil }
+
+// NoHomeSound is what a wake word gets while Home Assistant is away: the owner's recording, else the
+// sentence (NoHomeSpeech), else ToneNoHome.
+func NoHomeSound() []Note {
+	said := NoHomeSpeech()
+	if len(said) == 0 {
+		said = ToneNoHome
+	}
+	return ownOr(ClipNoHome, said)
+}
 
 // CancelSound is what a request dropped on purpose sounds like: the owner's recording, or ToneCancel.
 func CancelSound() []Note { return ownOr(ClipCanceled, ToneCancel) }

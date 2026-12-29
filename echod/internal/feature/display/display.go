@@ -1252,10 +1252,6 @@ func (d *Display) lux(float64) {
 // changed is the conversation moving on. It runs on the conversation's goroutine, so it only
 // records and wakes the loop.
 func (d *Display) changed(s voice.State) {
-	// A wake word still being checked: nothing on the screen changes for it (voice.State.Unshown).
-	if s.Unshown {
-		return
-	}
 	goHome := false
 	var standin standinUI
 	standinClosed := ""
@@ -3893,7 +3889,8 @@ func (d *Display) frame() (next time.Duration) {
 	// the setup page is done from the settings screen, so the answer has to reach somebody who is
 	// still standing in it. It was set only on the idle page once, and the press could not be given
 	// without leaving settings first.
-	s.setupAsking = setup.Get().Waiting()
+	s.setupCode = setup.Get().Code()
+	s.setupAsking = s.setupCode != ""
 	// An offer of the house word is the same kind of page, behind a browser asking to be let in, and
 	// takes of a word asked for there behind both.
 	if !s.setupAsking {

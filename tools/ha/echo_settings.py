@@ -511,6 +511,10 @@ def row_label(tr, label, compare=False):
     return tr(label)
 
 MAC = re.compile(r'^([0-9a-f]{2}:){5}[0-9a-f]{2}[-/]', re.I)
+# The two sub-devices a device can group its alarm and timer entities and its system ones on (component
+# DeviceAlarms and DeviceSystem). A key keeps the main device's 0 either way, so a grouped device and one
+# that is not share their rows.
+GROUPED = re.compile(r'^(65|66)/')
 SELECT = 'input_select.echo_settings_device'
 APPLY_ALL = 'input_boolean.echo_settings_apply_all'
 LAST_SYNC = 'input_text.echo_settings_last_sync'
@@ -679,7 +683,8 @@ def find_devices(devices, entities):
             continue
         r = root(e['device_id'])
         if r in names:
-            table.setdefault(MAC.sub('', e['unique_id']), {})[names[r]] = e['entity_id']
+            key = GROUPED.sub('0/', MAC.sub('', e['unique_id']))
+            table.setdefault(key, {})[names[r]] = e['entity_id']
     return sorted(names.values(), key=str.lower), panels, table
 
 

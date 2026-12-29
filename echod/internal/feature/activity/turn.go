@@ -535,6 +535,11 @@ type Report struct {
 // Finished is told each turn as it is reported, without its words, off the voice loop.
 var Finished hook.Hook[Report]
 
+// TurnedDown is told of each wake Home Assistant's check of the wake word said no to before a turn was
+// opened for it; one said no to during a turn is that turn's Report (Reason WakeRejected). It is told on
+// the voice loop, so a listener must be quick.
+var TurnedDown hook.Hook[struct{}]
+
 // report is the turn as Finished tells it, from its event's fields, with t.mu held.
 func (t *Turn) report(fields map[string]string) Report {
 	ms := func(k string) int64 { n, _ := strconv.ParseInt(fields[k], 10, 64); return n }

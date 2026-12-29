@@ -60,7 +60,7 @@ const (
 	// device; this is a bound, not a feature.
 	sessions = 4
 
-	// tries is how many times a browser may ask and not be answered by a press before asking is
+	// tries is how many times one address may ask and not be answered by a press before it is
 	// refused for coolOff. Somebody at the device presses within pressWait; anything else is either
 	// a mistake or a machine, and both can wait.
 	tries   = 5
@@ -81,9 +81,11 @@ type Feature struct {
 	heldOpen bool
 
 	// waiting is the browser asking to be let in: its nonce, and when it gives up. Only one at a
-	// time, so a press can never let in a browser the presser did not mean.
-	waiting    string
-	waitingEnd time.Time
+	// time, and code is what tells the presser which it is (letin.go). waitingFrom is its address.
+	waiting     string
+	waitingEnd  time.Time
+	code        string
+	waitingFrom string
 
 	// took is when a press was last taken by the page, so that the rest of the button's listeners can
 	// be told the press was not theirs even though the waiting is already over by the time they ask.
@@ -92,10 +94,12 @@ type Feature struct {
 	// live are the sessions let in, by their cookie, each with when it was last used.
 	live map[string]time.Time
 
-	// unanswered counts the askings that no press answered, and shutUntil is when asking is allowed
-	// again once there have been too many.
-	unanswered int
-	shutUntil  time.Time
+	// asked counts the askings that no press answered, by address. quietUntil is when anybody may
+	// ask again after two browsers were sent away, and crowdedOut the one that was waiting then
+	// (letin.go).
+	asked      map[string]*tally
+	quietUntil time.Time
+	crowdedOut string
 
 	// Changed fires when the page opens or closes, or when a browser starts or stops waiting, so the
 	// screen can say what is going on.
@@ -152,7 +156,7 @@ func Get() *Feature {
 // build is the feature on its own, without the hardware and the web port wired to it, so a test can
 // have one.
 func build() *Feature {
-	f := &Feature{live: map[string]time.Time{}}
+	f := &Feature{live: map[string]time.Time{}, asked: map[string]*tally{}}
 	f.sw = &esphome.Switch{
 		Base: esphome.Base{
 			ObjectID: "setup_page",
@@ -417,7 +421,7 @@ func (f *Feature) admit(asking, by string) bool {
 	f.keepRemote(f.waiting)
 	f.waiting, f.waitingEnd = "", time.Time{}
 	f.took = now
-	f.unanswered = 0 // a press clears the run
+	delete(f.asked, f.waitingFrom) // a press clears the run
 	slog.Info("setup page: a browser was let in", "by", by)
 	f.mu.Unlock()
 	callCancels(evictedCancels)
@@ -472,41 +476,50 @@ func (f *Feature) refuse() bool {
 }
 
 // await starts a browser waiting to be let in and hands back the cookie it will hold if the press
-// comes. Only one browser waits at a time: a second is refused, so that whoever presses knows which
-// browser they are letting in. Asking over and over without a press stops being allowed for a while.
+// comes. Only one browser waits at a time: a second is refused, and where the device cannot show which
+// one is waiting, the first is sent away with it (letin.go). Asking over and over without a press stops
+// being allowed for a while, for the address that does it.
 func (f *Feature) await() (token string, ok bool) { return f.awaitFrom("", false) }
 
 // awaitFrom is await for a browser asking from an address, and away whether over the tailnet: noted
 // with the asking itself, for Home Assistant's let in (remote.go).
 func (f *Feature) awaitFrom(from string, away bool) (token string, ok bool) {
 	now := time.Now()
+	source := web.Source(from)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.on(now) || now.Before(f.shutUntil) {
+	if !f.on(now) || f.shut(source, now) || now.Before(f.quietUntil) {
 		return "", false
 	}
 	if f.waiting != "" && now.Before(f.waitingEnd) {
+		if !seesTheCode {
+			f.count(source, now)
+			f.crowdedOut = f.waiting
+			f.waiting, f.waitingEnd = "", time.Time{}
+			f.quietUntil = now.Add(crowdedFor)
+			slog.Warn("setup page: two browsers asked to be let in; both sent away", "for", crowdedFor)
+		}
 		return "", false
 	}
 	// Every asking counts until a press clears the run, so a browser cannot sit there asking.
-	f.unanswered++
-	if f.unanswered >= tries {
-		f.shutUntil = now.Add(coolOff)
+	if f.count(source, now) {
 		f.waiting, f.waitingEnd = "", time.Time{}
 		slog.Warn("setup page: too many askings with no press; not asking again for a while",
-			"tries", f.unanswered, "for", coolOff)
+			"from", from, "for", coolOff)
 		return "", false
 	}
 	f.waiting, f.waitingEnd = newToken(), now.Add(pressWait)
+	f.waitingFrom, f.code = source, newCode()
 	f.remote.token, f.remote.from, f.remote.away = f.waiting, from, away
 	return f.waiting, true
 }
 
-// ShutOut is whether asking is refused for the moment, for the page to say why.
-func (f *Feature) ShutOut() bool {
+// ShutOut is whether this address is refused asking for the moment, for the page to say why.
+func (f *Feature) ShutOut(from string) bool {
+	source := web.Source(from)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return time.Now().Before(f.shutUntil)
+	return f.shut(source, time.Now())
 }
 
 // letIn is whether this cookie is a session that has been let in, and keeps it alive.

@@ -84,9 +84,12 @@ func (f *Feedback) Restore(c config.Config) {
 //
 // In quiet hours the ring still shows and the tone is left out, which is the one thing about a
 // failure that can wait until morning.
-func Failure() {
+func Failure() { FailureSaid(speaker.FailureSound()) }
+
+// FailureSaid is Failure heard as something of its own, for a failure that can say what it is.
+func FailureSaid(notes []speaker.Note) {
 	if !config.Quiet() {
-		speaker.Sound().Chime(speaker.FailureSound())
+		speaker.Sound().Chime(notes)
 	}
 
 	name := config.Get().Ring.Trouble

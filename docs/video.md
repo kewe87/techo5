@@ -79,9 +79,10 @@ from another address is turned away rather than put in its place. Home Assistant
 never asks, but Home Assistant's DLNA media player is a DLNA controller like any other: the first
 video it sends asks once too. A program on the Show itself that sends to the renderer at `127.0.0.1` doesn't ask either,
 when it runs as root (one started from `rc.local`: whoever put it there already had a root shell on
-it) or is an add-on installed from the setup page's Add-ons card, which you agreed to and whose
-warning says it can drive the device. A program on the device running as any other user is asked
-about, named as "a program on this device (user N)". Such a program speaks for whatever it acts on: one that passes on what
+it) or is an add-on installed from the setup page's Add-ons card that plays media (the `media`
+capability), which you agreed to and whose warning says it can drive the device. The firewall keeps
+other add-ons off the renderer ([how](security.md#add-ons-and-the-devices-own-services)). A program on
+the device running as any other user is asked about, named as "a program on this device (user N)". Such a program speaks for whatever it acts on: one that passes on what
 other devices on the network ask of it has to decide for itself which of them may put a video on the
 screen, since the question will not be asked for them.
 

@@ -2,35 +2,11 @@
 
 package api
 
-import (
-	"errors"
-	"io/fs"
-	"log/slog"
-	"os"
-
-	esphome "github.com/ygelfand/go-esphome-device"
+// A Panel's app is installed onto a tablet that has its network and somebody at it adding it, so the
+// first window of a device with no key (adopt_first.go) starts at once and is as long as the setup
+// page's. Android does not let an app list its interfaces (mdns_panel.go), so there is no address to
+// wait for. Variables, for the tests.
+var (
+	firstWindowFor = adoptWindow
+	adoptOnline    = func() bool { return true }
 )
-
-// firstStart opens the adoption window on a panel's first start, so the zero key it serves with
-// until Home Assistant sets one does not stay open: the app has just been installed, and somebody is
-// at the tablet adding it. If no Home Assistant adds it in time, the window shuts with a random key
-// as an Echo's does, and the setup page opens another.
-func (a *API) firstStart(psk *esphome.PSK) *esphome.PSK {
-	if !psk.IsZero() {
-		return psk
-	}
-	if _, err := os.Stat(keyFile); !errors.Is(err, fs.ErrNotExist) {
-		return psk
-	}
-	if _, ok := readAdopt(); ok {
-		return psk // resumeAdoption has it
-	}
-	until, err := writeAdoptUntil(adoptWindow)
-	if err != nil {
-		slog.Error("api: opening the first window a Home Assistant could add this device in", "err", err)
-		return psk
-	}
-	slog.Warn("api: new panel, a Home Assistant may add this device now", "until", until)
-	a.shutAdoptionAt(until)
-	return psk
-}

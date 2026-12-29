@@ -181,9 +181,10 @@ func runAirPlay2(ctx context.Context, conf string, out io.Writer, started func()
 
 // The ports the classic receiver is reached on, fixed so a firewall can let them through (the Dot's does):
 // the session on airplayPort, and the audio, control and timing on airplayUDPCount ports from
-// airplayUDPBase. AirPlay 2 is reached on airplay2Port whatever the configuration says, and opens ports of
-// its own choosing for each session; a firewall lets those in for the sender that reached airplay2Port,
-// and PTP's 319 and 320 for nqptp.
+// airplayUDPBase. AirPlay 2 is reached on airplay2Port whatever the configuration says, and a classic
+// session on that receiver takes the same UDP ports. An AirPlay 2 session's own ports cannot be set:
+// shairport-sync binds them with port 0, so the kernel picks them. A firewall lets the kernel's range in
+// for the sender that reached airplay2Port, and PTP's 319 and 320 for nqptp.
 const (
 	airplayPort     = 5000
 	airplayUDPBase  = 6001
@@ -237,11 +238,12 @@ func airplayPending(pending time.Duration) {
 // with "(Classic)" after it, and earlier by airplay2Offset.
 func shairportConf(name, metaPipe string, airplay2, setsVolume bool) string {
 	name = airplayName(name)
-	listen := fmt.Sprintf("\tport = %d;\n\tudp_port_base = %d;\n\tudp_port_range = %d;\n", airplayPort, airplayUDPBase, airplayUDPCount)
+	listen := fmt.Sprintf("\tport = %d;\n", airplayPort)
 	if airplay2 {
 		listen = fmt.Sprintf("\tservice_type = \"airplay2\";\n\taudio_backend_latency_offset_in_seconds = %.3f;\n", airplay2Offset.Seconds()) +
 			fmt.Sprintf("\taudio_backend_buffer_desired_length_in_seconds = %.3f;\n", airplayLead.Seconds())
 	}
+	listen += fmt.Sprintf("\tudp_port_base = %d;\n\tudp_port_range = %d;\n", airplayUDPBase, airplayUDPCount)
 	if setsVolume {
 		listen += "\tignore_volume_control = \"yes\";\n"
 	}

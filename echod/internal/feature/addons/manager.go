@@ -882,6 +882,17 @@ func (m *Manager) keep(ctx context.Context, a *addon, done chan struct{}) {
 			sp.NProc, sp.AddressMB = nprocLimit, addressMB(man.MemoryMB, rec.Arch)
 		}
 	}
+	// An add-on that plays media may also drive the device's DLNA renderer, which takes a controller on
+	// loopback without asking (lib/peeruid): the one reason an add-on has to reach the web port over the
+	// device itself, which the image's firewall otherwise refuses it. Before its first start, which may
+	// look for the renderer at once.
+	if c != nil && slices.Contains(grant.Capabilities(), addonapi.CapMedia) {
+		if err := m.fw.letThrough(rec.ID, c.UID); err != nil {
+			lf.Note(err.Error())
+			slog.Warn("addons: letting an add-on reach the web port", "id", rec.ID, "err", err)
+		}
+		defer m.fw.shutThrough(rec.ID)
+	}
 	// Its socket is made once, before the first start, and stays through its restarts: an add-on that
 	// crashes finds it where it was. It goes when the add-on stops. An add-on running as root is never
 	// given one (the API refuses root, so a root shell cannot pose as an add-on); the catalog refuses
@@ -1302,8 +1313,12 @@ func (m *Manager) room(id string, v catalog.Version, arch string) error {
 	}
 	need += storageReserveMB
 	if free < need {
-		return fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which %s keeps free for updates), and %d MB is free",
+		err := fmt.Errorf("addons: it needs about %d MB of room on the device's storage (%d MB of which %s keeps free for updates), and %d MB is free",
 			need, storageReserveMB, layout.Product, free)
+		if keepsFireOS() {
+			err = fmt.Errorf("%w. This Echo also keeps Fire OS, which leaves little room for add-ons", err)
+		}
+		return err
 	}
 	return nil
 }

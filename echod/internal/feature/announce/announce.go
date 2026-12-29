@@ -182,20 +182,37 @@ func (f *Feature) Showing() (Message, bool) {
 	return f.last, true
 }
 
+// announceReadWithin is how long an announcement has to arrive whole, once its header has checked
+// out: above what a sender allows its own slowest copy (sendWait, sendRate). A variable, for tests.
+var announceReadWithin = 30 * time.Second
+
 // receive takes an announcement from another device.
 func (f *Feature) receive(w http.ResponseWriter, r *http.Request) {
+	// Everything turned away before the body is read goes through web.Refuse: the port has no read
+	// timeout of its own.
 	if r.Method != http.MethodPost {
-		http.Error(w, "post an announcement", http.StatusMethodNotAllowed)
+		web.Refuse(w, "post an announcement", http.StatusMethodNotAllowed)
 		return
 	}
-	// The body first: the signature covers it.
-	raw, err := io.ReadAll(io.LimitReader(r.Body, mostAudio))
-	if err != nil {
-		http.Error(w, "that was not an announcement", http.StatusBadRequest)
+	if r.ContentLength > mostAudio {
+		web.Refuse(w, "too long", http.StatusRequestEntityTooLarge)
+		return
+	}
+	word := config.Get().Home.HouseWord
+	if !looksSigned(r.Header, word) {
+		slog.Warn("announcement refused", "from", r.RemoteAddr, "err", errNotThisHouse)
+		web.Refuse(w, "not this house", http.StatusForbidden)
+		return
+	}
+	// The body before the signature is checked: the signature covers it.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(announceReadWithin))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, mostAudio+1))
+	if err != nil || len(raw) > mostAudio {
+		web.Refuse(w, "too long, or cut short", http.StatusBadRequest)
 		return
 	}
 	now := receiveNow()
-	legacy, err := verify(r, config.Get().Home.HouseWord, raw, now)
+	legacy, err := verify(r, word, raw, now)
 	if errors.Is(err, errSkew) {
 		slog.Info("announcement signed by another clock: sending ours back", "from", r.RemoteAddr)
 		w.Header().Set(timeHeader, strconv.FormatInt(now.Unix(), 10))

@@ -21,7 +21,7 @@ func init() { panelscreen.DialWait = 0 }
 // paths (serve.ErrStreamCaps), but the sensor honestly says so, as it does on an Echo with none.
 // ifTabletReads is what a TECHO5 Panel offers only where the tablet lets an app read it (diag.Entities,
 // techo5-panel#16), so it depends on the machine the test runs on and is left out of both lists.
-var ifTabletReads = []string{"cpu_temperature", "radio_temperature", "load_average", "wifi_signal", "wifi_received", "wifi_sent", "lux"}
+var ifTabletReads = []string{"cpu_temperature", "radio_temperature", "load_average", "wifi_signal", "wifi_received", "wifi_sent", "wifi_reconnects", "lux"}
 
 var notOnPanel = []string{
 	"update_channel", "airplay", "airplay_sets_volume", "spotify_connect",

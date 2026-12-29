@@ -43,6 +43,15 @@ func AssistantDevice(slot int) uint32 { return DeviceAssistant + uint32(slot) }
 // theirs, and a slot added later does not move it.
 const DeviceTessera uint32 = 64
 
+// DeviceAlarms and DeviceSystem hold the alarm and timer entities and the system ones while the device is
+// set to group them (config.EntityGroups, feature/api groups.go). Unlike the offered sub-devices they are
+// declared whatever the setting says: Home Assistant removes a sub-device a firmware no longer declares,
+// and its entries with it.
+const (
+	DeviceAlarms uint32 = 65
+	DeviceSystem uint32 = 66
+)
+
 // Offered is a sub-device a component asks for, there only while Wanted says so. Suffix goes after the
 // device's own name, as the others' do. Wanted is asked when the server starts, which is the only time
 // Home Assistant reads the list.

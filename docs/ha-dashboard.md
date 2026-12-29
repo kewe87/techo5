@@ -82,6 +82,21 @@ SSH), `recovery` (the device restarted itself to get out of a fault, such as no 
 (it was plugged in or the power came back), or `unknown` where the board can't tell. An alert on
 `watchdog` and `panic` catches the restarts nobody asked for.
 
+On an Echo 2nd gen and an Echo Show 8 2nd gen, a small second process (`hang-watch`) restarts TECHO5 when it
+has stopped altogether: after about 90 seconds of silence, or 5 minutes while it is starting. A missing
+network or Home Assistant is never a reason. If restarting it twice has not helped, it restarts the
+device, not before it has been up for 20 minutes, and **Last boot reason** says `recovery`. After two such
+restarts it gives up until TECHO5 has run for an hour. While an update is installing it waits half an hour
+and leaves the device up. To try it, stop the process over SSH (`kill -STOP` and its PID); to keep it out
+of the way while debugging, `kill` the `hang-watch` process.
+
+Four counters say what went wrong since TECHO5 last started; they return to 0 at a restart, and Home
+Assistant keeps the running totals. **Wifi reconnects** counts the times the link came back after it had
+gone, **Audio dropouts** the gaps in something being played, **Wake words rejected** the wakes Home
+Assistant's check turned down and those nothing was said after. **Wake words accepted** counts the other
+requests a wake word opened here, and is disabled until you enable it. A tablet running the app has no
+dropout counter.
+
 On an Echo Dot 2nd or 3rd gen, an Echo 2nd gen and an Echo Input, **Boot image update** turns on when the
 boot image in the recovery partition is out of date. Home Assistant's updates don't replace that image.
 An old one leaves a window early in each boot where a power cut or a crash can leave the next power-on in

@@ -369,11 +369,29 @@ func (f *Feature) refreshForecast() {
 	f.Changed.Emit(struct{}{})
 }
 
-// Forecast is the daily forecast as last fetched, today first.
+// Forecast is the daily forecast as last fetched, today first: a day over since then is left out.
 func (f *Feature) Forecast() []hass.Day {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]hass.Day(nil), f.forecast...)
+	return fromToday(f.forecast, time.Now())
+}
+
+// fromToday is a daily forecast without the days before now's. A day given as midnight UTC is the date
+// it has there: west of Greenwich that moment is still the evening before, and today would go too.
+func fromToday(days []hass.Day, now time.Time) []hass.Day {
+	y, m, day := now.Date()
+	here, utc := time.Date(y, m, day, 0, 0, 0, 0, now.Location()), time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
+	var out []hass.Day
+	for _, d := range days {
+		today := here
+		if d.When.Equal(d.When.Truncate(24 * time.Hour)) {
+			today = utc
+		}
+		if d.When.IsZero() || !d.When.Before(today) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // HourlyForecast is the hourly forecast as last fetched, if the weather source provides one.
@@ -1175,7 +1193,9 @@ const (
 	DLNAName    = "DLNA"
 )
 
-// Receiver is whether a received track's name is one of the receivers', or an add-on's (media.AddonPrefix).
+// Receiver is whether a received track's name is one of the receivers', the jack's line in, or an add-on's
+// (media.AddonPrefix).
 func Receiver(from string) bool {
-	return from == AirPlayName || from == SpotifyName || from == DLNAName || strings.HasPrefix(from, media.AddonPrefix)
+	return from == AirPlayName || from == SpotifyName || from == DLNAName || from == media.LineInName ||
+		strings.HasPrefix(from, media.AddonPrefix)
 }

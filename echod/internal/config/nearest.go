@@ -18,6 +18,11 @@ type Nearest struct {
 	// Offset is added to how well it heard the word, in dB, to even out hardware: a device that loses
 	// when spoken to right beside it is raised, one that answers from across the room is lowered.
 	Offset int `json:"offset,omitempty"`
+
+	// NearMissOff is whether this device leaves its near misses alone. By default a wake word it heard
+	// just under its cutoff is still claimed once another device has heard the same one for sure, and
+	// answered here if it was heard more clearly here.
+	NearMissOff bool `json:"near_miss_off,omitempty"`
 }
 
 const (
@@ -34,6 +39,9 @@ const (
 // Enabled is whether this device takes part.
 func (n Nearest) Enabled() bool { return !n.Off }
 
+// NearMiss is whether a near miss here is claimed when another device heard the word for sure.
+func (n Nearest) NearMiss() bool { return !n.NearMissOff }
+
 // Window is how long to wait to hear from the others.
 func (n Nearest) Window() time.Duration {
 	ms := n.WindowMs
@@ -47,6 +55,10 @@ type NearestWriter struct{ st *Store }
 
 func (w NearestWriter) On(v bool) error {
 	return w.st.Update(func(c *Config) { c.Nearest.Off = !v })
+}
+
+func (w NearestWriter) NearMiss(v bool) error {
+	return w.st.Update(func(c *Config) { c.Nearest.NearMissOff = !v })
 }
 
 func (w NearestWriter) WindowMs(ms int) error {

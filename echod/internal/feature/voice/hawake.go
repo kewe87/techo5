@@ -12,6 +12,7 @@ import (
 	"github.com/ygelfand/go-esphome-device/api"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/ring"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
@@ -422,6 +423,7 @@ func (c *conversation) watchEvent(e event) bool {
 			c.deciding = nil
 			slog.Info("Home Assistant's wake word check said no while the devices decided; not answering",
 				"slot", d.w.slot+1)
+			activity.TurnedDown.Emit(struct{}{})
 			c.closeRun()
 			return true
 		}
@@ -436,6 +438,7 @@ func (c *conversation) watchEvent(e event) bool {
 			}
 			slog.Info("Home Assistant's wake word check said no to the wake asked about", "slot", w.slot+1,
 				"peak", w.peak, "faint", w.faint)
+			activity.TurnedDown.Emit(struct{}{})
 			c.closeWatch()
 			return true
 		}

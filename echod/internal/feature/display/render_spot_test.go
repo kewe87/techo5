@@ -158,7 +158,7 @@ func TestRoundScenesDraw(t *testing.T) {
 			volTarget: volumeTarget{followed: true, name: "Kitchen", level: 0.43}},
 		"nowplaying-volume-device": {now: at, phase: "idle", menuOpen: true, menuMode: modeMusicVolume, volume: 14, maxVolume: 30,
 			volTarget: volumeTarget{level: 14.0 / 30}},
-		"setup-ask": {now: at, phase: "idle", setupAsking: true},
+		"setup-ask": {now: at, phase: "idle", setupAsking: true, setupCode: "4827"},
 		"house-word-ask": {now: at, phase: "idle", setupAsking: true,
 			join: houseword.Ask{ID: "1", From: "Kitchen", Address: "192.0.2.7", Code: "042 917"}},
 		// An offer whose sender is not where the device of that name is on the network.
@@ -392,6 +392,19 @@ func spotPicker(cat category, row string) roundScene {
 	sc := spotScene(cat)
 	sc.sheet.st.picker = row
 	return sc
+}
+
+// The face that asks to let a browser in carries that browser's code.
+func TestTheSetupAskFaceShowsTheCode(t *testing.T) {
+	face := func(code string) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, side, side))
+		faceState.set = false
+		newRoundRenderer(img).draw(roundScene{phase: "idle", setupAsking: true, setupCode: code})
+		return img.Pix
+	}
+	if bytes.Equal(face("4827"), face("1111")) {
+		t.Error("the face does not show the code")
+	}
 }
 
 // The same on the round face: the control is where the face says it is, and a frame without the sound

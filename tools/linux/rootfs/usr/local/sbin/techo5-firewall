@@ -7,20 +7,21 @@
 # and screen views (8181/tcp; each served only while it is on), AirPlay (5000/tcp, 6001-6010/udp) and
 # Spotify Connect (4070/tcp), the camera over RTSP (8554/tcp), WS-Discovery's searches for it (3702/udp,
 # feature/camstream) and DLNA's SSDP searches (1900/udp, IPv4), and AirPlay 2 (7000/tcp, 319-320/udp, and
-# its senders' own ports, from a chain of its own below),
+# the ports the kernel picks for its senders' sessions, from a chain of its own below),
 # which nothing listens on unless their switches are on; DHCP replies, ping,
 # IPv6 neighbor discovery, and anything answering a connection the device made (calls over TLS included;
 # a plain SIP line's calls come in through a rule echod puts first in INPUT for its server, feature/phone
 # door.go, while the line is open). A TCP
 # segment for a connection that is no longer there is answered with a reset rather than dropped; a new
 # connection to anything else is dropped.
-# Out: everything, as before.
+# Out: everything, but for two kinds of user that are kept off the device itself, the video decoder and
+# the add-ons (at the end of this file).
 #
-# Only wlan0 is filtered, from a chain of its own: loopback and any other interface are left as they
-# were, and so are rules anything else keeps. The access point beside wlan0 (ap0) carries nothing until
-# echod's sign-in hotspot opens it (feature/portal), which fences it with chains of its own
-# (TECHO5-AP-IN, TECHO5-AP-FWD, TECHO5-AP-GUARD, TECHO5-AP-NAT) for as long as it is open, and takes
-# them away again; nothing here touches them. Rescue mode (tools/linux/init) runs none of this, on
+# Coming in, only wlan0 and the tailnet's interfaces are filtered, from chains of their own: loopback and
+# any other interface are left as they were, and so are rules anything else keeps. The access point beside
+# wlan0 (ap0) carries nothing until echod's sign-in hotspot opens it (feature/portal), which fences it with
+# chains of its own (TECHO5-AP-IN, TECHO5-AP-FWD, TECHO5-AP-GUARD, TECHO5-AP-NAT) for as long as it is open,
+# and takes them away again; nothing here touches them. Rescue mode (tools/linux/init) runs none of this, on
 # purpose: it is what a unit falls back to, and must stay reachable whatever went wrong.
 #
 # The kernel has iptables but not nftables, so the legacy tools are the ones that work. A rule that
@@ -101,7 +102,7 @@ echo "techo5-firewall: Wi-Fi inbound closed except 6053, 5353, 22, 8928, 8940, 8
 # sender is never let in to those ports while AirPlay is off. Over IPv6 a sender is marked by its /64: one with
 # privacy addresses (macOS by default) can open the session from its stable address and send the audio from a
 # temporary one (#343). On a home network that /64 is the whole LAN, so for those ten minutes any IPv6 host on
-# it reaches the ports above 1023, as the sender does. Each family has its own list, AIRPLAY and AIRPLAY6: the
+# it reaches the same ports as the sender does. Each family has its own list, AIRPLAY and AIRPLAY6: the
 # kernel keeps one list per name for both, with the mask of the rule that made it, so a shared name kept the
 # IPv4 rules' whole-address mask and the /64 never took.
 APCHAIN=TECHO5-AP2
@@ -112,6 +113,18 @@ for T in iptables-legacy ip6tables-legacy; do
 	$T -X $APCHAIN 2> /dev/null
 done
 if [ -x /usr/local/bin/techo5-shairport-sync ] && [ -x /usr/local/bin/techo5-nqptp ]; then
+	# The ports a session is given. shairport-sync binds each with port 0 (its event, data and buffered audio
+	# over TCP, its control and realtime audio over UDP: rtsp.c, handle_setup_2, in the version
+	# build-shairport-sync.sh builds) and no setting of its moves them, so they are the kernel's pick, from its
+	# range for that. Never below 10000, whatever the range was set to: TECHO5's own services are all under it.
+	# Read whole, with cat: the kernel gives a /proc/sys entry only to a read from its start, so the shell's
+	# read, a byte at a time, gets the first digit and nothing more.
+	set -- $(cat /proc/sys/net/ipv4/ip_local_port_range 2> /dev/null)
+	low=$1 high=$2
+	case "$low:$high" in
+	*[!0-9:]* | :* | *:) low=32768 high=60999 ;;
+	esac
+	[ "$low" -ge 10000 ] || low=10000
 	apok=1
 	for T in iptables-legacy ip6tables-legacy; do
 		list=AIRPLAY mask=
@@ -120,12 +133,12 @@ if [ -x /usr/local/bin/techo5-shairport-sync ] && [ -x /usr/local/bin/techo5-nqp
 			$T -A $APCHAIN -p tcp --dport 7000 -m recent --name $list $mask --set &&
 			$T -A $APCHAIN -p tcp --dport 7000 -j ACCEPT &&
 			$T -A $APCHAIN -p udp --dport 319:320 -j ACCEPT &&
-			$T -A $APCHAIN -p tcp --dport 1024:65535 -m recent --name $list $mask --rcheck --seconds 600 -j ACCEPT &&
-			$T -A $APCHAIN -p udp --dport 1024:65535 -m recent --name $list $mask --rcheck --seconds 600 -j ACCEPT || apok=
+			$T -A $APCHAIN -p tcp --dport $low:$high -m recent --name $list $mask --rcheck --seconds 600 -j ACCEPT &&
+			$T -A $APCHAIN -p udp --dport $low:$high -m recent --name $list $mask --rcheck --seconds 600 -j ACCEPT || apok=
 	done
 	if [ -n "$apok" ]; then
 		echo "$CHAIN 1" > /run/techo5-airplay2-jump
-		echo "techo5-firewall: AirPlay 2 in on Wi-Fi while its receiver runs: 7000, 319-320/udp and its senders' ports" >&2
+		echo "techo5-firewall: AirPlay 2 in on Wi-Fi while its receiver runs: 7000, 319-320/udp and $low-$high for its senders" >&2
 	else
 		for T in iptables-legacy ip6tables-legacy; do
 			$T -D $CHAIN -j $APCHAIN 2> /dev/null
@@ -237,4 +250,45 @@ if [ -n "$uid" ]; then
 	else
 		echo "techo5-firewall: the video decoder could not be fenced here; the daemon keeps it off the device itself" >&2
 	fi
+fi
+
+# The add-ons (feature/addons), each a user of its own from 30000 to 30999: not to TECHO5's own services over
+# the device itself. An add-on talks to the daemon over Unix sockets of its own and needs none of these ports
+# for that, and nothing else filters what comes over loopback, which carries the device's own addresses on the
+# network as well. Only these ports: an add-on's own listeners, its children and other programs on the device
+# stay reachable. They are the TCP ports of the add-on catalog's reserved list but SSH's, which asks for a
+# key of the owner's (a test holds the two together).
+#
+# An add-on that does need one, the web port for the DLNA renderer on it, is let through by the daemon while
+# it runs, from TECHO5-ADDON-OK, which this makes and the daemon alone fills. Run again, nothing is taken out
+# first, so no add-on is unfenced for a moment and what the daemon let through stays.
+#
+# It needs the kernel's owner match. Where that is missing, both chains are taken out again, so the daemon
+# adds nothing to them, and the rest of the firewall stands as it is.
+adfenced=1
+for T in iptables-legacy ip6tables-legacy; do
+	jump="-o lo -p tcp -m owner --uid-owner 30000-30999 -j TECHO5-ADDON-LO"
+	$T -w -N TECHO5-ADDON-OK 2> /dev/null
+	$T -w -N TECHO5-ADDON-LO 2> /dev/null
+	ok=1
+	$T -w -C TECHO5-ADDON-LO -j TECHO5-ADDON-OK 2> /dev/null || $T -w -I TECHO5-ADDON-LO 1 -j TECHO5-ADDON-OK || ok=
+	for port in 4070 5000 6053 6638 7000 8181 8443 8554 8928 8940; do
+		rule="-p tcp --dport $port -j REJECT --reject-with tcp-reset"
+		$T -w -C TECHO5-ADDON-LO $rule 2> /dev/null || $T -w -A TECHO5-ADDON-LO $rule || ok=
+	done
+	# Jumped to last, once the chain is whole.
+	[ -n "$ok" ] && { $T -w -C OUTPUT $jump 2> /dev/null || $T -w -I OUTPUT 1 $jump || ok=; }
+	if [ -z "$ok" ]; then
+		while $T -w -D OUTPUT $jump 2> /dev/null; do :; done
+		for c in TECHO5-ADDON-LO TECHO5-ADDON-OK; do
+			$T -w -F $c 2> /dev/null
+			$T -w -X $c 2> /dev/null
+		done
+		adfenced=
+	fi
+done
+if [ -n "$adfenced" ]; then
+	echo "techo5-firewall: add-ons kept off TECHO5's ports on the device itself" >&2
+else
+	echo "techo5-firewall: add-ons could not be fenced off TECHO5's ports (no owner match in this kernel?)" >&2
 fi

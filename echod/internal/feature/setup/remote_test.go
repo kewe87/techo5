@@ -71,8 +71,8 @@ func TestHomeAssistantLetsInABrowserFromAnotherHome(t *testing.T) {
 	}
 
 	f.setRemote(true) // the browser is still asking
-	if got := f.remote.asking.Get(); got != "100.64.0.2" {
-		t.Errorf("Setup page asking = %q, want the address asking", got)
+	if got := f.remote.asking.Get(); got != "100.64.0.2, code "+f.Code() || len(f.Code()) != 4 {
+		t.Errorf("Setup page asking = %q, want the address asking and its code", got)
 	}
 	if !f.letInFromHA() || !letIn(f, c) {
 		t.Fatal("Home Assistant did not let the browser from away in")
@@ -99,7 +99,7 @@ func TestHomeAssistantLetsInABrowserInTheDevicesHome(t *testing.T) {
 	f, notices := remoteTest(t)
 	f.Open()
 	c := askFrom(t, f, "192.0.2.20:5000")
-	if got := f.remote.asking.Get(); got != "192.0.2.20 (in the device's home)" {
+	if got := f.remote.asking.Get(); got != "192.0.2.20 (in the device's home), code "+f.Code() {
 		t.Errorf("Setup page asking = %q, want the address, in the device's home", got)
 	}
 	if !f.letInFromHA() || !letIn(f, c) {
@@ -266,7 +266,7 @@ func TestRemoteSetupOffDropsTheBrowserAskingFromAnotherHome(t *testing.T) {
 	f, _ := remoteTest(t)
 	f.setRemote(true)
 	askFrom(t, f, "100.64.0.2:5000")
-	if f.Asking() == "" || f.remote.asking.Get() != "100.64.0.2" {
+	if f.Asking() == "" || f.remote.asking.Get() != "100.64.0.2, code "+f.Code() {
 		t.Fatalf("asking %q, sensor %q: want the browser from away", f.Asking(), f.remote.asking.Get())
 	}
 	changed := 0

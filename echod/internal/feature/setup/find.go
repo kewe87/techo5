@@ -129,6 +129,7 @@ var findKeywords = map[string][]string{
 	"settingsfile": {"backup", "restore", "export", "import"},
 	"giftreset":    {"reset", "factory", "wipe"},
 	"ringwait":     {"led", "light"},
+	"entitygroups": {"home assistant", "entities", "sub-device", "area"},
 }
 
 // findTitleOnly are cards a find matches by their title, line and keywords only: what is on Now is the

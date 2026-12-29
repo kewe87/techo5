@@ -24,7 +24,7 @@ var readOnly = []string{
 	// Doors on the network, and this API itself.
 	"remote_api", "ssh", "setup_page", "camera_web_access", "screen_web_access", "remote_adb", "insecure_tls",
 	"airplay", "airplay_2", "spotify_connect", "dlna", "dlna_video", "video", "sendspin", "bluetooth_proxy",
-	"bluetooth_proxy_connections", "snapcast", "snapcast_server", "cast",
+	"bluetooth_proxy_connections", "snapcast", "snapcast_server", "cast", "zigbee_thread_radio",
 	// Off the network for hours: a caller could take the device out of its own reach (Wi-Fi quiet hours).
 	"wifi_quiet_hours", "wifi_quiet_hours_start", "wifi_quiet_hours_end",
 	// Listening, watching and keeping.
@@ -43,7 +43,7 @@ var readOnly = []string{
 	// New uses of the microphones and the camera: measuring the room, listening for claps, a finger held
 	// on the clock, serving the camera, and which device answers a wake word.
 	"ambient_noise_sensor", "clap_gesture", "clap_sensitivity", "clock_hold_gesture", "camera_streaming", "camera_login_from_ha",
-	"nearest_device_answers", "person_detection",
+	"nearest_device_answers", "nearest_device_near_miss", "person_detection",
 	// Taking settings from the other devices.
 	"settings_sharing",
 	// Calls, and what may end one or listen during one.

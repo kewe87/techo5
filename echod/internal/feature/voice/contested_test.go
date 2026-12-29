@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
+	"github.com/HuskerMinion/techo5/echod/internal/feature/activity"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/wakeword"
 )
 
@@ -363,14 +364,27 @@ func TestARejectedWakeWhileDecidingOpensNothing(t *testing.T) {
 	if w.deciding == nil || w.phase != phaseIdle {
 		t.Fatalf("not deciding: deciding %+v, phase %s", w.deciding, w.phase)
 	}
+	turnedDown := countTurnedDown(t)
 	w.handle(event{kind: evWakeRejected})
 	if w.deciding != nil || !w.draining {
 		t.Fatalf("rejected while deciding: deciding %+v, draining %v; want the run stopped", w.deciding, w.draining)
+	}
+	w.handle(event{kind: evWakeRejected})
+	if *turnedDown != 1 {
+		t.Errorf("%d wakes counted as turned down, want 1", *turnedDown)
 	}
 	w.decision(ct, true)
 	if w.phase != phaseIdle || w.woke {
 		t.Fatalf("a decision after the rejection opened a turn: phase %s, woke %v", w.phase, w.woke)
 	}
+}
+
+// countTurnedDown counts the wakes told as turned down before a turn, until the test ends.
+func countTurnedDown(t *testing.T) *int {
+	t.Helper()
+	n := new(int)
+	t.Cleanup(activity.TurnedDown.Listen(func(struct{}) { *n++ }))
+	return n
 }
 
 // A peer's confirmed claim names the word as feature/nearest sends it, without a trial version on the
@@ -412,9 +426,14 @@ func TestARejectionWhileAskingClosesTheQuestion(t *testing.T) {
 		t.Fatal("candidate was not asked about")
 	}
 	unheard := w.unheard
+	turnedDown := countTurnedDown(t)
 	w.handle(event{kind: evWakeRejected})
 	if w.watch != nil && !w.watch.closing {
 		t.Fatal("the question stayed open after Home Assistant said no")
+	}
+	w.handle(event{kind: evWakeRejected})
+	if *turnedDown != 1 {
+		t.Errorf("%d wakes counted as turned down, want 1", *turnedDown)
 	}
 	if w.phase != phaseIdle || w.woke || w.deciding != nil {
 		t.Fatalf("a rejected question opened something: phase %s, woke %v, deciding %+v", w.phase, w.woke, w.deciding)

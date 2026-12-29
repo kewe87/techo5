@@ -378,6 +378,23 @@ func linkSignal(out []byte) Reading {
 	return Reading{}
 }
 
+// Carrier is how often the Wi-Fi link has come or gone since its interface appeared (the kernel's
+// carrier_changes, which misses nothing between two readings), and whether it is up now. ok is false
+// where the kernel does not say. An interface that is down cannot be asked for its carrier: it is not up.
+func (r Reader) Carrier() (changes uint64, up, ok bool) {
+	dir := "sys/class/net/" + r.wifiInterface() + "/"
+	body, err := text(r.path(dir + "carrier_changes"))
+	if err != nil {
+		return 0, false, false
+	}
+	changes, err = strconv.ParseUint(body, 10, 64)
+	if err != nil {
+		return 0, false, false
+	}
+	carrier, err := text(r.path(dir + "carrier"))
+	return changes, err == nil && carrier == "1", true
+}
+
 // wifiInterface is the only one on this board: wlan0 on every Echo, mlan0 on the Surface RT
 // (layout.WifiInterface). A Reader with a Root of fixtures reads wlan0's.
 func (r Reader) wifiInterface() string {

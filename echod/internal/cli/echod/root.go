@@ -29,6 +29,7 @@ func newRoot() *cobra.Command {
 
 	root.AddCommand(newRunCmd())
 	root.AddCommand(newToolsCmd())
+	root.AddCommand(newWatchCmd())
 	return root
 }
 

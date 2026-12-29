@@ -117,8 +117,8 @@ At home, the setup page needs a press on the device, or **Let in from Home Assis
    this opening. It needs an API encryption key.
 2. Open `http://<the device's tailnet address>:8181/setup` in a browser on the tailnet. Use the address
    (`100.x.y.z`). The page refuses the name.
-3. The page asks to be let in. **Setup page asking** in Home Assistant says where the browser is. If that's
-   yours, press **Let in from Home Assistant**. The device's screen says a browser was let in, so whoever is
+3. The page asks to be let in. **Setup page asking** in Home Assistant says where the browser is, and its
+   code. If the code is the one your browser shows, press **Let in from Home Assistant**. The device's screen says a browser was let in, so whoever is
    in the room knows.
 4. When you're done, turn **Remote setup** off or close the page. Every browser it let in is let go. The next
    time the page opens, only the house can reach it again.

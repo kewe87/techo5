@@ -16,6 +16,46 @@ writes against the 35 MB/day baseline).
   partitions (`docs/mainline-plan.md` Rule 1). Someone holding the physical device with a USB cable
   can boot recovery or reflash it, as today.
 
+## Add-ons and the device's own services
+
+Each add-on runs as a user of its own (uid 30000 to 30999) and talks to the daemon over Unix sockets
+made for it. The image's firewall (`tools/linux/rootfs/usr/local/sbin/techo5-firewall`) refuses those
+users TCP connections over the device itself (loopback, and the device's own addresses on the network,
+which go the same way) to TECHO5's own services: Home Assistant's API (6053), the web port and its TLS
+twin (8181, 8443: the setup page, the camera and screen views, DLNA), Sendspin (8928), Cast (8940), the
+camera stream (8554), the AirPlay and Spotify receivers (5000, 7000, 4070) and the Zigbee radio (6638).
+Everything else on loopback stays open to them: their own listeners and child processes, and other
+programs on the device. Root, and with it an add-on installed to run as root, is not held back.
+
+One exception: an add-on with the `media` capability may connect to the web port (8181), where the
+DLNA renderer it drives is; the daemon adds the rule while it runs that add-on. The rule is for the port, so such
+an add-on reaches everything served on it, the setup page included, which still wants a press on the
+device before it lets a browser in.
+
+The fence needs the kernel's `owner` match. On a kernel without it the script says so in
+`/data/techo5-linux/firewall.log`, the rest of the firewall stands, and add-ons reach these ports as before. It is
+made when the device boots, so rescue mode, which runs no firewall, has none. A fixed list of ports
+does not cover what the daemon opens on a port the kernel picks.
+
+Tested: `echod/internal/feature/addons/fence_test.go`.
+
+## The AirPlay 2 window
+
+An AirPlay 2 sender talks to ports the receiver opens for each session, so the firewall cannot name
+them beforehand. While the AirPlay 2 receiver runs, a sender that reached its port 7000 is let in, for
+ten minutes after its last packet there, to the kernel's range for ports a program did not choose
+(`net.ipv4.ip_local_port_range`, 32768 to 60999 unless changed, never below 10000), TCP and UDP. No
+TECHO5 service with a fixed port is in that range. Anything else that took a port there is, for that
+time: a plain SIP line's listener, or an add-on's own. PTP's 319 and 320 are open while the receiver
+runs, and classic AirPlay's UDP 6001 to 6010 as before. Over IPv6 the sender is known by its /64, so
+on a home network the window is open to every IPv6 host there.
+
+shairport-sync 5.6.3 has no setting for the ports of an AirPlay 2 session (it binds them with port 0;
+`udp_port_base` is for classic sessions only), so a narrower range needs a change to the receiver
+itself.
+
+Tested: `echod/internal/feature/streaming/airplay2_firewall_test.go`.
+
 ## Active today vs. planned per-board stage wiring
 
 - **Implemented and tested today:**

@@ -68,6 +68,8 @@ type Config struct {
 	Maintenance    Maintenance    `json:"maintenance,omitzero"`
 	Edition        Edition        `json:"edition,omitzero"` // this fork's preset, once (edition.go)
 	SetupPage      SetupPage      `json:"setup_page,omitzero"`
+	Zigbee         Zigbee         `json:"zigbee,omitzero"`
+	EntityGroups   EntityGroups   `json:"entity_groups,omitzero"`
 }
 
 // Defaults is a device nobody has set anything on.
@@ -147,6 +149,8 @@ func (w Writer) WifiBand() WifiBandWriter             { return WifiBandWriter(w)
 func (w Writer) WallClock() WallClockWriter           { return WallClockWriter(w) }
 func (w Writer) ClockDisplay() ClockDisplayWriter     { return ClockDisplayWriter(w) }
 func (w Writer) Maintenance() MaintenanceWriter       { return MaintenanceWriter(w) }
+func (w Writer) Zigbee() ZigbeeWriter                 { return ZigbeeWriter(w) }
+func (w Writer) EntityGroups() EntityGroupsWriter     { return EntityGroupsWriter(w) }
 
 // Wake names one slot, since every wake word setting belongs to one.
 func (w Writer) Wake(slot int) WakeWriter { return WakeWriter{st: w.st, slot: slot} }
@@ -172,6 +176,12 @@ func (w Writer) OnHA() OnHAWriter { return OnHAWriter(w) }
 // NoneChosen records whether "No wake word" was chosen on purpose.
 func (w Writer) NoneChosen(v bool) error {
 	return w.st.Update(func(c *Config) { c.Wake.NoneChosen = v })
+}
+
+// AwayHelp records whether the device helps with a wake word while Home Assistant is away
+// (Wake.NoAwayHelp).
+func (w Writer) AwayHelp(on bool) error {
+	return w.st.Update(func(c *Config) { c.Wake.NoAwayHelp = !on })
 }
 
 // KeepClips records whether the device keeps clips of the wake word. An on that could not be saved is

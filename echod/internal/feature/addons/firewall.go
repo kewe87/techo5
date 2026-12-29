@@ -25,10 +25,23 @@ import (
 // The Dot's firewall flushes INPUT when it is run again, which takes the jump with it, and so does
 // anybody running the Show's by hand. check puts the jump and the rules back, and the supervisor calls
 // it every minute while an add-on runs.
+//
+// The other way, over the device itself, the image's firewall refuses every add-on TECHO5's ports, and
+// the daemon lets one through to the web port where it needs it (letThrough).
 
 const (
 	chain = "TECHO5-ADDONS"
 	iface = "wlan0"
+
+	// The image's firewall refuses the add-ons' users TECHO5's own ports over the device itself
+	// (fenceChain). localChain is the one way through it: the image makes it and jumps to it first, and
+	// only the daemon puts rules in it. An image without the fence (an older one, or a kernel without
+	// the owner match) has neither, and then there is nothing to let anybody through.
+	fenceChain = "TECHO5-ADDON-LO"
+	localChain = "TECHO5-ADDON-OK"
+
+	// webPort is the daemon's web port (feature/web), where the DLNA renderer is.
+	webPort = "8181"
 )
 
 var tools = []string{"iptables-legacy", "ip6tables-legacy"}
@@ -53,11 +66,67 @@ type firewall struct {
 
 	mu     sync.Mutex
 	open   map[string][]catalog.Port // by add-on id: what is open for it now
+	local  map[string]uint32         // by add-on id: the user let through to the web port
 	broken string                    // what check last could not put back, said once
 }
 
 func newFirewall(run func(string, ...string) error) *firewall {
-	return &firewall{run: run, disabled: wasmHost, open: map[string][]catalog.Port{}}
+	return &firewall{run: run, disabled: wasmHost, open: map[string][]catalog.Port{}, local: map[string]uint32{}}
+}
+
+// localRule is the rule that lets an add-on's user through to the web port, after the chain name.
+func localRule(uid uint32) []string {
+	return []string{"-p", "tcp", "--dport", webPort, "-m", "owner", "--uid-owner", strconv.FormatUint(uint64(uid), 10), "-j", "ACCEPT"}
+}
+
+// fenced is whether the image's firewall made the way through, which it does only with the fence.
+func (f *firewall) fenced(tool string) bool { return f.run(tool, "-S", localChain) == nil }
+
+// letThrough lets an add-on's user reach the web port over the device itself, for one that drives the
+// DLNA renderer there. Where the image has no fence there is nothing to do, and nothing to say.
+func (f *firewall) letThrough(id string, uid uint32) error {
+	if f.disabled {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.local[id] = uid
+	var failed []string
+	for _, t := range tools {
+		if !f.fenced(t) {
+			continue
+		}
+		r := append([]string{localChain}, localRule(uid)...)
+		if f.run(t, append([]string{"-C"}, r...)...) == nil {
+			continue
+		}
+		if err := f.run(t, append([]string{"-A"}, r...)...); err != nil {
+			failed = append(failed, err.Error())
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("the firewall did not let it reach the device's web port: %s", strings.Join(failed, "; "))
+	}
+	return nil
+}
+
+// shutThrough takes an add-on's way through out again.
+func (f *firewall) shutThrough(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	uid, ok := f.local[id]
+	if !ok {
+		return
+	}
+	delete(f.local, id)
+	for _, t := range tools {
+		r := append([]string{"-D", localChain}, localRule(uid)...)
+		for range 4 { // every copy, should one have gone in twice
+			if f.run(t, r...) != nil {
+				break
+			}
+		}
+	}
 }
 
 // rule is the rule for one port entry, after the chain name.
@@ -72,7 +141,7 @@ func rule(p catalog.Port) []string {
 
 func jump() []string { return []string{"INPUT", "-i", iface, "-j", chain} }
 
-// reset empties the chain of whatever a daemon that went down without closing it left open.
+// reset empties the chains of whatever a daemon that went down without closing them left open.
 func (f *firewall) reset() {
 	if f.disabled {
 		return
@@ -81,8 +150,10 @@ func (f *firewall) reset() {
 	defer f.mu.Unlock()
 	for _, t := range tools {
 		_ = f.run(t, "-F", chain)
+		_ = f.run(t, "-F", localChain)
 	}
 	f.open = map[string][]catalog.Port{}
+	f.local = map[string]uint32{}
 }
 
 // ensure makes the chain and puts the jump to it at the top of INPUT, where they are missing.
@@ -152,7 +223,7 @@ func (f *firewall) closeFor(id string) {
 func (f *firewall) check() (repaired bool, broken string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.open) == 0 {
+	if len(f.open) == 0 && len(f.local) == 0 {
 		return false, ""
 	}
 	var failed []string
@@ -167,6 +238,16 @@ func (f *firewall) check() (repaired bool, broken string) {
 		failed = append(failed, t+" "+what)
 	}
 	for _, t := range tools {
+		if len(f.local) > 0 && f.fenced(t) {
+			for _, uid := range f.local {
+				r := append([]string{localChain}, localRule(uid)...)
+				put(t, func() error { return f.run(t, append([]string{"-C"}, r...)...) },
+					func() error { return f.run(t, append([]string{"-A"}, r...)...) }, "the way to the web port")
+			}
+		}
+		if len(f.open) == 0 {
+			continue
+		}
 		put(t, func() error { return f.run(t, append([]string{"-C"}, jump()...)...) },
 			func() error { return f.ensure(t) }, "jump to "+chain)
 		for _, ports := range f.open {

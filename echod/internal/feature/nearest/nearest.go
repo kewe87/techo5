@@ -35,6 +35,10 @@
 // meanwhile is kept and accepted, and once Home Assistant hears the word the faint device steps aside if
 // one of them heard it better.
 //
+// A device that only nearly heard the word joins in once another has heard it for sure (near.go): the
+// one somebody stands in front of may score it just under its cutoff while one across the room scores it
+// well over and hears next to nothing of it.
+//
 // It fails open: with no house word, no other devices, a claim that does not arrive or anything else
 // going wrong, a device answers exactly as it would without this. The most it can cost is the moment it
 // waits, and what is said in that moment is sent from the microphone's history.
@@ -151,6 +155,12 @@ type claim struct {
 	// Mean is how far the word stood over this device's floor on average, in dB, which breaks a near-tie
 	// in score (better). An older device does not send it, and nor does a word that is not a wake word.
 	Mean *float64 `json:"mean,omitempty"`
+
+	// Near says this device only nearly heard the word, and claims it because another heard it for sure
+	// (near.go). Such a claim is weighed as any other, but is no reason for a third device to join on a
+	// near miss of its own: two that nearly heard a word must not wake each other. Older devices ignore
+	// the field and take it as an ordinary claim.
+	Near bool `json:"near,omitempty"`
 }
 
 // arrived is a claim from another device and when it came.
@@ -211,6 +221,11 @@ type pending struct {
 
 	// posted is how many of the claim's sends to the others had finished, for the log.
 	posted int
+	// got says, by lowercase name, whether each device whose send finished got the claim. made is when
+	// the claim was, and decided that the decision on it is over.
+	got     map[string]bool
+	made    time.Time
+	decided bool
 
 	// held is when this claim began waiting on an unsure one that beat it, zero while it has not.
 	held time.Time
@@ -231,6 +246,7 @@ type pending struct {
 // Nearest is the switch, its two settings and the claims.
 type Nearest struct {
 	on     *esphome.Switch
+	near   *esphome.Switch
 	window *esphome.Number
 	offset *esphome.Number
 
@@ -265,6 +281,9 @@ type Nearest struct {
 	// thinking or replying, not listening, when it is part of what is being said.
 	interrupting func() bool
 	peers        func() []announce.Peer
+	// nearMiss is this device's own near miss for the word in slot, if it has one that may be claimed
+	// (SetNearMiss).
+	nearMiss func(slot int) (NearMiss, bool)
 	// peersHeard is when any other device was last heard on the network (announce.LastHeard), for the
 	// line a wake word with nobody to ask writes.
 	peersHeard func() time.Time
@@ -330,6 +349,10 @@ func build() *Nearest {
 			Min: config.MinNearestWindowMs, Max: config.MaxNearestWindowMs, Step: 10, Unit: "ms",
 			Mode: esphome.NumberBox,
 		},
+		near: &esphome.Switch{Base: esphome.Base{
+			ObjectID: "nearest_device_near_miss", Name: "Nearest device near miss", Icon: "mdi:ear-hearing",
+			Category: esphome.CategoryConfig,
+		}},
 		offset: &esphome.Number{
 			Base: esphome.Base{ObjectID: "nearest_device_offset", Name: "Nearest device offset", Icon: "mdi:tune-variant",
 				Category: esphome.CategoryConfig},
@@ -391,13 +414,11 @@ func build() *Nearest {
 		peers = capPeers(peers)
 		for _, p := range peers {
 			safe.Go("nearest claim", func() {
-				there := post(p, mine.claim)
-				n.mu.Lock()
-				mine.posted++
-				n.mu.Unlock()
+				there, got := send(p, mine.claim)
 				if there {
 					n.answeredElsewhere(mine, p.Name)
 				}
+				n.sent(mine, p.Name, got)
 			})
 		}
 	}
@@ -405,6 +426,12 @@ func build() *Nearest {
 		n.set(on)
 		if err := config.Set().Nearest().On(on); err != nil {
 			slog.Error("saving nearest device answers failed", "err", err)
+		}
+	}
+	n.near.OnCommand = func(on bool) {
+		n.near.Set(on)
+		if err := config.Set().Nearest().NearMiss(on); err != nil {
+			slog.Error("saving the nearest device near miss switch failed", "err", err)
 		}
 	}
 	n.window.OnCommand = func(v float32) {
@@ -444,10 +471,13 @@ func build() *Nearest {
 
 func (n *Nearest) Name() string { return "nearest device" }
 
-func (n *Nearest) Entities() []esphome.Entity { return []esphome.Entity{n.on, n.window, n.offset} }
+func (n *Nearest) Entities() []esphome.Entity {
+	return []esphome.Entity{n.on, n.near, n.window, n.offset}
+}
 
 func (n *Nearest) Restore(c config.Config) {
 	n.set(c.Nearest.Enabled())
+	n.near.Set(c.Nearest.NearMiss())
 	n.window.Set(float32(c.Nearest.Window() / time.Millisecond))
 	n.offset.Set(float32(c.Nearest.Offset))
 	slog.Info("restored", "what", n.on.ObjectID, "using", c.Nearest.Enabled())
@@ -911,6 +941,7 @@ func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity floa
 		clarity: clarity,
 		peers:   len(peers),
 		told:    min(len(peers), maxPeers),
+		made:    n.now(),
 		lost:    lost,
 	}
 	n.mu.Lock()
@@ -937,7 +968,8 @@ func (n *Nearest) contendHeard(slot int, word string, at time.Time, clarity floa
 // the word then opens its turn with its own sound, as before. Called without the lock: prev's word and
 // time never change once it is made.
 func repeats(prev *pending, word string, at time.Time) bool {
-	if prev == nil || prev.Word != word {
+	// A claim made on a near miss had no sound, so the word heard for sure after it still chimes.
+	if prev == nil || prev.Word != word || prev.Near {
 		return false
 	}
 	return at.Sub(prev.at) < kept
@@ -970,8 +1002,9 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 	now := n.now()
 	var best, unsure arrived
 	var inWindow, posted int
-	var overBy string
+	var overBy, unreached string
 	var beaten, elsewhere, current, hold, first bool
+	var waiting bool
 	func() {
 		n.mu.Lock()
 		defer n.mu.Unlock()
@@ -987,6 +1020,16 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 			}
 		}
 		elsewhere = mine.elsewhere
+		if mine.Near && !beaten && !elsewhere {
+			// A near miss opens only once every device that heard the word for sure has this claim, and
+			// so stands down or says it already answered. One that was not reached answers, and a word
+			// this device only nearly heard must not make that two.
+			unreached, waiting = n.unreached(from, mine)
+			if waiting && now.Sub(mine.made) < mine.window+config.MaxNearestWindowMs*time.Millisecond {
+				return
+			}
+			waiting = false
+		}
 		if !beaten && !elsewhere && able {
 			unsure, hold = n.unsureSince(from, mine.claim, now)
 			// However many unsure claims come, the wake word is held unsureFor at most in all: each new
@@ -1002,15 +1045,20 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 				}
 			}
 		}
-		answer := !beaten && !elsewhere && able && !hold
+		answer := !beaten && !elsewhere && able && !hold && unreached == ""
 		mine.provisional = answer && faint
 		mine.answered = answer && !faint
 		if mine.answered && mine.answeredAt.IsZero() {
 			mine.answeredAt = now
 		}
+		mine.decided = !hold
 		inWindow = n.claimsSince(from, mine.claim)
 		posted = mine.posted
 	}()
+	if current && waiting {
+		n.after(heldPoll, func() { n.decide(word, mine, can, open) })
+		return
+	}
 	if current && hold {
 		if first {
 			slog.Info("nearest device: waiting on a device asking home assistant", "word", word,
@@ -1032,16 +1080,20 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 	switch {
 	case elsewhere:
 		slog.Info("nearest device: another had already answered", "word", word, "score", round(mine.Score),
-			"chimed_early", !chimed.IsZero())
+			"chimed_early", !chimed.IsZero(), "near_miss", mine.Near)
 		if mine.lost != nil {
 			mine.lost()
 		}
 	case beaten:
 		slog.Info("nearest device: another heard it better", "word", word, "mine", round(mine.Score),
-			"theirs", round(best.Score), "by", best.From, "chimed_early", !chimed.IsZero())
+			"theirs", round(best.Score), "by", best.From, "chimed_early", !chimed.IsZero(),
+			"near_miss", mine.Near, "by_near_miss", best.Near)
 		if mine.lost != nil {
 			mine.lost()
 		}
+	case unreached != "":
+		slog.Info("nearest device: near miss claim did not reach a device that heard the word, staying quiet",
+			"word", word, "score", round(mine.Score), "missed", unreached)
 	case !able:
 		slog.Info("nearest device: could not answer after all, passing it on", "word", word)
 		open(mine.at, mine.clarity, chimed, overTurn)
@@ -1057,6 +1109,9 @@ func (n *Nearest) decide(word string, mine *pending, can func() bool, open func(
 		}
 		if overBy != "" {
 			args = append(args, "over_by", overBy)
+		}
+		if mine.Near {
+			args = append(args, "near_miss", true)
 		}
 		slog.Info("nearest device: answering", args...)
 		open(mine.at, mine.clarity, chimed, overTurn)
@@ -1478,12 +1533,15 @@ func (n *Nearest) took(c claim) (answeredHere bool) {
 	now := n.now()
 	var notify func(string)
 	var lateBy time.Duration
-	var provisional bool
+	var provisional, added bool
 	defer func() {
+		if added {
+			n.joinNear(c)
+		}
 		if lateBy > 0 {
 			slog.Info("nearest device: a claim came after this device decided", "from", c.From,
 				"score", round(c.Score), "late_by", lateBy.Round(time.Millisecond), "answered_here", answeredHere,
-				"provisional", provisional)
+				"provisional", provisional, "near_miss", c.Near)
 		}
 	}()
 	func() {
@@ -1517,6 +1575,7 @@ func (n *Nearest) took(c claim) (answeredHere bool) {
 			return
 		}
 		n.others = append(n.others, arrived{claim: c, at: now})
+		added = true
 		if c.Confirmed && !c.Withdrawn && c.Word != "" {
 			notify = n.peerConfirmed
 		}
@@ -1713,10 +1772,16 @@ var client = &http.Client{
 // already answered the word. Anything else, failing to arrive included, says so in the log at most: the
 // device answers without it, as it would have anyway.
 func post(p announce.Peer, c claim) (answeredThere bool) {
+	answeredThere, _ = send(p, c)
+	return answeredThere
+}
+
+// send is post saying as well whether that device got the claim: it took it, or proved it had answered.
+func send(p announce.Peer, c claim) (answeredThere, got bool) {
 	body, err := json.Marshal(c)
 	if err != nil {
 		slog.Warn("nearest device: a claim that could not be written", "err", err)
-		return false
+		return false, false
 	}
 	word := config.Get().Home.HouseWord
 	ctx, cancel := context.WithTimeout(context.Background(), client.Timeout)
@@ -1724,7 +1789,7 @@ func post(p announce.Peer, c claim) (answeredThere bool) {
 	url := "http://" + net.JoinHostPort(p.Address, fmt.Sprint(p.Port)) + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return false
+		return false, false
 	}
 	start := time.Now()
 	header := sign(word, p.Name, body, start)
@@ -1735,7 +1800,7 @@ func post(p announce.Peer, c claim) (answeredThere bool) {
 	if err != nil {
 		note(time.Now(), p.Name, "nearest device: claim not delivered", "to", p.Name, "word", c.Word,
 			"ms", took.Milliseconds(), "err", err)
-		return false
+		return false, false
 	}
 	_ = resp.Body.Close()
 	// Over half the window, the claim most likely reached that device after it had decided (#944).
@@ -1745,15 +1810,16 @@ func post(p announce.Peer, c claim) (answeredThere bool) {
 	}
 	if resp.StatusCode == http.StatusConflict {
 		if answeredBy(word, header, resp.Header.Get(answeredHeader), c.From, p.Name) {
-			return true
+			return true, true
 		}
 		warn(time.Now(), "nearest device: told the word was answered, without proof; answering anyway", "by", p.Name)
-		return false
+		return false, false
 	}
 	if resp.StatusCode >= 300 {
 		note(time.Now(), p.Name, "nearest device: claim refused", "to", p.Name, "word", c.Word, "status", resp.Status)
+		return false, false
 	}
-	return false
+	return false, true
 }
 
 // postTurn sends a turn-state update to one other device (#102). Signed and bounded like post; an older

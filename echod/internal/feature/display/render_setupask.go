@@ -16,8 +16,10 @@ package display
 
 func (r *renderer) setupAskPage(s scene) {
 	r.text(r.title, tr("ui_setup_page"), r.margin, r.s(96), amber)
-	r.text(r.body, tr("ui_setup_ask_title"), r.margin, r.s(176), cream)
-	r.text(r.small, tr("ui_setup_ask_hint"), r.margin, r.s(224), dim)
+	r.text(r.body, tr("ui_setup_ask_title"), r.margin, r.s(160), cream)
+	// The code the asking browser shows too: what tells whose asking is being answered.
+	r.text(r.big, s.setupCode, r.margin, r.s(262), amber)
+	r.text(r.small, tr("ui_setup_ask_hint"), r.margin, r.s(308), dim)
 
 	no, yes := r.actionHalves()
 	rad := float64(r.s(actionRadius))

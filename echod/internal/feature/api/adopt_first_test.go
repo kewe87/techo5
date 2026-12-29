@@ -52,19 +52,20 @@ func markerGone(t *testing.T) bool {
 	return os.IsNotExist(err)
 }
 
-// The marker on a device with no key becomes a window of firstInstallWindow, and is removed: it is
+// The marker on a device with no key becomes a window of firstWindowFor, and is removed: it is
 // honored once.
 func TestTheMarkerBecomesAWindow(t *testing.T) {
 	markerFiles(t, false)
 	a := newTestAPI()
+	t.Cleanup(a.endWindow)
 	until, err := a.openFirstWindow()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Until(until); d < firstInstallWindow-time.Minute || d > firstInstallWindow {
-		t.Errorf("the window shuts in %v, want about %v", d, firstInstallWindow)
+	if d := time.Until(until); d < firstWindowFor-time.Minute || d > firstWindowFor {
+		t.Errorf("the window shuts in %v, want about %v", d, firstWindowFor)
 	}
-	if got := a.AdoptionOpenUntil(); !got.Equal(until) {
+	if got := a.AdoptionOpenUntil(); got.Sub(until).Abs() > time.Second {
 		t.Errorf("the window says it shuts at %v, want %v", got, until)
 	}
 	if !markerGone(t) {
@@ -164,14 +165,16 @@ func TestAKeySetBeforeTheWindowLeavesItShut(t *testing.T) {
 func TestTheMarkerLeavesAnOpenWindowAlone(t *testing.T) {
 	markerFiles(t, false)
 	a := newTestAPI()
-	open, err := writeAdoptUntil(5 * time.Minute)
-	if err != nil {
+	t.Cleanup(a.endWindow)
+	if _, err := writeAdoptUntil(5 * time.Minute); err != nil {
 		t.Fatal(err)
 	}
+	a.resumeAdoption(esphome.Unprovisioned()) // as Start does, ahead of the marker
+	open := a.AdoptionOpenUntil()
 	if until, err := a.openFirstWindow(); err != nil || !until.IsZero() {
 		t.Errorf("the marker opened another window: %v (%v)", until, err)
 	}
-	if got := a.AdoptionOpenUntil(); !got.Equal(open) {
+	if got := a.AdoptionOpenUntil(); open.IsZero() || got.Sub(open).Abs() > time.Second {
 		t.Errorf("the window shuts at %v, want the one open before, %v", got, open)
 	}
 	if !markerGone(t) {

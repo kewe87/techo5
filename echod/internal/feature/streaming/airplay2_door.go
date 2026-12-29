@@ -10,9 +10,9 @@ import (
 )
 
 // The firewall makes AirPlay 2's rules at boot, in a chain of their own (TECHO5-AP2: its session on 7000,
-// PTP's 319 and 320, and every port above 1023 from a sender that reached 7000 in the last ten minutes),
-// but leaves the chain out of the way: a sender would otherwise be let in to all of those ports whether
-// AirPlay is on or not. The daemon puts the chain in the way only while the AirPlay 2 receiver runs, and
+// PTP's 319 and 320, and the ports the kernel picks for programs that ask for any, from a sender that
+// reached 7000 in the last ten minutes), but leaves the chain out of the way: a sender would otherwise be
+// let in to all of those ports whether AirPlay is on or not. The daemon puts the chain in the way only while the AirPlay 2 receiver runs, and
 // takes it out again when it stops. Where the jump goes is the firewall's to say (airplay2Jump): the
 // Show's Wi-Fi chain, the Dot's INPUT.
 
